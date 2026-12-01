@@ -1,0 +1,39 @@
+# The schema and the adapter contract
+
+Schema version 1. One message shape between adapters, core, server and page; every message carries `schema`.
+
+## States
+
+An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gives a state, always with a reason.
+
+| State | Needs | Reason |
+| --- | --- | --- |
+| done | a recorded result `done` with a proof, and no work after it | `result` |
+| partial, blocked | a recorded result that says so, and no work after it | `result` |
+| cut | positive evidence that it ended without a result | `stopped`: a recorded stop. `restarted`: a newer attempt of the same agent began after its last sign |
+| running | a sign in the last 5 minutes | `recent-sign` |
+| quiet | no sign for 5 to 60 minutes, nothing says it ended | `no-recent-sign` |
+| unknown | anything else | `long-silence`, `no-sign`, `clock`, `no-outcome`, `no-proof`, `unread-evidence`, `source-error` |
+
+- Silence is never cut. Silence is first quiet, then unknown.
+- Work more than 15 seconds after an end cancels that end.
+- When two results cannot be ordered, the least green counts.
+- A source in error keeps its results and shows nobody at work.
+- Whatever the schema refuses is counted in `source.skipped` and takes the green away from what it belonged to.
+- A phase is done when all its agents are and a later phase began or the run ended. A phase whose agents are all done without that is `idle`.
+- A task ticked in one worktree is done and counts once; `doneIn` and `openIn` say where.
+
+## Adapter
+
+`{ id, label, detect(ctx), read(ctx), watch?(ctx, onChange), activity?(ctx, attemptId), entry?(ctx, attemptId, entryId) }`, described in `src/adapter.js`. The fields of each kind are the table in `src/core/schema.js`.
+
+- It only reads. It uses `ctx.home`, never the real home folder, and never opens a `.env` file.
+- Every id is `adapterid:opaque`, with no slash. Ids name things, never places on disk.
+- Two attempts share an agent only if one is a new try of the other. Equal labels are not enough.
+- `lastSignAt` is the last time the agent itself wrote something.
+- `outcome: 'done'` only when the tool recorded that claim, with `proof` saying where. If the result does not say, leave `outcome` null.
+- `{ kind: 'stopped' }` only for a recorded stop, or a process seen ended. Give `cause` only when it is written down.
+- Evidence that is there but cannot be read goes in `unread` on the attempt. Unknown lines go in `source.skipped`.
+- `activity` never carries commands or outputs. `entry` does, and the server redacts it.
+
+Check yours with `runline/testing`, see the top of `src/testing.js`.
