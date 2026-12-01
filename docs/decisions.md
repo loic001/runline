@@ -2,7 +2,7 @@
 
 ## 2026-12-01, first review
 
-Twenty findings, each reproduced by a failing test before its fix. All were right. What follows is what was done, and where it differs from what was proposed.
+Twenty findings. All were right, and each had a failing test before its fix, but for one part: a file deleted between its listing and its opening was not reproduced, the opening is only made tolerant. What follows is what was done, and where it differs from what was proposed.
 
 | Finding | Done | Differs |
 | --- | --- | --- |
