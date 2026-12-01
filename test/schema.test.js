@@ -76,14 +76,14 @@ test('evidence keeps its known parts; unreadable evidence is counted on the atte
   const got = readSnapshot(snapshot({ attempts: [{
     id: 'acme:t1', agentId: 'acme:a1',
     evidence: [
-      { kind: 'result', outcome: 'done', at: 5, proof: 'journal', summary: 'ok', raw: 'x' },
+      { kind: 'result', outcome: 'done', at: 5, proof: 'journal', summary: 'ok', raw: 'x', note: '2 findings', sections: [{ title: 'Missing', text: 'a', more: 1 }] },
       { kind: 'stopped', cause: 'closed' },
       { kind: 'result', outcome: 'splendid' },
       { kind: 'finished' },
     ],
   }] }));
   assert.deepEqual(got.attempts[0].evidence, [
-    { kind: 'result', at: 5, outcome: 'done', proof: 'journal', summary: 'ok' },
+    { kind: 'result', at: 5, outcome: 'done', proof: 'journal', note: '2 findings', summary: 'ok', sections: [{ title: 'Missing', text: 'a' }] },
     { kind: 'stopped', at: null, cause: 'closed' },
   ]);
   assert.equal(got.attempts[0].unread, 2);
@@ -122,4 +122,10 @@ test('one opened entry has its input and output', () => {
   assert.deepEqual(readEntry({ input: 'run', output: 'fine', other: 1 }), { input: 'run', output: 'fine' });
   assert.deepEqual(readEntry({}), { input: null, output: null });
   assert.equal(readEntry(null), null);
+});
+
+test('the outcome of a run is one of three, or not known', () => {
+  const read = (outcome) => readSnapshot(snapshot({ runs: [{ id: 'acme:r', title: 'r', outcome }] }));
+  assert.deepEqual(['completed', 'killed', 'failed', undefined].map((o) => read(o).runs[0].outcome), ['completed', 'killed', 'failed', null]);
+  assert.equal(read('fine').runs.length, 0);
 });

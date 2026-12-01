@@ -1,17 +1,13 @@
-// Where a run is. A phase is done only when all its agents are, none was refused,
-// and something shows it is over: a later phase began, or the run ended.
-//   todo, active, stopped (someone did not finish), idle (nothing says it is over), done
+// Where a run is. A phase is done only when the run is recorded as completed, all
+// its agents are done and none was refused. A later phase says nothing: they loop.
+//   todo, active, stopped (someone did not finish), idle (done so far), done
 
 export function withPhases(run, agents, someRefused) {
-  const started = run.phases.map((p) => agents.filter((a) => a.phaseId === p.id));
-  const phases = run.phases.map((phase, i) => {
-    const states = started[i].map((a) => a.state);
-    const over = !someRefused && (run.endedAt !== null || started.slice(i + 1).some((later) => later.length));
-    return { ...phase, state: phaseState(states, over) };
-  });
-  const current = ['active', 'stopped', 'idle', 'todo'].map((s) => phases.find((p) => p.state === s)).find(Boolean);
-  const onlyLeftovers = run.endedAt !== null && current?.state === 'todo';
-  return { ...run, phases, phaseId: current && !onlyLeftovers ? current.id : null };
+  const over = !someRefused && run.endedAt !== null && run.outcome === 'completed';
+  const phases = run.phases.map((phase) => ({ ...phase, state: phaseState(agents.filter((a) => a.phaseId === phase.id).map((a) => a.state), over) }));
+  const first = (state) => phases.find((p) => p.state === state);
+  const waiting = run.endedAt === null ? phases.findLast((p) => p.state === 'idle') ?? first('todo') : null;
+  return { ...run, phases, phaseId: (first('active') ?? first('stopped') ?? waiting)?.id ?? null };
 }
 
 function phaseState(states, over) {

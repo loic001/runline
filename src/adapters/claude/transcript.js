@@ -3,6 +3,7 @@
 
 import { basename, isAbsolute, relative } from 'node:path';
 import { eachLine, isEnvFile } from '../lib/files.js';
+import { commandTitle } from './command.js';
 import { clean, firstLine, opaque } from '../lib/text.js';
 
 const TAIL = 512 * 1024;
@@ -68,7 +69,8 @@ export async function readTail({ path, size }, cwd, signal) {
 }
 
 async function readPart(path, from, cwd, signal) {
-  const tail = { lastSignAt: null, doing: null, files: new Set(), end: null, skipped: 0 };
+  // `lastResultAt` stays when later work takes `end` away.
+  const tail = { lastSignAt: null, lastResultAt: null, message: null, doing: null, files: new Set(), end: null, skipped: 0 };
   for await (const line of eachLine(path, { from, signal })) {
     const value = line.tooLong ? null : parse(line);
     if (!value) {
@@ -79,19 +81,25 @@ async function readPart(path, from, cwd, signal) {
     if (at !== null) tail.lastSignAt = Math.max(tail.lastSignAt ?? 0, at);
     if (value.type === 'assistant') readAssistant(tail, value, at, cwd);
     else if (value.type === 'user') readUser(tail, value, at);
-    else if (value.type === 'attachment' && value.attachment?.type === 'structured_output') tail.end = { kind: 'result', at, text: null };
+    else if (value.type === 'attachment' && value.attachment?.type === 'structured_output') resulted(tail, at, null);
   }
   return { ...tail, files: [...tail.files].sort() };
+}
+
+function resulted(tail, at, text) {
+  tail.end = { kind: 'result', at, text };
+  tail.lastResultAt = at;
 }
 
 function readAssistant(tail, value, at, cwd) {
   const text = textOf(value);
   if (value.isApiErrorMessage) tail.end = { kind: 'stopped', at, cause: firstLine(text) };
-  else if (text && value.message?.stop_reason === 'end_turn') tail.end = { kind: 'result', at, text: clean(text, 4000) };
+  else if (text && value.message?.stop_reason === 'end_turn') resulted(tail, at, clean(text, 4000));
+  if (text.trim()) tail.message = tail.doing = firstLine(text);
   for (const block of content(value)) {
     if (block.type !== 'tool_use') continue;
     tail.end = null;
-    tail.doing = titleOf(block, cwd) ?? clean(block.name);
+    tail.doing = [tail.message, titleOf(block, cwd) ?? clean(block.name)].filter(Boolean).join('\n');
     if (['Write', 'Edit', 'NotebookEdit'].includes(block.name)) {
       const file = fileOf(block, cwd);
       if (file) tail.files.add(file);
@@ -114,20 +122,13 @@ function fileOf({ input }, cwd) {
 }
 
 /** The tool's own words for what it does, never its command. */
-const titleOf = (block, cwd) => firstLine(block.input?.description) ?? fileOf(block, cwd) ?? hint(block);
+const titleOf = (block, cwd) => firstLine(block.input?.description) ?? fileOf(block, cwd) ?? hint(block, cwd);
 
 /** The program, the host or the skill. */
-function hint({ name, input }) {
-  if (name === 'Bash') return programOf(input?.command);
+function hint({ name, input }, cwd) {
+  if (name === 'Bash') return clean(commandTitle(input?.command, cwd));
   if (name === 'Skill') return clean(input?.skill);
   return name === 'WebFetch' && URL.canParse(input?.url) ? clean(new URL(input.url).hostname) : null;
-}
-
-/** The first program a command starts, after `cd`. Its arguments are never shown. */
-function programOf(command) {
-  if (typeof command !== 'string') return null;
-  const start = command.split('\n', 1)[0].replace(/^\s*(?:cd\s+[^\s;&|"']+\s*(?:&&|;)\s*)?(?:[A-Z_]{1,40}=[^\s"'$`]*\s+)*/, '');
-  return start.match(/^[a-z][a-z-]{0,14}\d{0,2}(?=\s|$)/)?.[0] ?? null;
 }
 
 const toolId = (id) => `claude:${opaque('tool', id)}`;
@@ -147,7 +148,7 @@ export async function readActivity({ path, size }, cwd, signal) {
         entries.set(id, { id, at, tool: clean(block.name), title: titleOf(block, cwd), durationMs: null, ok: null, more: true });
       } else if (value.type === 'assistant' && block.type === 'text' && block.text?.trim()) {
         const id = messageId(value, block.text);
-        entries.set(id, { id, at, tool: null, title: 'Message', durationMs: null, ok: null, more: true });
+        entries.set(id, { id, at, tool: null, title: firstLine(block.text) ?? 'Message', durationMs: null, ok: null, more: true });
       } else if (value.type === 'user' && ended(block)) {
         const entry = entries.get(toolId(block.tool_use_id));
         if (!entry) continue;

@@ -60,14 +60,14 @@ test('a blocked result waits for a person', () => {
 
 test('title and phases come from the script while the run goes on', () => {
   const run = board.runs.find((r) => r.title === 'harbour-guide');
-  assert.deepEqual(run.phases.map((p) => [p.title, p.state]), [['Draft', 'done'], ['Build', 'active'], ['Release', 'todo']]);
+  assert.deepEqual(run.phases.map((p) => [p.title, p.state]), [['Draft', 'idle'], ['Build', 'active'], ['Release', 'todo']]);
   assert.equal(run.endedAt, null);
 });
 
 test('a killed run cuts those it left at work, and tells the causes it knows', () => {
   const run = board.runs.find((r) => r.title === 'ferry-times');
   assert.equal(run.endedAt, 1799992800000 + 1200000);
-  assert.deepEqual(run.phases.map((p) => p.title), ['Draft', 'Check']);
+  assert.deepEqual([run.phases.map((p) => p.title), run.outcome], [['Draft', 'Check'], 'killed']);
   assert.deepEqual(summary('import'), [['done', 'result', null]]);
   assert.deepEqual(summary('holidays'), [['cut', 'stopped', 'the run was killed']]);
   assert.deepEqual(summary('stops'), [['cut', 'stopped', 'No room left']]);
@@ -112,7 +112,7 @@ test('activity: time, tool, description, duration and success', async () => {
   const { list } = await activityOf('draft');
   assert.deepEqual(list.map((e) => [e.tool, e.title, e.durationMs, e.ok]), [
     ['Bash', 'List the sample tables', 3000, true], ['Write', 'src/tables.js', 1000, true], ['Bash', 'Run the tests', 30_000, false],
-    ['Read', '.env.local', 1000, true], ['Bash', 'Look', 1000, true], [null, 'Message', null, null], ['StructuredOutput', null, 0, true],
+    ['Read', '.env.local', 1000, true], ['Bash', 'Look', 1000, true], [null, 'I read the tables.', null, null], ['StructuredOutput', null, 0, true],
   ]);
   assert.equal(list[0].at, at('07:00:06'));
   const { list: [open] } = await activityOf('from elsewhere');
@@ -124,7 +124,7 @@ test('an entry opens its input and output, without secrets', async () => {
   const open = (i) => adapter.entry(ctx(root), id, list[i].id);
   assert.deepEqual(await open(0), { input: 'echo canary-in-a-command; export API_TOKEN=[hidden]', output: 'canary-in-an-output\nDB_PASSWORD=[hidden]' });
   assert.equal((await open(2)).output, 'canary-in-a-failure');
-  assert.equal((await open(5)).output, 'canary-in-a-message');
+  assert.equal((await open(5)).output, 'I read the tables.\ncanary-in-a-message');
   for (const i of [3, 4]) assert.equal((await open(i)).output, 'Not shown: it reads an env file.');
 });
 
@@ -138,7 +138,7 @@ test('without a description, the programs or the host, and nothing more of the c
   utimesSync(path, NOW / 1000, NOW / 1000);
   const s = await state();
   const t = s.attempts.find((x) => x.doing === 'Other');
-  assert.deepEqual((await adapter.activity(ctx(root), t.id)).map((e) => e.title), ['node', null, 'cat', 'node', 'docs.example.test', null]);
+  assert.deepEqual((await adapter.activity(ctx(root), t.id)).map((e) => e.title), ['node --test', null, 'cat', 'node', 'docs.example.test', null]);
 });
 
 test('a transcript much larger than what is read', async () => {

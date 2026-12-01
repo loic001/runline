@@ -34,15 +34,48 @@ export async function readJournal({ path }, signal) {
   return { agents, unread, skipped };
 }
 
+const SECTIONS = [['missing', 'Missing'], ['concerns', 'Concerns'], ['questions', 'Questions'], ['verification', 'Checks'], ['commit', 'Commit']];
+const MOST_FINDINGS = 50;
+const NOTHING = /^\s*(?:none|nothing|no|n\/a|-)?\s*\.?\s*$/i;
+
+/** Text of a field: words or a list of words. Null when it says that there is nothing. */
+function words(value) {
+  const text = Array.isArray(value) ? value.filter((v) => typeof v === 'string').join('\n') : value;
+  return typeof text !== 'string' || NOTHING.test(text) ? null : clean(text, 4000);
+}
+
 /** Only a result that says so has an outcome. */
 function readResult(result) {
   const said = isObject(result) ? result : {};
-  const count = Array.isArray(said.findings) ? `${said.findings.length} ${said.findings.length === 1 ? 'finding' : 'findings'}` : null;
-  const questions = Array.isArray(said.questions) ? said.questions.filter((q) => typeof q === 'string') : [];
+  const findings = Array.isArray(said.findings) ? said.findings.filter(isObject) : null;
+  const sections = SECTIONS.map(([field, title]) => ({ title, text: words(said[field]) }));
+  if (findings?.length) sections.push({ title: 'Findings', text: clean(findings.slice(0, MOST_FINDINGS).map(finding).join('\n'), 16_000) });
   return {
     outcome: OUTCOMES.has(said.status) ? said.status : null,
-    summary: clean(typeof result === 'string' ? result : [said.summary ?? count, ...questions].filter((v) => typeof v === 'string').join('\n'), 4000),
+    note: findings && countOf(findings),
+    summary: words(typeof result === 'string' ? result : said.summary),
+    sections: sections.filter((s) => s.text),
+    asks: questionsOf(said.questions),
   };
+}
+
+const finding = ({ severity, file, issue }) => {
+  const where = [severity, file].filter((v) => typeof v === 'string' && v.trim()).join(', ');
+  return [where, firstLine(issue)].filter(Boolean).join(': ');
+};
+
+function countOf(findings) {
+  if (!findings.length) return 'no findings';
+  const open = findings.filter((f) => ['critical', 'important'].includes(f.severity)).length;
+  return `${findings.length} ${findings.length === 1 ? 'finding' : 'findings'}${open ? `, ${open} to fix` : ''}`;
+}
+
+/** Each question on its own. In a text, its lines that end with a question mark, else its first line. */
+function questionsOf(value) {
+  const lines = (Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : [])
+    .filter((l) => typeof l === 'string' && !NOTHING.test(l)).map((l) => firstLine(l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')));
+  const asked = lines.filter((l) => l?.endsWith('?'));
+  return Array.isArray(value) ? lines : asked.length ? asked : lines.slice(0, 1);
 }
 
 /** Title and phases written in the script; the only place that names the phases to come. */

@@ -185,10 +185,12 @@ const phased = (list, run = {}) => {
 };
 
 test('phases: not started', () => assert.deepEqual(phased([]), [['todo', 'todo', 'todo'], 'one']));
-test('phases: at work', () => assert.deepEqual(phased([['one', 'done'], ['two', 'running']]), [['done', 'active', 'todo'], 'two']));
+test('phases: at work', () => assert.deepEqual(phased([['one', 'done'], ['two', 'running']]), [['idle', 'active', 'todo'], 'two']));
 test('phases: all agents done but nothing says the phase is over', () => assert.deepEqual(phased([['one', 'done']]), [['idle', 'todo', 'todo'], 'one']));
-test('phases: over when the run is over', () => assert.deepEqual(phased([['one', 'done'], ['two', 'done'], ['three', 'done']], { endedAt: ago(1) }), [['done', 'done', 'done'], null]));
-test('phases: a cut agent is never a finished phase', () => assert.deepEqual(phased([['one', 'cut'], ['two', 'done']], { endedAt: ago(1) }), [['stopped', 'done', 'todo'], 'one']));
+test('phases: over when the run is over', () => assert.deepEqual(phased([['one', 'done'], ['two', 'done'], ['three', 'done']], { endedAt: ago(1), outcome: 'completed' }), [['done', 'done', 'done'], null]));
+for (const outcome of ['killed', 'failed', null]) test(`phases: a run that ended ${outcome ?? 'without saying how'} finishes none`, () => assert.deepEqual(phased([['one', 'done']], { endedAt: ago(1), outcome }), [['idle', 'todo', 'todo'], null]));
+test('phases: between two steps, the last one begun is where it is', () => assert.deepEqual(phased([['one', 'done'], ['two', 'done']]), [['idle', 'idle', 'todo'], 'two']));
+test('phases: a cut agent is never a finished phase', () => assert.deepEqual(phased([['one', 'cut'], ['two', 'done']], { endedAt: ago(1), outcome: 'completed' }), [['stopped', 'done', 'todo'], 'one']));
 test('phases: work going on wins over an older stop', () => assert.deepEqual(phased([['one', 'cut'], ['two', 'running']]), [['stopped', 'active', 'todo'], 'two']));
 test('phases: an agent without attempt is not done', () => assert.deepEqual(phased([['one', 'done'], ['one', 'none'], ['two', 'running']])[0][0], 'stopped'));
 
@@ -219,7 +221,7 @@ test('a refused newer attempt takes the green from its agent', () => {
 
 test('a refused agent keeps its phase from being done', () => {
   const state = go(snap('x', {
-    runs: [{ id: 'x:r', title: 'R', phases, endedAt: ago(1) }],
+    runs: [{ id: 'x:r', title: 'R', phases, endedAt: ago(1), outcome: 'completed' }],
     agents: [agent('a', { runId: 'x:r', phaseId: 'one' }), { id: 'x:b', runId: 'x:r', phaseId: 'one' }],
     attempts: [attempt(1, 'a', ago(30), ago(20), done(ago(20)))],
   }));

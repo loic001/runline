@@ -20,7 +20,7 @@ export function demoAdapters(start) {
   const readAgents = (ctx) => ({
     source: source(A, 'Agents', ctx, { skipped: 2 }),
     runs: data.runs.map((r) => ({
-      id: `${A}:${r.id}`, title: r.title, startedAt: at(r.from), endedAt: r.to ? at(r.to) : null,
+      id: `${A}:${r.id}`, title: r.title, startedAt: at(r.from), endedAt: r.to ? at(r.to) : null, outcome: r.to ? 'completed' : null,
       phases: r.phases.map((title) => ({ id: slug(title), title })),
     })),
     agents: data.agents.map(([name, run, phase, lane, task]) => ({

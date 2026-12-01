@@ -3,6 +3,7 @@
 
 export const SCHEMA = 1;
 export const KINDS = ['runs', 'agents', 'attempts', 'plans', 'tasks', 'needs', 'events'];
+export const RUN_OUTCOMES = ['completed', 'killed', 'failed'];
 export const OUTCOMES = ['done', 'partial', 'blocked'];
 export const STATUSES = ['ok', 'absent', 'error'];
 export const STATES = ['running', 'quiet', 'done', 'partial', 'blocked', 'cut', 'unknown'];
@@ -35,8 +36,12 @@ const need = (type) => ({ type });
 const maybe = (type, fallback = null) => ({ type, fallback });
 
 const PHASE = { id: need(match(/^[A-Za-z0-9._-]{1,60}$/)), title: need(short) };
+const SECTION = { title: need(short), text: need(long) };
 const EVIDENCE = {
-  result: { kind: need(short), at: maybe(time), outcome: maybe(oneOf(OUTCOMES)), proof: maybe(short), summary: maybe(long) },
+  result: {
+    kind: need(short), at: maybe(time), outcome: maybe(oneOf(OUTCOMES)), proof: maybe(short),
+    note: maybe(short), summary: maybe(long), sections: maybe(listOf(object(SECTION)), []),
+  },
   stopped: { kind: need(short), at: maybe(time), cause: maybe(short) },
 };
 const SOURCE = {
@@ -49,7 +54,7 @@ const ENTRY = {
 };
 const OPENED = { input: maybe(long), output: maybe(long) };
 const SHAPES = {
-  runs: { id: need(id), title: need(short), phases: maybe(listOf(object(PHASE)), []), startedAt: maybe(time), endedAt: maybe(time) },
+  runs: { id: need(id), title: need(short), phases: maybe(listOf(object(PHASE)), []), startedAt: maybe(time), endedAt: maybe(time), outcome: maybe(oneOf(RUN_OUTCOMES)) },
   agents: { id: need(id), label: need(short), runId: maybe(id), phaseId: maybe(short), taskId: maybe(id), lane: maybe(short) },
   attempts: {
     id: need(id), agentId: need(id), startedAt: maybe(time), lastSignAt: maybe(time), evidence: maybe(listOf((v) => v), []),

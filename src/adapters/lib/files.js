@@ -52,7 +52,8 @@ export const files = (path) => list(path, (e) => e.isFile());
 export async function* eachLine(path, { from = 0, piece = PIECE, longest = LONGEST, signal } = {}) {
   const info = await fileInfo(path);
   if (!info) return;
-  const handle = await open(info.path);
+  const handle = await orNull(() => open(info.path));
+  if (!handle) return;
   try {
     // One byte earlier, to know whether `from` is the start of a line.
     let position = Math.max(0, from - 1);

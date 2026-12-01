@@ -43,10 +43,16 @@ export async function readSource(adapter, ctx, { previous = null, timeoutMs = 20
   try {
     return await Promise.race([work(), late]);
   } catch (thrown) {
-    const error = String(thrown?.message ?? thrown).split('\n')[0] || 'unknown error';
+    const error = told(thrown);
     const source = { id, label, readAt: ctx.now(), ...previous?.source, status: 'error', error };
     return { schema: SCHEMA, ...previous, source };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** A fault of the system holds paths, maybe of other projects: only its code is told. */
+function told(thrown) {
+  if (thrown?.code && thrown.syscall) return `a file cannot be read (${thrown.code})`;
+  return String(thrown?.message ?? thrown).split('\n')[0] || 'unknown error';
 }

@@ -12,7 +12,7 @@
 {"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:03:01.000Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_4","content":"canary-in-an-env-file"}]}}
 {"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:03:10.000Z","type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_6","name":"Bash","input":{"command":"cat ./.env.local","description":"Look"}}],"stop_reason":"tool_use"}}
 {"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:03:11.000Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_6","content":"canary-in-an-env-file"}]}}
-{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:04:00.000Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"canary-in-a-message"}],"stop_reason":"tool_use"}}
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:04:00.000Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I read the tables.\ncanary-in-a-message"}],"stop_reason":"tool_use"}}
 {"type":"api-request","id":"x","timestamp":"2027-01-15T07:04:01.000Z"}
 {"type":"api-request-blob","hash":"x","message":{"content":"canary-in-a-blob"}}
 {"type":"api-request-shape","timestamp":"2027-01-15T07:04:01.000Z"}

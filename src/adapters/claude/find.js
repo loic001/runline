@@ -7,11 +7,23 @@ import { inTurns } from '../lib/snapshot.js';
 export const projectName = (path) => path.replace(/[^A-Za-z0-9]/g, '-');
 export const projectsOf = ({ home }) => join(home, '.claude', 'projects');
 
-/** Every group of agents with a sign after `since`: workflows, and the other agents of a session. */
-export async function findGroups(ctx, since) {
+/**
+ * Every group of agents with a sign after `since`: workflows, and the other agents
+ * of a session. `onFault` is told the project of a session that cannot be read.
+ */
+export async function findGroups(ctx, since, onFault) {
   const top = projectsOf(ctx);
-  const sessions = (await inTurns(await folders(top), async (project) => (await folders(join(top, project))).map((session) => ({ project, session })), 8)).flat();
-  return (await inTurns(sessions, (s) => groupsOf(top, s, since, ctx.signal), 8)).flat();
+  const orFault = async (project, work) => {
+    try {
+      return await work();
+    } catch {
+      ctx.signal?.throwIfAborted();
+      onFault(project);
+      return [];
+    }
+  };
+  const sessions = (await inTurns(await folders(top), (project) => orFault(project, async () => (await folders(join(top, project))).map((session) => ({ project, session }))), 8)).flat();
+  return (await inTurns(sessions, (s) => orFault(s.project, () => groupsOf(top, s, since, ctx.signal)), 8)).flat();
 }
 
 async function groupsOf(top, { project, session }, since, signal) {
