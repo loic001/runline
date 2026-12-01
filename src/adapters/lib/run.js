@@ -18,6 +18,6 @@ export function run(command, args, { cwd, signal, env = {}, timeout = 15_000 }) 
 }
 
 /** Read commands only: no lock, no hook of the repository. */
-export const git = (cwd, args, { signal } = {}) => run('git', ['--no-pager', '-c', 'core.fsmonitor=false', ...args], {
-  cwd, signal, env: { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1' },
+export const git = (cwd, args, { signal, env } = {}) => run('git', ['--no-pager', '-c', 'core.fsmonitor=false', ...args], {
+  cwd, signal, env: { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', ...env },
 });

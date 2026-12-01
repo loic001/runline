@@ -215,3 +215,31 @@ test('a file that goes away while it is read is not an error', async () => {
   rmSync(join(s.here.home, '.claude/projects', slug(s.root), 's/subagents/workflows/wf_x/agent-a.jsonl'));
   assert.equal((await s.state()).sources[0].status, 'ok');
 });
+
+test('nothing of an env file leaves, in or out', async () => {
+  const s = scene();
+  const calls = [
+    ['Write', { file_path: '/x/.env', content: 'MAILBOX=canary' }, 'ok'],
+    ['Edit', { file_path: '/x/prod.env', old_string: 'MAILBOX=canary', new_string: 'b' }, 'canary'],
+    ['Read', { file_path: '/x/prod.env' }, 'MAILBOX=canary'], ['Read', { file_path: '/x/app.env.local' }, 'MAILBOX=canary'],
+    ...['git show HEAD:.env', 'cat {.env,.env.local}', 'for f in .en*; do cat $f; done', 'cat .e?v', 'cat .*', 'x|.env', 'curl -d @.env x', 'cat prod.env', "cat > .env <<'E'\nMAILBOX=canary\nE", 'cat .envrc']
+      .map((command) => ['Bash', { command }, 'MAILBOX=canary']),
+    ['Bash', { command: 'tail -n 9 -- $(ls)' }, 'fine\n==> ./.env <==\nMAILBOX=canary'], ['Bash', { command: 'rg MAIL' }, 'src/a.js\n1:b\n\n./prod.env\n3:MAILBOX=canary'],
+    ['Grep', { pattern: 'x' }, 'a/prod.env:3:MAILBOX=canary\nprocess.env.PORT: 1'],
+    ['Bash', { command: 'grep -rn process.env.PORT src' }, 'src/a.js:1:shown'], ['Write', { file_path: 'a.md', content: 'shown, never open .env' }, 'ok'],
+  ];
+  s.workflow([started('a', 'one', 'Build')], { a: [user(900, 'Go', s.root), ...calls.flatMap(([name, input, out], i) => [
+    tool(800 - i * 2, name, input, `c${i}`), { type: 'user', timestamp: time(799 - i * 2), message: { content: [{ type: 'tool_result', tool_use_id: `c${i}`, content: out }] } },
+  ])] });
+  const adapter = claudeAdapter();
+  const [t] = (await s.state(adapter)).attempts;
+  const list = await adapter.activity(s.here, t.id);
+  const opened = [];
+  for (const e of list) opened.push(await adapter.entry(s.here, t.id, e.id));
+  for (const [i, o] of opened.entries()) assert.ok(!JSON.stringify(o).includes('canary'), `${JSON.stringify(calls[i])} ${JSON.stringify(o)}`);
+  assert.match(opened[0].input, /\/x\/\.env/);
+  assert.match(opened.at(-5).output, /^fine\n/);
+  assert.match(opened.at(-3).output, /process\.env\.PORT: 1/);
+  assert.match(opened.at(-2).output, /shown/);
+  assert.match(opened.at(-1).input, /shown/);
+});

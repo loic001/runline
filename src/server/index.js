@@ -17,7 +17,7 @@ const HEADERS = {
   'x-frame-options': 'DENY',
 };
 
-/** Gives `{ address, port, close }`; the address holds the token. */
+/** Gives `{ address, invite, port, close }`. `address` holds the token; `invite()` gives one that works once. */
 export async function serve({ adapters, ctx, title, files, port, anyPort = false, beat, ...pace }) {
   const board = createBoard(adapters, ctx, pace);
   const detail = createDetail(board, adapters, ctx);
@@ -73,6 +73,7 @@ export async function serve({ adapters, ctx, title, files, port, anyPort = false
   return {
     port: taken,
     address: `http://127.0.0.1:${taken}/?token=${token}`,
+    invite: () => `http://127.0.0.1:${taken}/?once=${guard.invite()}`,
     close() {
       board.close();
       return new Promise((resolve) => {

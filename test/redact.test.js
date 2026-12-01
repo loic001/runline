@@ -25,6 +25,12 @@ const named = [
   'DB_PASSWORD=hunter2', 'export API_TOKEN="two words"', "client_secret: 'abc'", '{"password":"abc\\"hunter2"}', '{\\"apiKey\\":\\"hunter2\\"}',
   'curl -H "Authorization: Bearer hunter2"', 'authorization: Basic aHVudGVyMg', 'curl -u me:hunter2 http://x', '--password hunter2', '--token=hunter2',
   'postgres://me:hunter2@db/x', 'https://x.test/?a=1&access_token=hunter2&b=2', 'Cookie: sid=hunter2; other=abc', 'Set-Cookie: abc=hunter2', 'STRIPE_KEY=hunter2',
+  '{"Cookie":"sid=hunter2"}', '{"Cookie": "sid=hunter2; a=b"}', "headers: { cookie: 'sid=hunter2' }", '{\\"Cookie\\": \\"sid=hunter2\\"}', '"set-cookie": ["sid=hunter2"]',
+  'const apiKey: string = "hunter2"', 'token := "hunter2"', 'TOKEN+=hunter2', '"token": ["hunter2"]', 'token = [\n  "a",\n  "hunter2"\n]', 'password = """hunter2"""', "password = '''a\nhunter2'''", 'token = f"hunter2"', 'token = rb\'hunter2\'',
+  'CREDENTIALS={"x":"hunter2"}', 'credentials: { a: { b: 1 }, c: "hunter2" }', 'password: |\n  hunter2\n  hunter2', 'a:\n  token: >-\n    hunter2', 'PASSWORD=abc,hunter2', 'if (token === "hunter2")',
+  "auth: { user, pass: 'hunter2' }", 'db_pass=hunter2', 'smtp_pass: hunter2', 'pass = "hunter2"', 'pw: hunter2', 'dbPass: "hunter2"', "stripeKey: 'hunter2'", 'AccountName=a;AccountKey=hunter2;x', 'stripe_key = "hunter2"',
+  'mysql -uroot -phunter2 db', '-phunter2', 'sshpass -p hunter2 ssh x', "sshpass -p 'hunter2' ssh x", 'curl -ume:hunter2 x', '["--password","hunter2"]', "['curl', '-u', 'me:hunter2']", '["--api-key", "hunter2"]', '<password>hunter2</password>', '<db:Password type="x">hunter2</db:Password>',
+  '{"name":"API_TOKEN","value":"hunter2"}', '- name: API_TOKEN\n  value: hunter2', '{ key: "db_password", value: "hunter2" }', 'postgres://me:a/hunter2@db/x', 'postgres://me:a@hunter2@db/x', 'postgres://me:hunter2/a@b@db:5432/x',
   'X-Api-Key: hunter2', 'MY_PRIVATE_KEY = hunter2', 'secretKey => "hunter2"', 'PASSPHRASE=hunter2', 'DB_PASSWORD=$\'hunter2\'', 'SMTP_PASS=hunter2', 'TOKEN=two\\ hunter2',
 ];
 for (const text of named) {
@@ -50,7 +56,7 @@ test('hides private key blocks, also when the end is missing', () => {
 const kept = [
   'Run the tests of the tide store', 'node --test "test/*.test.js"', 'src/adapters/claude/transcript.js', '/Users/someone/projects/harbour-guide/packages/core/src/index.ts',
   'merchant-pricing-groups-and-some-long-name', '123e4567-e89b-12d3-a456-426614174000', '2026-12-01T18:19:55.123Z', '24 tests pass, 0 fail', 'git diff a1b2c3d..e4f5a6b',
-  'describeEveryScenarioOfTheLifecycle', 'https://example.test/docs/getting-started', 'See the author of this page', 'the token was read', 'if (a === b) return key;',
+  'describeEveryScenarioOfTheLifecycle', 'https://example.test/docs/getting-started', 'See the author of this page', 'mkdir -p src/adapters2/lib', 'docker run -p8080:80 x', 'pass: 24, fail: 0', 'bypass: yes', 'http://127.0.0.1:4873/@scope/pkg', '<b>bold</b>', 'primaryKey: id', 'key={row.id}', 'HTTP2ServerPushPromiseFrameHandler', '["--port","4000"]', 'the token was read', 'if (a === b) return key;',
 ];
 for (const text of kept) test(`keeps ${text}`, () => assert.equal(redact(text), text));
 
@@ -60,8 +66,25 @@ test('can be applied twice and to anything', () => {
   assert.equal(redact(''), '');
 });
 
+// A generator with a fixed start: the same strings each time.
+function random(letters, length, count) {
+  let seed = 7;
+  const next = () => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648;
+  return Array.from({ length: count }, () => Array.from({ length }, () => letters[Math.floor(next() * letters.length)]).join(''));
+}
+const LOWER = 'abcdefghijklmnopqrstuvwxyz', UPPER = LOWER.toUpperCase(), DIGITS = '0123456789';
+for (const [name, letters, length, most] of [
+  ['lower case and digits', LOWER + DIGITS, 40, 0.01], ['base32', `${UPPER}234567`, 32, 0.02], ['lower case and digits, short', LOWER + DIGITS, 24, 0.02], ['mixed', LOWER + UPPER + DIGITS, 24, 0.02],
+]) {
+  test(`hides random strings: ${name}`, () => {
+    const all = random(letters, length, 1000);
+    const kept = all.filter((s) => redact(`x ${s} y`).includes(s)).length;
+    assert.ok(kept / all.length <= most, `${kept} of ${all.length} kept`);
+  });
+}
+
 test('stays quick on long texts', () => {
-  for (const piece of ['a', 'a-', 'token', 'token=', '"', '-----BEGIN PRIVATE KEY-----', 'A1', 'x:', '\\', ' ', 'sk-', 'http://']) {
+  for (const piece of ['a', 'a-', 'token', 'token=', '"', '-----BEGIN PRIVATE KEY-----', 'A1', 'x:', '\\', ' ', 'pass=[', 'key: |\n ', '<token>', 'a://b:', '"name":"token","value":', 'token="""', '-p1a', 'sk-', 'http://']) {
     const start = performance.now();
     redact(piece.repeat(Math.ceil(400_000 / piece.length)));
     assert.ok(performance.now() - start < 3000, `${piece} took ${performance.now() - start} ms`);

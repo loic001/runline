@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { existsSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitAdapter } from '../src/adapters/git.js';
 import { testAdapter } from '../src/testing.js';
@@ -57,6 +57,22 @@ test('only the worktrees with the last commits, and always the folder looked at'
   }
   const { events } = await gitAdapter({ most: 3 }).read(ctx(many));
   assert.deepEqual(events.filter((e) => e.kind === 'worktree').map((e) => e.title.split(':')[0]), ['main', 'lane/4', 'lane/3']);
+});
+
+test('no program of the repository is started, whatever its filters', async () => {
+  const filtered = folder('filtered');
+  const marker = join(top, 'marker');
+  writeFileSync(join(filtered, '.gitattributes'), '*.bin filter=mine\n*.dat filter=a=b.c\n');
+  for (const name of ['a.bin', 'a.dat']) writeFileSync(join(filtered, name), 'one');
+  repository(filtered);
+  for (const name of ['mine', 'a=b.c']) {
+    git(filtered, ['config', `filter.${name}.clean`, `sh -c 'echo ran >> ${marker}; cat'`]);
+    git(filtered, ['config', `filter.${name}.required`, 'true']);
+  }
+  for (const name of ['a.bin', 'a.dat']) writeFileSync(join(filtered, name), 'two');
+  const { source, events } = await gitAdapter().read(ctx(filtered));
+  assert.equal(existsSync(marker), false);
+  assert.deepEqual([source.skipped, events.at(-1).title], [0, 'main: 2 changes not committed']);
 });
 
 test('a repository without a commit, and a damaged one', async () => {

@@ -7,7 +7,8 @@ const PIECE = 64 * 1024;
 const LONGEST = 8 * 1024 * 1024;
 const NOT_THERE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
 
-export const isEnvFile = (path) => /^\.env(\.|rc$|$)/i.test(basename(path));
+/** .env, .env.local, .envrc, prod.env, app.env.local */
+export const isEnvFile = (path) => /^\.env(\.|rc$|$)|\.env(\.[\w-]+)?$/i.test(basename(path));
 
 /** Null when something is not there; other faults are thrown. */
 async function orNull(work) {

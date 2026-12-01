@@ -37,7 +37,7 @@ export async function main(args, { print, complain, onStop }) {
     const server = await serve({ adapters: sources, ctx, title: options.demo ? 'Demo' : basename(ctx.root), files, port: options.port ?? PORT, anyPort: options.port === null });
     onStop(() => server.close());
     await print(`${server.address}\nKeep this address to yourself. Ctrl+C to stop.\n`);
-    if (options.open) openBrowser(server.address);
+    if (options.open) openBrowser(server.invite());
     return null;
   } catch (error) {
     if (error.code !== 'EADDRINUSE') throw error;

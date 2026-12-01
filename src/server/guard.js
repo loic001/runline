@@ -2,15 +2,22 @@
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
+const INVITED = 20_000; // how long the browser may take to open
+
 export const newToken = () => randomBytes(32).toString('base64url');
 
-export function createGuard({ port, token }) {
+/**
+ * `token`: in the address shown in the terminal, for its owner. `session`: in the
+ * cookie. `invite()`: for the browser, whose arguments other users may read, so it
+ * works once and for some seconds.
+ */
+export function createGuard({ port, token, session = newToken(), now = Date.now }) {
   const host = `127.0.0.1:${port}`;
   const origin = `http://${host}`;
   // Cookies of 127.0.0.1 are shared by all its ports, so the name holds the port.
   const name = `runline-${port}`;
-  const right = digest(token);
-  const isToken = (text) => timingSafeEqual(digest(text), right);
+  const same = (text, right) => timingSafeEqual(digest(text), digest(right));
+  let invited = null;
 
   const is = (req, header, ...allowed) => {
     const given = req.headersDistinct[header];
@@ -19,7 +26,7 @@ export function createGuard({ port, token }) {
   const isOr = (req, header, ...allowed) => !req.headersDistinct[header] || is(req, header, ...allowed);
 
   const hasCookie = (req) => (req.headersDistinct.cookie ?? []).join(';').split(';')
-    .map((part) => part.trim()).some((part) => part.startsWith(`${name}=`) && isToken(part.slice(name.length + 1)));
+    .map((part) => part.trim()).some((part) => part.startsWith(`${name}=`) && same(part.slice(name.length + 1), session));
 
   /** Wrong whoever asks: `{ status, why }`, or null. */
   function foreign(req) {
@@ -32,11 +39,25 @@ export function createGuard({ port, token }) {
     return null;
   }
 
+  function isInvited(key) {
+    if (!invited || now() > invited.until || !same(key, invited.key)) return false;
+    invited = null;
+    return true;
+  }
+
   return {
-    cookie: `${name}=${token}; Path=/; HttpOnly; SameSite=Strict`,
+    cookie: `${name}=${session}; Path=/; HttpOnly; SameSite=Strict`,
     refusal: (req) => foreign(req) ?? (hasCookie(req) ? null : { status: 401, why: 'Open the address shown in the terminal.' }),
-    /** The address shown in the terminal, which gives the cookie. */
-    opens: (req) => !foreign(req) && req.url.startsWith('/?token=') && isToken(req.url.slice('/?token='.length)),
+    invite() {
+      invited = { key: newToken(), until: now() + INVITED };
+      return invited.key;
+    },
+    /** The two addresses that give the cookie. */
+    opens(req) {
+      if (foreign(req)) return false;
+      const [, way, key] = req.url.match(/^\/\?(token|once)=(.*)$/) ?? [];
+      return way === 'token' ? same(key, token) : way === 'once' && isInvited(key);
+    },
   };
 }
 

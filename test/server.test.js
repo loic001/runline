@@ -31,7 +31,7 @@ async function setup(t, { adapters = [acme()], files = new Map(), ...options } =
   t.after(() => server.close());
   const base = { host: '127.0.0.1', port: server.port, agent: false };
   const token = new URL(server.address).searchParams.get('token');
-  const cookie = `runline-${server.port}=${token}`;
+  const cookie = await new Promise((resolve, reject) => request({ ...base, path: `/?token=${token}` }, (res) => { res.resume(); resolve(res.headers['set-cookie'][0].split(';')[0]); }).on('error', reject).end());
   const open = (path, headers = {}, more = {}) => new Promise((resolve, reject) => {
     const req = request({ ...base, path, headers: { cookie, ...headers }, ...more }, resolve);
     req.on('error', reject);
@@ -84,10 +84,19 @@ test('it listens on this machine only', async (t) => {
 });
 
 test('the opened address gives the cookie and goes to the page without the token', async (t) => {
-  const { server, token, get } = await setup(t);
+  const { server, token, cookie, get } = await setup(t);
   assert.match(server.address, /^http:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]{43}$/);
   const got = await get(`/?token=${token}`, { cookie: '' });
-  assert.deepEqual([got.status, got.headers.location, got.headers['set-cookie']], [303, '/', [`runline-${server.port}=${token}; Path=/; HttpOnly; SameSite=Strict`]]);
+  assert.deepEqual([got.status, got.headers.location, got.headers['set-cookie']], [303, '/', [`${cookie}; Path=/; HttpOnly; SameSite=Strict`]]);
+  assert.ok(!cookie.includes(token));
+});
+
+test('the address given to the browser holds no token, and works once', async (t) => {
+  const { server, token, cookie, get } = await setup(t);
+  const path = server.invite().replace(/^http:\/\/127\.0\.0\.1:\d+/, '');
+  assert.match(path, /^\/\?once=[\w-]{43}$/);
+  assert.ok(!path.includes(token) && !path.includes(cookie.split('=')[1]));
+  assert.deepEqual([(await get(path, { cookie: '' })).status, (await get(path, { cookie: '' })).status], [303, 401]);
 });
 
 test('every place refuses who has no cookie, a foreign host, origin or site, and what is not GET', async (t) => {

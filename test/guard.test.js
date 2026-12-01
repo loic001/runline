@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { createGuard, newToken } from '../src/server/guard.js';
 
 const TOKEN = newToken();
-const guard = createGuard({ port: 5000, token: TOKEN });
+const SESSION = newToken();
+let now = 0;
+const guard = createGuard({ port: 5000, token: TOKEN, session: SESSION, now: () => now });
 const request = (headers = {}, more = {}) => {
-  const all = { host: '127.0.0.1:5000', cookie: `runline-5000=${TOKEN}`, ...headers };
+  const all = { host: '127.0.0.1:5000', cookie: `runline-5000=${SESSION}`, ...headers };
   const headersDistinct = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined).map(([k, v]) => [k, [v].flat()]));
   return { method: 'GET', url: '/', headersDistinct, ...more };
 };
@@ -43,14 +45,14 @@ test('another site or another port of this machine is refused even with the cook
 });
 
 test('no cookie, a wrong, short, long, other or empty one', () => {
-  for (const cookie of [undefined, '', 'runline-5000=', 'runline-5000=x', `runline-5000=${TOKEN}x`, `runline-5000=${TOKEN.slice(1)}`, `runline-5001=${TOKEN}`, `xrunline-5000=${TOKEN}`, `a="runline-5000=${TOKEN}"`]) {
+  for (const cookie of [undefined, '', 'runline-5000=', 'runline-5000=x', `runline-5000=${SESSION}x`, `runline-5000=${SESSION.slice(1)}`, `runline-5001=${SESSION}`, `xrunline-5000=${SESSION}`, `a="runline-5000=${SESSION}"`]) {
     assert.equal(status({ cookie }), 401, String(cookie));
   }
 });
 
 test('the cookie is found among others, and a wrong one of the same name does not hide it', () => {
-  assert.equal(status({ cookie: `a=1; runline-5000=${TOKEN}; b=2` }), 'allowed');
-  assert.equal(status({ cookie: `runline-5000=old; runline-5000=${TOKEN}` }), 'allowed');
+  assert.equal(status({ cookie: `a=1; runline-5000=${SESSION}; b=2` }), 'allowed');
+  assert.equal(status({ cookie: `runline-5000=old; runline-5000=${SESSION}` }), 'allowed');
 });
 
 test('the opened address asks for the cookie only with the right token, on / only', () => {
@@ -64,10 +66,28 @@ test('an address that is not a plain path is refused', () => {
 });
 
 test('the cookie cannot be read by a page nor sent by another site', () => {
-  assert.equal(guard.cookie, `runline-5000=${TOKEN}; Path=/; HttpOnly; SameSite=Strict`);
+  assert.equal(guard.cookie, `runline-5000=${SESSION}; Path=/; HttpOnly; SameSite=Strict`);
 });
 
 test('each token is new and long', () => {
   assert.notEqual(newToken(), newToken());
   assert.match(newToken(), /^[A-Za-z0-9_-]{43}$/);
+});
+
+test('the token of the address is not the cookie, nor the other way round', () => {
+  assert.equal(status({ cookie: `runline-5000=${TOKEN}` }), 401);
+  assert.equal(guard.opens(request({ cookie: undefined }, { url: `/?token=${SESSION}` })), false);
+});
+
+test('what opens the browser works once, and for some seconds only', () => {
+  const opens = (key) => guard.opens(request({ cookie: undefined }, { url: `/?once=${key}` }));
+  const key = guard.invite();
+  assert.notEqual(key, TOKEN);
+  assert.deepEqual([opens(''), opens('x'), opens(TOKEN), opens(key), opens(key)], [false, false, false, true, false]);
+  const late = guard.invite();
+  now += 20_001;
+  assert.equal(opens(late), false);
+  const again = guard.invite();
+  assert.equal(guard.opens(request({ cookie: undefined, 'sec-fetch-site': 'cross-site' }, { url: `/?once=${again}` })), false);
+  assert.equal(opens(again), true);
 });

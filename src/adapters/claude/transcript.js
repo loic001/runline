@@ -178,17 +178,27 @@ export async function readOpened({ path }, entryId, signal) {
   return use && opened(use, null);
 }
 
-const MENTIONS_ENV = /(?:^|[\s/"'`=<(*])\.env(?:rc)?(?![A-Za-z0-9])/;
+// `.env` after anything but the name of an object of a program, and the globs that find it.
+const PROGRAM = String.raw`(?<!\b(?:process|meta|Deno|Bun|globalThis))`;
+const ENV = new RegExp(String.raw`${PROGRAM}\.env(?:rc)?(?![A-Za-z0-9])|(?<![\w\])])\.e(?:nv?)?[*?[{]|(?:^|\s)\.\*(?=\s|;|$)`, 'im');
+const ENV_HEADING = new RegExp(String.raw`^\W*(?:[\w.-]+\/)*[\w-]*${PROGRAM}\.env[\w.-]*\W*$`, 'im');
+const ENV_LINE = new RegExp(String.raw`^.*(?:^|\/)[\w-]*${PROGRAM}\.env[\w.-]*[:-].*$`, 'gim');
+const PATHS = ['file_path', 'notebook_path', 'path', 'pattern', 'glob'];
+const WRITERS = new Set(['Write', 'Edit', 'NotebookEdit', 'Read', 'Grep', 'Glob', 'Agent', 'Task', 'Skill']);
 
-function opened(use, result) {
-  const input = use.name === 'Bash' && typeof use.input?.command === 'string' ? use.input.command : JSON.stringify(use.input ?? {}, null, 2);
-  const path = use.input?.file_path;
-  const env = MENTIONS_ENV.test(input) || (typeof path === 'string' && isEnvFile(path));
-  return { input: clean(input, 20_000), output: !result ? null : env ? 'Not shown: it reads an env file.' : clean(outputOf(result.content), 20_000) };
+/** Nothing of an env file leaves: neither what went in nor what came out. */
+function opened({ name, input = {} }, result) {
+  const given = name === 'Bash' && typeof input?.command === 'string' ? input.command : JSON.stringify(input ?? {}, null, 2);
+  const paths = PATHS.map((field) => input?.[field]).filter((v) => typeof v === 'string');
+  const touches = paths.some((p) => ENV.test(p) || isEnvFile(p)) || (!WRITERS.has(name) && ENV.test(given));
+  if (!touches) return { input: clean(given, 20_000), output: result && clean(outputOf(result.content), 20_000) };
+  return { input: ['Not shown: it touches an env file.', ...paths.map((p) => clean(p))].join('\n'), output: result && 'Not shown: it touches an env file.' };
 }
 
 function outputOf(c) {
   const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (typeof b?.text === 'string' ? b.text : `[${b?.type ?? 'unknown'}]`)).join('\n') : '';
-  // a search may answer with lines of an env file
-  return text.replace(/^.*(?:^|\/)\.env[\w.-]*[:-].*$/gm, 'Not shown: a line of an env file.');
+  // a search may answer with lines of an env file, or with its name and then its lines
+  const heading = text.match(ENV_HEADING);
+  const before = heading ? `${text.slice(0, heading.index)}Not shown: what follows the name of an env file.` : text;
+  return before.replace(ENV_LINE, 'Not shown: a line of an env file.');
 }

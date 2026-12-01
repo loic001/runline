@@ -125,7 +125,7 @@ test('an entry opens its input and output, without secrets', async () => {
   assert.deepEqual(await open(0), { input: 'echo canary-in-a-command; export API_TOKEN=[hidden]', output: 'canary-in-an-output\nDB_PASSWORD=[hidden]' });
   assert.equal((await open(2)).output, 'canary-in-a-failure');
   assert.equal((await open(5)).output, 'I read the tables.\ncanary-in-a-message');
-  for (const i of [3, 4]) assert.equal((await open(i)).output, 'Not shown: it reads an env file.');
+  for (const i of [3, 4]) assert.equal((await open(i)).output, 'Not shown: it touches an env file.');
 });
 
 test('without a description, the programs or the host, and nothing more of the command', async () => {

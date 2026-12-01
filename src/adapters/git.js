@@ -10,7 +10,18 @@ const COMMITS = 40;
 /** `most`: worktrees looked at, the last committed first. A hundred would take seconds. */
 export function gitAdapter({ most = 20 } = {}) {
   const self = { id: 'git', label: 'Git' };
-  const asked = (ctx, path, args) => git(path, args, ctx);
+  const asked = (ctx, path, args, env) => git(path, args, { signal: ctx.signal, env });
+
+  /**
+   * To compare a file, git would start the filter programs of the repository, and
+   * some write. Given in the environment: a name may hold what `-c` cannot.
+   */
+  async function withoutFilters(ctx, path) {
+    const out = await asked(ctx, path, ['config', '--list', '--name-only', '-z']);
+    const drivers = new Set(out.split('\0').map((name) => name.match(/^(filter\.[^]*)\.[^.]*$/)?.[1]).filter(Boolean));
+    const set = [...drivers].flatMap((name) => [[`${name}.clean`, ''], [`${name}.process`, ''], [`${name}.required`, 'false']]);
+    return Object.fromEntries([['GIT_CONFIG_COUNT', String(set.length)], ...set.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])]);
+  }
 
   async function log(ctx, args) {
     const out = await asked(ctx, ctx.root, ['log', '--no-show-signature', '--format=%H%x00%ct%x00%s', ...args, '--']);
@@ -22,7 +33,7 @@ export function gitAdapter({ most = 20 } = {}) {
 
   async function changes(ctx, path) {
     try {
-      const out = await asked(ctx, path, ['status', '--porcelain=v1', '-z', '--renames', '--ignore-submodules=all']);
+      const out = await asked(ctx, path, ['status', '--porcelain=v1', '-z', '--renames', '--ignore-submodules=all'], await withoutFilters(ctx, path));
       const records = out.split('\0').filter(Boolean);
       // A rename is followed by a record with its old name.
       let count = 0;
