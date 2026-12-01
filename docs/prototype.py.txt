@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Throwaway local board: real timeline of every agent. Read only, 127.0.0.1 only. Labels, times and states only."""
+import datetime, json, os, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ruo_board import BASE, PAUSED_AFTER, tasks
+
+HERE, PORT = os.path.dirname(os.path.abspath(__file__)), 4177
+GROUPS = [('Tranche de ce soir', 'wf_312e6bcd-ba2', ''), ('Scanner', 'wf_5d1ce85e-d0d', 'scanner'),
+          ('Essais Stripe', 'wf_5d1ce85e-d0d', 'proof'), ('Session', 'wf_5d1ce85e-d0d', 'session'),
+          ('Attestations', 'wf_5d1ce85e-d0d', 'attest'), ('Build', 'wf_e3524eb7-5a0', ''), ('Labels', 'wf_0993cd80-e4c', '')]
+PHASES = ['Contrat', 'Construction', 'Assemblage', 'Revues', 'Corrections', 'Déploiement', 'Paiement test']
+starts = {}
+
+
+def stamp(path):
+    """First timestamp written by the agent. Kept, it never changes."""
+    if path not in starts:
+        with open(path, errors='ignore') as f:
+            for line in f:
+                try:
+                    t = json.loads(line).get('timestamp')
+                except ValueError:
+                    continue
+                if t:
+                    starts[path] = datetime.datetime.fromisoformat(t.replace('Z', '+00:00')).timestamp()
+                    break
+    return starts.get(path)
+
+
+def agents(run):
+    found = {}
+    with open(f'{BASE}/{run}/journal.jsonl') as f:
+        for line in f:
+            j = json.loads(line)
+            if j['type'] == 'started':
+                found[j['agentId']] = [j.get('label') or '?', None, False]
+            elif j['type'] == 'result' and j.get('agentId') in found:
+                found[j['agentId']][1:] = [j.get('result'), True]
+    out = []
+    for agent, (label, result, done) in found.items():
+        path = f'{BASE}/{run}/agent-{agent}.jsonl'
+        if not os.path.exists(path) or not stamp(path):
+            continue
+        end = os.path.getmtime(path)
+        state, note = 'run', ''
+        if done:
+            state = 'done'
+            if isinstance(result, dict) and 'findings' in result:
+                big = sum(x.get('severity') != 'minor' for x in result['findings'])
+                note = f"{len(result['findings'])} remarques, {big} à corriger"
+            elif isinstance(result, dict) and result.get('status') in ('partial', 'blocked'):
+                state, note = 'warn', {'partial': 'partiel', 'blocked': 'attend une personne'}[result['status']]
+        elif time.time() - end > PAUSED_AFTER or any(l == label and a != agent and stamp(f'{BASE}/{run}/agent-{a}.jsonl') and
+                                                     stamp(f'{BASE}/{run}/agent-{a}.jsonl') > end
+                                                     for a, (l, _, _) in found.items() if os.path.exists(f'{BASE}/{run}/agent-{a}.jsonl')):
+            state, note = 'cut', 'coupé'
+        out.append({'label': label, 'state': state, 'note': note, 'from': stamp(path), 'to': time.time() if state == 'run' else end,
+                    'quiet': int(time.time() - end)})
+    return out
+
+
+def short(label, word):
+    for a in ('task ', word + ' '):
+        if a.strip() and label.startswith(a):
+            label = label[len(a):]
+    label = {'contract': 'contrat', 'db': 'base', 'adapters': 'Stripe', 'api': 'API', 'deploy': 'script de déploiement', 'integrate': 'assemblage'}.get(label, label)
+    label = label.replace('review security', 'revue sécurité').replace('review correctness', 'revue conformité').replace('review', 'revue').replace('fix', 'corrections')
+    return label.replace('merchant-dashboard:', 'compte ').replace(': Foundation', '')
+
+
+def state():
+    cache = {run: agents(run) for run in {g[1] for g in GROUPS}}
+    groups = []
+    for name, run, word in GROUPS:
+        rows = [dict(a, short=short(a['label'], word)) for a in cache[run] if word in a['label']]
+        groups.append({'name': name, 'rows': sorted(rows, key=lambda a: a['from'])})
+    last = {}
+    for a in cache['wf_312e6bcd-ba2']:
+        last[a['label']] = a['state']
+    ended = lambda *names: all(last.get(n) in ('done', 'warn') for n in names)
+    reviews = [l for l in last if l.startswith('review')]
+    step = 0 if not ended('contract') else 1 if not ended('db', 'adapters', 'page', 'api', 'deploy') else 2 if not ended('integrate') else 3
+    if step == 3 and reviews and all(last[r] == 'done' for r in reviews):
+        step = 4
+    if os.path.exists(f'{HERE}/ruo_step'):  # set by the session once it deploys
+        step = int(open(f'{HERE}/ruo_step').read())
+    with open(f'{HERE}/ruo_needs.txt') as f:
+        needs = [x.strip() for x in f if x.strip()]
+    return {'now': time.time(), 'groups': groups, 'needs': needs, 'phases': PHASES, 'step': step,
+            'plans': [{'name': c, 'done': d, 'total': t} for c, d, t in tasks()]}
+
+
+PAGE = r'''<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>atlas, agents</title>
+<style>
+:root{--ink:#1b1f24;--soft:#687078;--faint:#e4e7ea;--go:#0e6b50;--done:#a9b7c2;--warn:#b8650a;--cut:#b3392f;--wash:#f6f7f8}
+*{box-sizing:border-box}body{margin:0;background:#fff;color:var(--ink);font:13px/1.45 "Helvetica Neue",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1400px;margin:0 auto;padding:28px 36px 56px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:24px}h1{font-size:20px;font-weight:500;margin:0}#clock{color:var(--soft)}#clock.late{color:var(--cut);font-weight:600}
+.phases{display:flex;margin:18px 0 30px;border-bottom:1px solid var(--faint)}.phases div{flex:1;padding:0 8px 9px 0;color:var(--soft);border-bottom:3px solid transparent;margin-bottom:-1px}
+.phases .past{color:var(--ink);border-color:var(--done)}.phases .here{color:var(--go);font-weight:600;border-color:var(--go)}
+h2{font-size:13px;font-weight:600;margin:0 0 10px}
+.top{display:grid;grid-template-columns:1.6fr 1fr;gap:56px;margin-bottom:34px}table{border-collapse:collapse;width:100%}td{padding:7px 12px 7px 0;border-top:1px solid var(--faint);vertical-align:top}td:last-child{text-align:right;padding-right:0;color:var(--soft);white-space:nowrap}
+.live td:first-child{color:var(--soft);width:150px}.live td:nth-child(2){font-weight:600}ul{margin:0;padding:0;list-style:none}li{padding:7px 0;border-top:1px solid var(--faint)}
+.chart{position:relative}.lane{display:grid;grid-template-columns:150px 1fr;border-top:1px solid var(--faint)}.lane>b{font-weight:500;padding:8px 0}.rows{position:relative;padding:5px 0}
+.row{position:relative;height:22px}.bar{position:absolute;top:2px;height:18px;border-radius:2px;background:var(--done);min-width:3px}
+.bar.run{background:var(--go)}.bar.warn{background:var(--warn)}.bar.cut{background:repeating-linear-gradient(135deg,var(--cut) 0 3px,#f3dcda 3px 7px)}
+.tag{position:absolute;top:2px;height:18px;line-height:18px;white-space:nowrap;padding:0 6px;font-size:12px}.tag.in{color:#fff}.tag.in.done{color:var(--ink)}.tag.out{color:var(--soft)}
+.axis{position:relative;height:22px;margin-left:150px;color:var(--soft);font-size:12px}.axis span{position:absolute;transform:translateX(-50%)}
+.grid{position:absolute;top:0;bottom:0;left:150px;right:0;pointer-events:none}.grid i{position:absolute;top:0;bottom:0;width:1px;background:#eff1f3}.grid .now{background:var(--go)}
+.legend{display:flex;gap:24px;color:var(--soft);font-size:12px;margin:10px 0 34px 150px}.legend span::before{content:"";display:inline-block;width:18px;height:9px;margin-right:7px;border-radius:2px;background:var(--k)}
+.plans{display:grid;grid-template-columns:repeat(4,1fr);gap:16px 40px}.plan{display:flex;justify-content:space-between;padding-bottom:5px}.plan span{color:var(--soft)}.track{height:3px;background:var(--faint)}.track i{display:block;height:100%;background:var(--ink)}
+@media(max-width:900px){main{padding:20px}.top{grid-template-columns:1fr;gap:28px}.plans{grid-template-columns:1fr 1fr}.phases{overflow-x:auto}.phases div{min-width:96px}}
+</style><main><header><h1>atlas, travail en cours</h1><div id="clock"></div></header><div class="phases" id="phases"></div>
+<div class="top"><section><h2 id="count">Agents au travail</h2><table class="live" id="live"></table></section><section><h2>Attend une réponse de toi</h2><ul id="needs"></ul></section></div>
+<h2>Chronologie</h2><div class="chart" id="chart"></div>
+<div class="legend"><span style="--k:var(--go)">au travail</span><span style="--k:var(--done)">fini</span><span style="--k:var(--warn)">partiel ou bloqué</span><span style="--k:repeating-linear-gradient(135deg,var(--cut) 0 3px,#f3dcda 3px 7px)">coupé</span></div>
+<h2>Plans</h2><div class="plans" id="plans"></div></main>
+<script>
+const $=i=>document.getElementById(i),el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
+const hm=t=>new Date(t*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}),dur=s=>s<90?Math.round(s)+' s':s<5400?Math.round(s/60)+' min':Math.floor(s/3600)+' h '+Math.round(s%3600/60)+' min';
+function draw(d){
+ $('phases').replaceChildren(...d.phases.map((p,i)=>el('div',i<d.step?'past':i===d.step?'here':'',p)));
+ const live=d.groups.flatMap(g=>g.rows.filter(a=>a.state==='run').map(a=>({g:g.name,...a})));
+ $('count').textContent=live.length?live.length+(live.length>1?' agents au travail':' agent au travail'):'Aucun agent au travail';
+ $('live').replaceChildren(...live.map(a=>{const r=el('tr');r.append(el('td','',a.g),el('td','',a.short),el('td','',dur(d.now-a.from)+' de travail, dernier signe il y a '+dur(a.quiet)));return r}));
+ $('needs').replaceChildren(...(d.needs.length?d.needs:['Rien']).map(x=>el('li','',x)));
+ const all=d.groups.flatMap(g=>g.rows),lo=Math.floor(Math.min(...all.map(a=>a.from))/1800)*1800,hi=d.now+(d.now-lo)*.04,pos=t=>100*(t-lo)/(hi-lo);
+ const chart=$('chart'),w=Math.max(chart.clientWidth-150,300),grid=el('div','grid'),axis=el('div','axis');
+ for(let t=lo;t<d.now;t+=1800){const i=el('i');i.style.left=pos(t)+'%';grid.append(i);if(d.now-t>700||t===lo){const s=el('span','',hm(t));s.style.left=pos(t)+'%';axis.append(s)}}
+ const n=el('i','now');n.style.left=pos(d.now)+'%';grid.append(n);const s=el('span','',hm(d.now));s.style.left=pos(d.now)+'%';s.style.color='var(--go)';axis.append(s);
+ const lanes=d.groups.map(g=>{const L=el('div','lane'),R=el('div','rows'),ends=[];L.append(el('b','',g.name));
+  g.rows.forEach(a=>{const x=pos(a.from)/100*w,bw=Math.max((pos(a.to)-pos(a.from))/100*w,3),text=a.short+(a.note&&a.state!=='cut'?', '+a.note:''),tw=text.length*6.5+14,inside=tw<bw&&a.state!=='cut',right=x+(inside?bw:bw+tw);
+   let k=ends.findIndex(e=>e<x-2);if(k<0)k=ends.length;ends[k]=right;while(R.children.length<=k)R.append(el('div','row'));
+   const b=el('div','bar '+a.state),t=el('div','tag '+(inside?'in ':'out ')+a.state,text);b.style.left=x+'px';b.style.width=bw+'px';t.style.left=(inside?x:x+bw)+'px';b.title=t.title=a.label+', '+hm(a.from)+' à '+hm(a.to)+' ('+dur(a.to-a.from)+') '+a.note;R.children[k].append(b,t)});
+  L.append(R);return L});
+ chart.replaceChildren(grid,axis,...lanes);
+ $('plans').replaceChildren(...d.plans.map(p=>{const r=el('div'),h=el('div','plan');h.append(el('b','',p.name),el('span','',p.done+' / '+p.total));const k=el('div','track'),b=el('i');b.style.width=(p.total?100*p.done/p.total:0)+'%';k.append(b);r.append(h,k);return r}));
+ $('clock').className='';$('clock').textContent='Mis à jour à '+new Date(d.now*1000).toLocaleTimeString('fr-FR');
+}
+async function tick(){try{const r=await fetch('/state');if(!r.ok)throw 0;draw(await r.json())}catch{$('clock').className='late';$('clock').textContent='Lecture arrêtée'}setTimeout(tick,4000)}tick();
+</script></html>'''
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get('Host') not in (f'127.0.0.1:{PORT}', f'localhost:{PORT}'):
+            return self.send_error(403)
+        if self.path == '/':
+            body, kind = PAGE.encode(), 'text/html; charset=utf-8'
+        elif self.path == '/state':
+            body, kind = json.dumps(state()).encode(), 'application/json'
+        else:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header('Content-Type', kind)
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+if __name__ == '__main__':
+    ThreadingHTTPServer(('127.0.0.1', PORT), Handler).serve_forever()
