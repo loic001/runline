@@ -54,3 +54,29 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 - Free text is redacted by the adapters already. `redact(text)` from `runline/redact` can be applied again to all that leaves.
 
 Check yours with `runline/testing`, see the top of `src/testing.js`.
+
+## The server
+
+`runline [--demo] [--port n] [--no-open] [--json]`. 127.0.0.1 only, port 4180, or any free one when it is taken and `--port` is not given. `serve()` in `src/server/index.js`.
+
+The address in the terminal, `/?token=...`, gives a cookie and goes to `/`. Every other request needs the cookie, the exact host `127.0.0.1:port`, no foreign `Origin` or `Sec-Fetch-Site`, GET, no body. Refusals: 400, 401, 403, 405 in plain text.
+
+| Address | Answer |
+| --- | --- |
+| `/`, `/*` | Files of `src/web` (html, js, css, svg), and `src/core` under `/core/`. Read once at start. |
+| `/api/stream` | Server-sent events, below. 503 above 16 pages. |
+| `/api/agents/:agentId` | `{ schema, agent, attempts }`, attempts whole. |
+| `/api/attempts/:attemptId/activity` | `{ schema, available, entries, earlier, skipped }`: the last 50 entries, oldest first. `earlier` is an entry id or null: ask again with `?before=` it for the 50 before. `available: false`: the source keeps no log for it. |
+| `/api/attempts/:attemptId/entries/:entryId` | `{ schema, input, output }`, only for an entry already given in a list. |
+
+Ids go through `encodeURIComponent`. 404: unknown, or gone. 502: the source could not be read.
+
+Events of the stream:
+
+- `state`: `{ schema, rev, pending, state }`, first, and again after each reconnection. `pending`: ids of the sources not read yet.
+- `change`: `{ schema, rev, pending, change }`, for `patch(state, change)`. `rev` goes up by one.
+- `beat`: `{ schema, now }`, every 10 seconds. Without any event for 25 seconds, say that the reading stopped.
+
+In the stream, attempts have no `asked`, no `files`, and evidence has no `summary`: they come with the agent. Sources are read only while a page is open, and 30 seconds after.
+
+The policy of the page (CSP): own files only, no inline script or style, no `style` attribute in HTML (`element.style.x = ...` works), no `innerHTML` (trusted types), no `data:` image.

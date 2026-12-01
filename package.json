@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "See where your coding agents are: one read-only local timeline.",
+  "bin": { "runline": "bin/runline.js" },
   "engines": { "node": ">=22" },
   "exports": {
     ".": "./src/core/index.js",
@@ -13,6 +14,6 @@
     "./testing": "./src/testing.js",
     "./demo": "./src/demo/index.js"
   },
-  "files": ["src"],
+  "files": ["bin", "src"],
   "scripts": { "test": "node --test \"test/*.test.js\"" }
 }

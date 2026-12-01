@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGuard, newToken } from '../src/server/guard.js';
+
+const TOKEN = newToken();
+const guard = createGuard({ port: 5000, token: TOKEN });
+const request = (headers = {}, more = {}) => {
+  const all = { host: '127.0.0.1:5000', cookie: `runline-5000=${TOKEN}`, ...headers };
+  const headersDistinct = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined).map(([k, v]) => [k, [v].flat()]));
+  return { method: 'GET', url: '/', headersDistinct, ...more };
+};
+const status = (...args) => guard.refusal(request(...args))?.status ?? 'allowed';
+
+test('a request of the page itself is allowed', () => {
+  assert.equal(status(), 'allowed');
+  assert.equal(status({ origin: 'http://127.0.0.1:5000', 'sec-fetch-site': 'same-origin' }), 'allowed');
+  assert.equal(status({ 'sec-fetch-site': 'none' }), 'allowed');
+});
+
+test('only GET', () => {
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE', 'get']) assert.equal(status({}, { method }), 405, method);
+});
+
+test('a request with a body is refused', () => {
+  assert.equal(status({ 'content-length': '5' }), 400);
+  assert.equal(status({ 'transfer-encoding': 'chunked' }), 400);
+});
+
+test('only the exact host', () => {
+  for (const host of [undefined, '', 'localhost:5000', '127.0.0.1', '127.0.0.1:5001', '127.0.0.1:50000', 'evil.test', 'evil.test:5000', '127.0.0.1:5000.evil.test', '[::1]:5000', '0.0.0.0:5000', ['127.0.0.1:5000', 'evil.test']]) {
+    assert.equal(status({ host }), 403, String(host));
+  }
+});
+
+test('only its own origin', () => {
+  for (const origin of ['null', 'http://evil.test', 'http://localhost:5000', 'http://127.0.0.1:5001', 'https://127.0.0.1:5000', 'http://127.0.0.1:5000.evil.test', ['http://127.0.0.1:5000', 'http://evil.test']]) {
+    assert.equal(status({ origin }), 403, String(origin));
+  }
+});
+
+test('another site or another port of this machine is refused even with the cookie', () => {
+  for (const site of ['cross-site', 'same-site', 'other']) assert.equal(status({ 'sec-fetch-site': site }), 403, site);
+});
+
+test('no cookie, a wrong, short, long, other or empty one', () => {
+  for (const cookie of [undefined, '', 'runline-5000=', 'runline-5000=x', `runline-5000=${TOKEN}x`, `runline-5000=${TOKEN.slice(1)}`, `runline-5001=${TOKEN}`, `xrunline-5000=${TOKEN}`, `a="runline-5000=${TOKEN}"`]) {
+    assert.equal(status({ cookie }), 401, String(cookie));
+  }
+});
+
+test('the cookie is found among others, and a wrong one of the same name does not hide it', () => {
+  assert.equal(status({ cookie: `a=1; runline-5000=${TOKEN}; b=2` }), 'allowed');
+  assert.equal(status({ cookie: `runline-5000=old; runline-5000=${TOKEN}` }), 'allowed');
+});
+
+test('the opened address asks for the cookie only with the right token, on / only', () => {
+  const opens = (url, headers) => guard.opens(request({ cookie: undefined, ...headers }, { url }));
+  assert.equal(opens(`/?token=${TOKEN}`), true);
+  for (const url of ['/', '/?token=', '/?token=x', `/?token=${TOKEN}x`, `/other?token=${TOKEN}`, `/?x=1&token=${TOKEN}`, `//evil.test/?token=${TOKEN}`]) assert.equal(opens(url), false, url);
+});
+
+test('an address that is not a plain path is refused', () => {
+  for (const url of ['http://evil.test/', 'http://127.0.0.1:5000/', '//evil.test/', '*', '']) assert.equal(status({}, { url }), 400, url);
+});
+
+test('the cookie cannot be read by a page nor sent by another site', () => {
+  assert.equal(guard.cookie, `runline-5000=${TOKEN}; Path=/; HttpOnly; SameSite=Strict`);
+});
+
+test('each token is new and long', () => {
+  assert.notEqual(newToken(), newToken());
+  assert.match(newToken(), /^[A-Za-z0-9_-]{43}$/);
+});

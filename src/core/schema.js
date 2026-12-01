@@ -15,6 +15,7 @@ const text = (max) => (v) => (typeof v !== 'string' ? BAD : v.length > max ? `${
 const short = text(300);
 const long = text(20_000);
 const match = (re) => (v) => (typeof v === 'string' && re.test(v) ? v : BAD);
+export const isId = (v) => id(v) !== BAD;
 const id = match(/^[a-z][a-z0-9-]{0,39}:(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._:-]{0,149}$/);
 export const isAdapterId = (v) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(v);
 const time = (v) => (Number.isFinite(v) && v >= 0 ? v : BAD);
