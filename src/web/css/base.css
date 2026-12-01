@@ -1,0 +1,54 @@
+:root {
+  color-scheme: light dark;
+  --paper: #fff; --ink: #1b1f24; --soft: #5f6871; --faint: #e4e7ea; --hair: #eff1f3; --wash: #f5f6f8;
+  --go: #0e6b50; --go-soft: #cfe5dd; --on-go: #fff;
+  --done: #a9b7c2; --on-done: #1b1f24; --ended: #dfe5ea;
+  --warn: #ad5e08; --cut: #b3392f; --cut-soft: #f3dcda;
+  --row: 22px; --lane: 150px; --side: 36px; --drawer: min(468px, 46vw);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #16191d; --ink: #e8ebee; --soft: #9aa4ad; --faint: #2e343a; --hair: #23282d; --wash: #1e2328;
+    --go: #3db389; --go-soft: #1f4639; --on-go: #06251b;
+    --done: #566470; --on-done: #f2f4f6; --ended: #30383f;
+    --warn: #dd8f35; --cut: #e4695d; --cut-soft: #4b2522;
+  }
+}
+@media (pointer: coarse) { :root { --row: 32px; } }
+@media (max-width: 899px) { :root { --side: 20px; } }
+@media (max-width: 699px) { :root { --side: 16px; } }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 13px/1.45 "Helvetica Neue", Helvetica, Arial, sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, pre { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+h2, h3, h4 { font-size: 13px; font-weight: 600; }
+b { font-weight: 600; }
+i { font-style: normal; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.soft { color: var(--soft); }
+.none { color: var(--soft); padding: 7px 0; }
+.link { text-decoration: underline; text-decoration-color: var(--done); text-underline-offset: 3px; }
+.link:hover { text-decoration-color: currentColor; }
+.rows > li { border-top: 1px solid var(--faint); }
+.long { white-space: pre-wrap; }
+summary { cursor: pointer; }
+summary::marker { color: var(--soft); }
+.dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 2px; margin-right: 7px; }
+
+/* One look per state, shared by bars, legend and dots. */
+.running { --fill: var(--go); }
+.quiet { --fill: var(--go-soft); --edge: var(--go); }
+.done { --fill: var(--done); }
+.ended { --fill: var(--ended); --edge: var(--done); }
+.partial, .blocked { --fill: var(--warn); }
+.cut { --fill: repeating-linear-gradient(135deg, var(--cut) 0 3px, var(--cut-soft) 3px 7px); }
+.unknown { --fill: var(--paper); --edge: var(--soft); }
+.dot, .swatch, .bar { background: var(--fill); box-shadow: inset 0 0 0 1px var(--edge, transparent); }
+.unknown:is(.dot, .swatch, .bar) { box-shadow: none; border: 1px dashed var(--edge); }
+
+#tip { position: fixed; z-index: 30; max-width: 320px; padding: 8px 11px; border-radius: 4px; background: var(--ink); color: var(--paper); font-size: 12px; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }

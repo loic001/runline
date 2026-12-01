@@ -73,10 +73,19 @@ Ids go through `encodeURIComponent`. 404: unknown, or gone. 502: the source coul
 
 Events of the stream:
 
-- `state`: `{ schema, rev, pending, state }`, first, and again after each reconnection. `pending`: ids of the sources not read yet.
+- `state`: `{ schema, rev, pending, title, state }` (`title`: the name of the folder), first, and again after each reconnection. `pending`: ids of the sources not read yet.
 - `change`: `{ schema, rev, pending, change }`, for `patch(state, change)`. `rev` goes up by one.
 - `beat`: `{ schema, now }`, every 10 seconds. Without any event for 25 seconds, say that the reading stopped.
 
 In the stream, attempts have no `asked`, no `files`, and evidence has no `summary`: they come with the agent. Sources are read only while a page is open, and 30 seconds after.
 
 The policy of the page (CSP): own files only, no inline script or style, no `style` attribute in HTML (`element.style.x = ...` works), no `innerHTML` (trusted types), no `data:` image.
+
+## The page
+
+`src/web`, plain modules, no build. One direction: `model/` (pure: state -> board, lanes, pixels, words) -> `views/` (pure: board -> description) -> `lib/h.js` (makes the page match it, keeping nodes). `main.js` joins them; `connection.js`, `detail.js`, `actions.js`, `gestures.js`, `keys.js`, `address.js` each do one thing, `dom.js` alone touches sizes and focus.
+
+- The page adds one look to the states: `ended`, for reason `no-outcome`. It is pale grey, never the grey of done. A phase of such agents is `ended` too.
+- When the reading stops, nobody is shown at work.
+- The address keeps `agent`, `attempt`, `plan`, `q`, `show`, `run`, `span`, `end` after `#`.
+- `test/web/page.test.js` drives a real Chrome (`CHROME_PATH`, or the usual places) and is skipped without one.

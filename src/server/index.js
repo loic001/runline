@@ -18,10 +18,10 @@ const HEADERS = {
 };
 
 /** Gives `{ address, port, close }`; the address holds the token. */
-export async function serve({ adapters, ctx, files, port, anyPort = false, beat, ...pace }) {
+export async function serve({ adapters, ctx, title, files, port, anyPort = false, beat, ...pace }) {
   const board = createBoard(adapters, ctx, pace);
   const detail = createDetail(board, adapters, ctx);
-  const stream = createStream(board, { now: ctx.now, beat });
+  const stream = createStream(board, { now: ctx.now, title, beat });
   const token = newToken();
   let guard;
 

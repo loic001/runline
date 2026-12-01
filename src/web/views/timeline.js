@@ -1,0 +1,111 @@
+import { h } from '../lib/h.js';
+import { LOOKS, isLive, why, word } from '../model/words.js';
+import { PRESETS, presetOf } from '../model/layout.js';
+import { clock, span, when } from '../model/time.js';
+
+const PRESET_WORDS = { '30m': '30 min', '2h': '2 h', all: 'All' };
+const px = (n) => `${n.toFixed(2)}px`;
+
+export function timeline(p) {
+  return h('section', { class: 'timeline' }, tools(p),
+    h('div', { class: 'chart', ref: p.act.chart },
+      axis(p), overlay(p),
+      p.lanes.map((lane) => laneRow(lane, p)),
+      nothing(p)),
+    p.lanes.length && p.hiddenLanes ? h('p', { class: 'more' },
+      h('button', { class: 'link', onclick: () => p.act.preset(null) }, `${p.hiddenLanes} ${p.hiddenLanes === 1 ? 'lane has' : 'lanes have'} nothing in this period. Show all`)) : null);
+}
+
+/** The legend is the filter. */
+function tools({ board, filter, view, act }) {
+  const preset = presetOf(view);
+  return h('div', { class: 'tools' },
+    h('h2', null, 'Timeline'),
+    h('div', { class: 'legend', role: 'group', 'aria-label': 'Show only' }, LOOKS.filter((l) => board.counts[l] || filter.looks.includes(l)).map((l) => {
+      const on = filter.looks.includes(l);
+      return h('button', { key: l, class: filter.looks.length && !on ? 'chip off' : 'chip', 'aria-pressed': String(on), title: `${on ? 'Stop showing' : 'Show'} only ${word(l)}`, onclick: () => act.filter({ looks: on ? filter.looks.filter((x) => x !== l) : [...filter.looks, l] }) },
+        h('i', { class: `swatch ${l}` }), l === 'ended' ? 'ended' : word(l), h('span', { class: 'soft' }, String(board.counts[l])));
+    })),
+    h('div', { class: 'controls' },
+      h('input', { id: 'search', type: 'search', placeholder: 'Search agents', 'aria-label': 'Search agents', autocomplete: 'off', spellcheck: 'false', value: filter.text, oninput: (e) => act.filter({ text: e.target.value }) }),
+      h('div', { class: 'segments', role: 'group', 'aria-label': 'Period' },
+        PRESETS.map(([name, ms]) => h('button', { key: name, 'aria-pressed': String(preset === name), onclick: () => act.preset(ms) }, PRESET_WORDS[name])),
+        h('button', { 'aria-label': 'Zoom out', onclick: () => act.zoom(1.6) }, '−'),
+        h('button', { 'aria-label': 'Zoom in', onclick: () => act.zoom(1 / 1.6) }, '+')),
+      h('button', { class: 'follow', 'aria-pressed': String(view.end === null), onclick: () => act.follow() }, 'Follow now')));
+}
+
+function axis({ win, width, ticks, marks, now, act }) {
+  const x = (t) => ((t - win.from) / (win.to - win.from)) * width;
+  const nowX = x(now);
+  const seen = now >= win.from && now <= win.to;
+  return h('div', { class: 'axis', 'aria-hidden': 'true' },
+    ticks.filter((t) => !seen || Math.abs(x(t.at) - nowX) > 44).map((t) => h('span', { key: t.at, class: 'tick', style: { left: px(x(t.at)) } }, t.label)),
+    seen ? h('span', { key: 'now', class: 'tick now', style: { left: px(nowX) } }, clock(now)) : null,
+    marks.map((m) => h('i', { key: `mark ${m.id}`, class: `mark ${m.kind}`, style: { left: px(m.x) }, ...hovering(act, () => markLines(m, now)) })));
+}
+
+/** Hour lines, now, interruptions, and the period being drawn. */
+function overlay({ win, width, ticks, marks, now, pick, act }) {
+  const x = (t) => ((t - win.from) / (win.to - win.from)) * width;
+  return h('div', { class: 'overlay', 'aria-hidden': 'true' },
+    ticks.map((t) => h('i', { key: t.at, class: 'hour', style: { left: px(x(t.at)) } })),
+    marks.filter((m) => m.kind === 'cut').map((m) => h('i', { key: m.id, class: 'cut-line', style: { left: px(m.x) } })),
+    now >= win.from && now <= win.to ? h('i', { key: 'now', class: 'now-line', style: { left: px(x(now)) } }) : null,
+    pick ? h('i', { key: 'pick', class: 'pick', style: { left: px(Math.min(pick.a, pick.b)), width: px(Math.abs(pick.a - pick.b)) } }) : null);
+}
+
+function laneRow(lane, p) {
+  return h('div', { class: 'lane', key: lane.id, role: 'group', 'aria-label': [lane.title, lane.run].filter(Boolean).join(', ') },
+    h('div', { class: 'lane-name' }, h('b', { title: lane.title }, lane.title), lane.run && p.manyRuns ? h('span', { title: lane.run }, lane.run) : null),
+    h('div', { class: 'lane-rows', style: { '--rows': String(lane.rows) } }, lane.placed.map((b) => bar(b, p))));
+}
+
+function bar(b, p) {
+  const { selected, act } = p;
+  const on = selected === b.id;
+  const kin = !on && (p.kin === b.agentId);
+  const first = selected && p.lanes.some((l) => l.placed.some((x) => x.id === selected)) ? selected : lastPlaced(p.lanes);
+  return h('button', {
+    key: b.id, 'data-bar': b.id, class: `bar ${b.look} ${b.side}${kin ? ' kin' : ''}`, tabindex: first === b.id ? 0 : -1,
+    'aria-pressed': String(on), 'aria-label': barLines(b, p).join('. '),
+    style: { left: px(b.x), width: px(b.w), '--at': String(b.row), '--tail': px(b.tailW) },
+    onclick: (e) => act.select(b.agentId, b.id, e),
+    ...hovering(act, () => barLines(b, p), b.agentId),
+  }, b.tailW ? h('i', { class: 'tail' }) : null, h('span', { class: 'tag' }, b.text));
+}
+
+const lastPlaced = (lanes) => lanes.flatMap((l) => l.placed).reduce((a, b) => (a && a.from > b.from ? a : b), null)?.id;
+
+/** The words of a bar: for the hover, and for a screen reader. */
+function barLines(b, { now, stale, board }) {
+  const total = board.tries.get(b.agentId);
+  const name = total > 1 ? `${b.label}, attempt ${b.attempt.number} of ${total}` : b.label;
+  const end = b.look === 'running' ? 'now' : when(b.to, now);
+  const state = [word(b.look), b.note.includes('waits') ? 'waits for you' : null].filter(Boolean).join(', ');
+  return [name, state, `${when(b.from, now)} to ${end}, ${span(b.to - b.from)}`, why(b.attempt, stale)].concat(isLive(b.look) && b.attempt.doing ? [b.attempt.doing] : []);
+}
+
+function markLines({ kind, marks }, now) {
+  if (kind === 'cut') return marks.map((m) => `${when(m.at, now)}  ${m.text}`);
+  const shown = marks.slice(-6).map((m) => `${when(m.at, now)}  ${m.text}`);
+  return [marks.length === 1 ? '1 commit' : `${marks.length} commits`, ...shown, ...(marks.length > 6 ? [`and ${marks.length - 6} before`] : [])];
+}
+
+const hovering = (act, lines, agentId = null) => {
+  const show = (e) => act.hover({ lines: lines(), agentId, box: e.currentTarget.getBoundingClientRect(), x: e.clientX || null });
+  return {
+    onpointerenter: (e) => e.pointerType === 'mouse' && show(e),
+    onpointerleave: () => act.hover(null),
+    onfocus: (e) => e.currentTarget.matches(':focus-visible') && show(e),
+    onblur: () => act.hover(null),
+  };
+};
+
+function nothing({ board, lanes, hiddenLanes, filter, pending, matches = board.shown.length, act }) {
+  if (lanes.length) return null;
+  const filtered = filter.text || filter.looks.length || filter.run;
+  if (!board.bars.length) return h('p', { class: 'none' }, pending.length ? 'Reading the sources.' : 'No agent has worked in this folder in the last days. An agent appears here as soon as it starts.');
+  if (filtered && !matches) return h('p', { class: 'none' }, 'Nothing matches. ', h('button', { class: 'link', onclick: () => act.clear() }, 'Clear the filters'));
+  return hiddenLanes ? h('p', { class: 'none' }, 'Nothing in this period. ', h('button', { class: 'link', onclick: () => act.preset(null) }, 'Show all')) : null;
+}

@@ -1,0 +1,54 @@
+// The few things that only the real page knows: sizes, focus, width of words.
+
+import { attachGestures } from './gestures.js';
+
+export function createDom({ onWidth }) {
+  const widths = new Map();
+  let act;
+  let chart;
+  let opener = null;
+  let pen;
+  const bar = (id) => document.querySelector(`[data-bar="${CSS.escape(id)}"]`);
+  const laneWidth = () => parseFloat(getComputedStyle(chart).getPropertyValue('--lane')) || 0;
+
+  return {
+    ready: (given) => { act = given; },
+    chart(node) {
+      chart = node;
+      attachGestures(node, act);
+      new ResizeObserver(() => onWidth(Math.round(node.clientWidth - laneWidth()))).observe(node);
+    },
+    laneWidth,
+    measure(text) {
+      if (!widths.has(text)) {
+        pen ??= document.createElement('canvas').getContext('2d');
+        pen.font = '12px "Helvetica Neue", Helvetica, Arial, sans-serif';
+        if (widths.size > 5000) widths.clear();
+        widths.set(text, pen.measureText(text).width + 1);
+      }
+      return widths.get(text);
+    },
+    search() {
+      document.getElementById('search')?.focus();
+      return true;
+    },
+    /** Once the board has its new width. */
+    showBar: (id) => setTimeout(() => bar(id)?.scrollIntoView({ block: 'nearest' }), 150),
+    remember: () => { opener = document.activeElement; },
+    focusedBar: () => document.activeElement?.dataset?.bar ?? document.querySelector('.bar[aria-pressed="true"]')?.dataset.bar ?? null,
+    focusBar(id) {
+      bar(id)?.focus({ focusVisible: true });
+      bar(id)?.scrollIntoView({ block: 'nearest' });
+    },
+    focusBack(id) {
+      const from = opener?.isConnected && opener !== document.body ? opener : null;
+      (id && !from?.matches?.('button:not(.bar)') ? bar(id) ?? from : from)?.focus({ preventScroll: true });
+      opener = null;
+    },
+    focusDrawer() {
+      const title = document.getElementById('drawer-title');
+      title?.focus();
+      return Boolean(title);
+    },
+  };
+}

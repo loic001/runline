@@ -6,7 +6,7 @@ import { light, safe } from './safe.js';
 const MOST = 16;
 const BEHIND = 8 * 1024 * 1024; // a page that does not read is let go; it will ask for the state again
 
-export function createStream(board, { now, beat = 10_000 }) {
+export function createStream(board, { now, title = null, beat = 10_000 }) {
   let open = 0;
   return {
     full: () => open >= MOST,
@@ -17,7 +17,7 @@ export function createStream(board, { now, beat = 10_000 }) {
       };
       open += 1;
       const leave = board.subscribe(({ state, change, ...more }) => {
-        if (state) send('state', safe({ ...more, state: light(state) }));
+        if (state) send('state', safe({ ...more, title, state: light(state) }));
         else send('change', safe({ ...more, change: { ...change, set: light(change.set) } }));
       });
       const timer = setInterval(() => send('beat', { schema: SCHEMA, now: now() }), beat);

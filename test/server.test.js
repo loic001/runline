@@ -274,3 +274,15 @@ test('closing ends the streams', async (t) => {
   await server.close();
   await ended;
 });
+
+test('the first message says which folder it is; its name is redacted like any text', async (t) => {
+  const { open } = await setup(t, { title: `harbour ${KEY}` });
+  const res = await open('/api/stream');
+  t.after(() => res.destroy());
+  for await (const { event, data } of messages(res)) {
+    assert.equal(event, 'state');
+    assert.match(data.title, /^harbour /);
+    assert.ok(!data.title.includes(KEY));
+    break;
+  }
+});

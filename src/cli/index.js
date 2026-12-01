@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { adapters } from '../adapters/index.js';
 import { merge } from '../core/index.js';
 import { readSource } from '../adapter.js';
@@ -34,7 +34,7 @@ export async function main(args, { print, complain, onStop }) {
 
   const files = loadFiles([['/', join(SRC, 'web')], ['/core/', join(SRC, 'core')]]);
   try {
-    const server = await serve({ adapters: sources, ctx, files, port: options.port ?? PORT, anyPort: options.port === null });
+    const server = await serve({ adapters: sources, ctx, title: options.demo ? 'Demo' : basename(ctx.root), files, port: options.port ?? PORT, anyPort: options.port === null });
     onStop(() => server.close());
     await print(`${server.address}\nKeep this address to yourself. Ctrl+C to stop.\n`);
     if (options.open) openBrowser(server.address);

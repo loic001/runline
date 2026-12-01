@@ -1,0 +1,170 @@
+// The whole page in a real browser, on the demo. Skipped where there is no Chrome.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { demoAdapters } from '../../src/demo/index.js';
+import { loadFiles } from '../../src/server/files.js';
+import { serve } from '../../src/server/index.js';
+import { chrome, chromePath } from './chrome.js';
+
+const SRC = join(import.meta.dirname, '../../src');
+const files = () => loadFiles([['/', join(SRC, 'web')], ['/core/', join(SRC, 'core')]]);
+const bar = (label, n = 0) => `[...document.querySelectorAll('.bar')].filter((b) => b.getAttribute('aria-label').startsWith(${JSON.stringify(label)}))[${n}]`;
+const DRAWER = "!document.getElementById('drawer').hidden && document.querySelector('.entry') && document.getElementById('drawer-title').textContent";
+
+test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
+  const browser = await chrome();
+  t.after(() => browser.close());
+  const opened = []; // also closed when a step fails
+  t.afterEach(async () => { for (const done of opened.splice(0)) await done(); });
+  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
+    const server = await serve({ adapters, ctx: { root: '/', home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500 });
+    const page = await browser.page(options);
+    opened.push(async () => { await page.close(); await server.close(); });
+    await page.go(server.address + hash);
+    await page.until(ready);
+    await page.run('new Promise((r) => setTimeout(r, 400))');
+    return { server, page };
+  }
+  const step = (name, fn) => t.test(name, fn);
+  const at = (page, expression) => page.run(`(() => { const b = (${expression}).getBoundingClientRect(); return { x: b.left + Math.min(8, b.width / 2), y: b.top + b.height / 2 }; })()`);
+  const clickOn = async (page, expression) => {
+    await page.run(`(${expression}).scrollIntoView({ block: 'center' })`);
+    const { x, y } = await at(page, expression);
+    await page.mouse(['mouseMoved', x, y], ['mousePressed', x, y], ['mouseReleased', x, y]);
+  };
+
+  await step('a click opens the agent: result, attempts, log, one entry; the address keeps it; Back closes', async () => {
+    const { page } = await open();
+    await clickOn(page, bar('tide store, attempt 2'));
+    assert.equal(await page.until(DRAWER), 'tide store');
+    assert.match(await page.run("document.querySelector('.drawer-body').innerText"), /cut, stopped by a person[\s\S]*24 tests pass[\s\S]*src\/tides\/store\.js/);
+    await page.click('button.line');
+    assert.match(await page.until("document.querySelector('.opened pre')?.innerText"), /\w/);
+    await page.until("location.hash.includes('attempt=demo-agents%3Atide-store.2')");
+    await page.run('location.reload()');
+    await page.until("document.readyState === 'complete' && document.querySelector('.entry')");
+    assert.equal(await page.run("document.getElementById('drawer-title').textContent"), 'tide store');
+    await page.run('history.back()');
+    await page.until("document.getElementById('drawer')?.hidden");
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('keyboard alone: Enter opens and goes in, arrows change agent, Esc closes and comes back', async () => {
+    const { page } = await open();
+    await page.run(`${bar('contract')}.focus()`);
+    await page.key('ArrowDown');
+    assert.notEqual(await page.run('document.activeElement.dataset.bar'), 'demo-agents:contract.1');
+    const on = await page.run('document.activeElement.dataset.bar');
+    await page.key('Enter');
+    await page.until(DRAWER);
+    await page.until("document.activeElement.id === 'drawer-title'");
+    const name = await page.run("document.getElementById('drawer-title').textContent");
+    await page.key('ArrowRight');
+    await page.until(`document.getElementById('drawer-title').textContent !== ${JSON.stringify(name)} && document.querySelector('.entry')`);
+    await page.key('ArrowLeft');
+    await page.until(`document.getElementById('drawer-title').textContent === ${JSON.stringify(name)}`);
+    await page.key('Escape');
+    await page.until(`document.getElementById('drawer').hidden && document.activeElement.dataset.bar === ${JSON.stringify(on)}`);
+    await page.key('/');
+    await page.until("document.activeElement.id === 'search'");
+    for (const c of 'ferry') await page.key(c);
+    await page.until("document.querySelectorAll('.bar').length === 4 && document.querySelectorAll('.lane').length === 2");
+    await page.key('Escape');
+    await page.until("document.querySelectorAll('.bar').length > 10");
+    await page.key('Escape');
+    await page.until('document.activeElement === document.body');
+    await page.key('1');
+    await page.until("location.hash.includes('span=1800000')");
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('wheel with Ctrl zooms, wheel sideways leaves now, f comes back, a drawn period becomes the window', async () => {
+    const { page } = await open();
+    const lanes = await page.run("(() => { const b = document.querySelector('.lane-rows').getBoundingClientRect(); return { x: b.left, y: b.top + 2, w: b.width }; })()");
+    const pressed = "document.querySelector('.follow').getAttribute('aria-pressed')";
+    const ticks = () => page.run("[...document.querySelectorAll('.tick')].map((n) => n.textContent).join()");
+    const before = await ticks();
+    await page.mouse(['mouseWheel', lanes.x + 600, lanes.y, { deltaY: -50, modifiers: 2 }]);
+    await page.until(`[...document.querySelectorAll('.tick')].map((n) => n.textContent).join() !== ${JSON.stringify(before)}`);
+    await page.mouse(['mouseWheel', lanes.x + 300, lanes.y, { deltaX: -300 }]);
+    await page.until(`${pressed} === 'false'`);
+    await page.key('f');
+    await page.until(`${pressed} === 'true'`);
+    await page.key('3');
+    await page.until("document.querySelectorAll('.bar').length > 10");
+    const y = lanes.y + 3;
+    await page.mouse(['mouseMoved', lanes.x + 100, y], ['mousePressed', lanes.x + 100, y], ['mouseMoved', lanes.x + 300, y, { buttons: 1 }]);
+    await page.until("document.querySelector('.pick')");
+    await page.mouse(['mouseReleased', lanes.x + 300, y]);
+    await page.until(`!document.querySelector('.pick') && ${pressed} === 'false'`);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('updates keep nodes, scroll, focus and what is open', async () => {
+    const { page } = await open({ height: 600 });
+    await clickOn(page, bar('map search'));
+    await page.until(DRAWER);
+    await page.click('button.line');
+    await page.until("document.querySelector('.opened pre')");
+    await page.run(`window.kept = [...document.querySelectorAll('.bar, .entry, .lane, .plan')]; document.querySelector('.drawer-scroll').scrollTop = 150; scrollTo(0, 120); window.added = 0; window.seen = document.querySelector('.entry:nth-child(3)').getBoundingClientRect().top;
+      new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && !n.matches('.tick, .hour')) window.added += 1; }).observe(document.body, { childList: true, subtree: true });`);
+    const clockBefore = await page.run("document.querySelector('.clock').textContent");
+    await page.until(`document.querySelector('.clock').textContent !== ${JSON.stringify(clockBefore)}`);
+    await page.run('new Promise((r) => setTimeout(r, 3500))');
+    assert.deepEqual(await page.run("[window.added, window.kept.every((n) => n.isConnected), document.querySelector('.drawer-scroll').scrollTop, scrollY, Boolean(document.querySelector('.opened pre'))]"), [0, true, 150, 120, true]);
+  });
+
+  await step('new entries on top do not move what is read', async () => {
+    const { page } = await open();
+    const moved = await page.run(`(async () => {
+      const { h, render } = await import('/lib/h.js');
+      const { holdPlace } = await import('/lib/place.js');
+      const box = document.createElement('div');
+      Object.assign(box.style, { height: '100px', overflow: 'auto' });
+      box.style.setProperty('overflow-anchor', 'none');
+      document.body.append(box);
+      const rows = (ids) => ids.map((id) => h('p', { key: id, class: 'entry', style: { height: '30px' } }, id));
+      render(box, rows(['a', 'b', 'c', 'd', 'e', 'f']));
+      box.scrollTop = 70;
+      const c = box.children[2], before = c.getBoundingClientRect().top;
+      const keep = holdPlace(box, '.entry');
+      render(box, rows(['x', 'y', 'a', 'b', 'c', 'd', 'e', 'f']));
+      keep();
+      return c.getBoundingClientRect().top - before;
+    })()`);
+    assert.equal(moved, 0);
+  });
+
+  await step('when the server stops, nobody is shown at work', async () => {
+    const { page, server } = await open();
+    assert.ok(await page.run("document.querySelectorAll('.bar.running').length"));
+    await server.close();
+    await page.until("document.querySelector('.clock').innerText.includes('Reading stopped')");
+    assert.deepEqual(await page.run("[document.querySelectorAll('.bar.running, .bar.quiet, .phase.active').length, document.title]"), [0, 'Reading stopped, Demo']);
+  });
+
+  await step('small screens: no sideways scroll, the drawer is a dialog over an inert board', async () => {
+    const { page } = await open({ width: 360, height: 740, touch: true });
+    assert.equal(await page.run('document.documentElement.scrollWidth'), 360);
+    await page.run(`${bar('assemble')}.click()`);
+    await page.until(DRAWER);
+    assert.deepEqual(await page.run("[document.getElementById('drawer').getAttribute('role'), document.getElementById('app').inert, document.documentElement.scrollWidth]"), ['dialog', true, 360]);
+    await page.run("document.querySelector('[aria-label^=Close]').click()");
+    await page.until("document.getElementById('drawer').hidden && !document.getElementById('app').inert");
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('nothing in the folder, and a source that cannot be read', async () => {
+    const adapters = [{ id: 'none', label: 'Nothing', detect: () => false, read: async () => ({}) }, demoAdapters(Date.now()).at(-1)];
+    const { page } = await open({}, { adapters, ready: "document.querySelectorAll('.sources li').length === 2 && document.body.innerText.includes('Notes cannot be read')" });
+    assert.match(await page.run('document.body.innerText'), /No agent has worked in this folder/);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('a broken address opens the board', async () => {
+    const { page } = await open({}, { hash: '#agent=nobody&span=-3&show=x' });
+    await page.until("document.getElementById('drawer').innerText.includes('no longer')");
+    assert.deepEqual(page.problems.filter((p) => !p.includes('404')), []);
+  });
+});
