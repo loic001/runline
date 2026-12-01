@@ -1,0 +1,15 @@
+{"type":"launched"}
+{"type":"started","key":"v2:k1","agentId":"a1","label":"draft","phase":"Draft"}
+{"type":"result","key":"v2:k1","agentId":"a1","result":{"status":"done","summary":"Drafted. API_TOKEN=canary-in-a-result"}}
+{"type":"started","key":"v2:k2","agentId":"a2","label":"chart","phase":"Build"}
+{"type":"failed","key":"v2:k2","agentId":"a2"}
+{"type":"started","key":"v2:k3","agentId":"a4","label":"review","phase":"Build"}
+{"type":"result","key":"v2:k3","agentId":"a4","result":{"findings":[]}}
+{"type":"started","key":"v2:k4","agentId":"a5","label":"map","phase":"Build"}
+{"type":"result","key":"v2:k4","agentId":"a5","result":{"status":"blocked","summary":"Which icons?"}}
+{"type":"started","key":"v2:k5","agentId":"a6","label":"odd","phase":"Build"}
+{"type":"result","key":"v2:k5","agentId":"a6","result":{"status":"DONE_WITH_CONCERNS"}}
+{"type":"started","key":"v2:k6","agentId":"a7","label":"lost","phase":"Build"}
+{"type":"started","key":"v2:k2","agentId":"a3","label":"chart","phase":"Build"}
+{"type":"started","key":"v2:k7","agentId":"a8","label":"words","phase":"Build"}
+{"type":"result","key":"v2:k7","agentId":"a8","result":"Plain words."}

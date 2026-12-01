@@ -8,6 +8,8 @@
   "exports": {
     ".": "./src/core/index.js",
     "./adapter": "./src/adapter.js",
+    "./adapters": "./src/adapters/index.js",
+    "./redact": "./src/redact.js",
     "./testing": "./src/testing.js",
     "./demo": "./src/demo/index.js"
   },

@@ -1,0 +1,5 @@
+{"type":"started","key":"v2:k1","agentId":"b1","label":"import","phase":"Draft"}
+{"type":"result","key":"v2:k1","agentId":"b1","result":{"status":"done"}}
+{"type":"started","key":"v2:k2","agentId":"b2","label":"holidays","phase":"Draft"}
+{"type":"started","key":"v2:k3","agentId":"b3","label":"stops","phase":"Draft"}
+{"type":"failed","key":"v2:k3","agentId":"b3"}

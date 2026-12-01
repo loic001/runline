@@ -1,0 +1,42 @@
+// Where Claude Code keeps agents: projects/<folder>/<session>/subagents[/workflows/<run>].
+
+import { join } from 'node:path';
+import { fileInfo, files, folders } from '../lib/files.js';
+import { inTurns } from '../lib/snapshot.js';
+
+export const projectName = (path) => path.replace(/[^A-Za-z0-9]/g, '-');
+export const projectsOf = ({ home }) => join(home, '.claude', 'projects');
+
+/** Every group of agents with a sign after `since`: workflows, and the other agents of a session. */
+export async function findGroups(ctx, since) {
+  const top = projectsOf(ctx);
+  const sessions = (await inTurns(await folders(top), async (project) => (await folders(join(top, project))).map((session) => ({ project, session })), 8)).flat();
+  return (await inTurns(sessions, (s) => groupsOf(top, s, since, ctx.signal), 8)).flat();
+}
+
+async function groupsOf(top, { project, session }, since, signal) {
+  signal?.throwIfAborted();
+  const folder = join(top, project, session);
+  const agentsFolder = join(folder, 'subagents');
+  const groups = [];
+  const agents = await agentsIn(agentsFolder, since);
+  if (agents.length) groups.push({ project, session, agents });
+  for (const name of await folders(join(agentsFolder, 'workflows'))) {
+    const path = join(agentsFolder, 'workflows', name);
+    const journal = await fileInfo(join(path, 'journal.jsonl'));
+    if (!journal || journal.mtimeMs < since) continue;
+    groups.push({ project, session, name, journal, agents: await agentsIn(path, 0), end: join(folder, 'workflows', `${name}.json`), scripts: join(folder, 'workflows', 'scripts') });
+  }
+  return groups;
+}
+
+async function agentsIn(folder, since) {
+  const names = (await files(folder)).map((name) => name.match(/^agent-([\w-]+)\.jsonl$/)).filter(Boolean);
+  const found = await inTurns(names, async ([name, agentId]) => ({ agentId, info: await fileInfo(join(folder, name)), meta: join(folder, `agent-${agentId}.meta.json`) }));
+  return found.filter((a) => a.info && a.info.mtimeMs >= since);
+}
+
+export const scriptOf = async ({ scripts, name }) => {
+  const script = (await files(scripts)).find((f) => f.endsWith(`-${name}.js`));
+  return script ? fileInfo(join(scripts, script)) : null;
+};

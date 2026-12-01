@@ -1,0 +1,2 @@
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:00:00.000Z","type":"user","message":{"role":"user","content":"Find the piers."}}
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:05:00.000Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Found three piers."}],"stop_reason":"end_turn"}}

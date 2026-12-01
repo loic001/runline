@@ -1,0 +1,2 @@
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:10:00.000Z","type":"user","message":{"role":"user","content":"Say."}}
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:23:00.000Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Plain words."}],"stop_reason":"end_turn"}}

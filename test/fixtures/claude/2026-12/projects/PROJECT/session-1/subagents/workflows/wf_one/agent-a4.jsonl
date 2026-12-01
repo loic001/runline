@@ -1,0 +1,3 @@
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:10:00.000Z","type":"user","message":{"role":"user","content":"Review it."}}
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:20:00.000Z","type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_7","name":"StructuredOutput","input":{}}],"stop_reason":"tool_use"}}
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:20:00.000Z","type":"attachment","attachment":{"type":"structured_output","toolUseID":"toolu_x"}}

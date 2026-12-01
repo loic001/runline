@@ -36,4 +36,21 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 - Evidence that is there but cannot be read goes in `unread` on the attempt. Unknown lines go in `source.skipped`.
 - `activity` never carries commands or outputs. `entry` does, and the server redacts it.
 
+## The adapters
+
+`adapters()` from `runline/adapters` gives one of each. Make them once: they keep what did not change between two reads. None has `watch`: read them again every few seconds.
+
+| Adapter | Reads | Says |
+| --- | --- | --- |
+| openspec | `openspec/changes/*/tasks.md` of every worktree, and `openspec list --json` when installed and a file changed | Plans and tasks. When the two counts differ, the plan keeps an open task that says so. |
+| git | the last 40 commits of all branches, the status of the 20 worktrees with the last commits | Events `commit` and `worktree`. |
+| claude | `~/.claude/projects` of the last 7 days: workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. A run is of this folder when its session began here or one of its agents works here. |
+| superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. |
+| ralph | `.claude/ralph-loop.local.md`, `loop/BLOCKED.md`, `loop/PROGRESS.md` | One agent per loop, needs, activity. |
+| needs | `runline.needs.md` | Needs: each list item not ticked, or a heading with a text. |
+
+- Claude records that an agent ended, rarely how well. A result without `status` gives `unknown`, reason `no-outcome`: show it as ended with nothing claimed, not as a problem.
+- Files of a Claude attempt are those seen in the last part of its transcript.
+- Free text is redacted by the adapters already. `redact(text)` from `runline/redact` can be applied again to all that leaves.
+
 Check yours with `runline/testing`, see the top of `src/testing.js`.

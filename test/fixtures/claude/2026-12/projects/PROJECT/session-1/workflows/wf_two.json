@@ -1,0 +1,39 @@
+{
+ "runId": "wf_two",
+ "status": "killed",
+ "error": "Error: aborted",
+ "workflowName": "ferry-times",
+ "startTime": 1799992800000,
+ "durationMs": 1200000,
+ "phases": [
+  {
+   "title": "Draft"
+  },
+  {
+   "title": "Check"
+  }
+ ],
+ "workflowProgress": [
+  {
+   "type": "workflow_phase",
+   "index": 1,
+   "title": "Draft"
+  },
+  {
+   "type": "workflow_agent",
+   "agentId": "b1",
+   "state": "done"
+  },
+  {
+   "type": "workflow_agent",
+   "agentId": "b2",
+   "state": "progress"
+  },
+  {
+   "type": "workflow_agent",
+   "agentId": "b3",
+   "state": "error",
+   "error": "No room left\nstack"
+  }
+ ]
+}

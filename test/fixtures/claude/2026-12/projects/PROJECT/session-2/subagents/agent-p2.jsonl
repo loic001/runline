@@ -1,0 +1,4 @@
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:00:00.000Z","type":"user","message":{"role":"user","content":"Do it."}}
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:05:00.000Z","type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Bash","input":{"command":"x","description":"Draw the curve"}}],"stop_reason":"tool_use"}}
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:06:00.000Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"stopped","is_error":true}]}}
+{"isSidechain":true,"cwd":"/invented/root","version":"0.0.0","timestamp":"2027-01-15T07:06:00.000Z","type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}

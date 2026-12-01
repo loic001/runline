@@ -1,0 +1,193 @@
+// One agent transcript: JSON lines, undocumented, seen in December 2026.
+// Only the head and the tail are read, except when one entry is opened.
+
+import { basename, isAbsolute, relative } from 'node:path';
+import { eachLine, isEnvFile } from '../lib/files.js';
+import { clean, firstLine, opaque } from '../lib/text.js';
+
+const TAIL = 512 * 1024;
+const MOST = 8 * 1024 * 1024;
+const ACTIVITY = 4 * 1024 * 1024;
+const ENTRIES = 300;
+const KNOWN = new Set(['user', 'assistant', 'attachment', 'api-request', 'api-request-blob', 'api-request-shape', 'fork-context-ref', 'system', 'summary', 'progress']);
+
+/** A line as an object; null when it cannot be read. */
+function parse(line) {
+  try {
+    const value = JSON.parse(line.text);
+    return typeof value === 'object' && KNOWN.has(value?.type) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+const timeOf = (value) => {
+  const at = Date.parse(value.timestamp);
+  return Number.isNaN(at) ? null : at;
+};
+const content = (value) => {
+  const c = value.message?.content;
+  return typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c.filter((b) => typeof b === 'object' && b) : [];
+};
+const textOf = (value) => content(value).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+
+/** Where it works, when it began and what it was asked. */
+export async function readHead({ path }, signal) {
+  const head = { cwd: null, startedAt: null, asked: null, whole: false };
+  let lines = 0;
+  for await (const line of eachLine(path, { signal, longest: 1024 * 1024 })) {
+    if ((lines += 1) > 30) break;
+    const value = line.text && parse(line);
+    if (!value) continue;
+    head.cwd ??= typeof value.cwd === 'string' ? value.cwd : null;
+    head.startedAt ??= timeOf(value);
+    // The first lines are the request; the last of them is the agent's own.
+    if (value.type === 'user') head.asked = textOf(value) || head.asked;
+    else if (head.cwd && head.startedAt !== null) {
+      head.whole = true;
+      break;
+    }
+  }
+  head.asked = clean(task(head.asked), 4000);
+  return head;
+}
+
+/** A workflow puts a notice before the task and indents the task. */
+function task(text) {
+  if (!text?.startsWith('[Workflow harness')) return text;
+  const own = text.split('\n').filter((l) => l.startsWith('  ')).map((l) => l.slice(2)).join('\n');
+  return own.trim() ? own : text;
+}
+
+/** The last sign, what it does, the files it wrote and how it ended, from the last part of the file. */
+export async function readTail({ path, size }, cwd, signal) {
+  for (let part = TAIL; ; part *= 4) {
+    const tail = await readPart(path, Math.max(0, size - part), cwd, signal);
+    if (tail.lastSignAt !== null || part >= size || part >= MOST) return tail;
+  }
+}
+
+async function readPart(path, from, cwd, signal) {
+  const tail = { lastSignAt: null, doing: null, files: new Set(), end: null, skipped: 0 };
+  for await (const line of eachLine(path, { from, signal })) {
+    const value = line.tooLong ? null : parse(line);
+    if (!value) {
+      if (line.tooLong || (!line.partial && line.text.trim())) tail.skipped += 1;
+      continue;
+    }
+    const at = timeOf(value);
+    if (at !== null) tail.lastSignAt = Math.max(tail.lastSignAt ?? 0, at);
+    if (value.type === 'assistant') readAssistant(tail, value, at, cwd);
+    else if (value.type === 'user') readUser(tail, value, at);
+    else if (value.type === 'attachment' && value.attachment?.type === 'structured_output') tail.end = { kind: 'result', at, text: null };
+  }
+  return { ...tail, files: [...tail.files].sort() };
+}
+
+function readAssistant(tail, value, at, cwd) {
+  const text = textOf(value);
+  if (value.isApiErrorMessage) tail.end = { kind: 'stopped', at, cause: firstLine(text) };
+  else if (text && value.message?.stop_reason === 'end_turn') tail.end = { kind: 'result', at, text: clean(text, 4000) };
+  for (const block of content(value)) {
+    if (block.type !== 'tool_use') continue;
+    tail.end = null;
+    tail.doing = titleOf(block, cwd) ?? clean(block.name);
+    if (['Write', 'Edit', 'NotebookEdit'].includes(block.name)) {
+      const file = fileOf(block, cwd);
+      if (file) tail.files.add(file);
+    }
+  }
+}
+
+function readUser(tail, value, at) {
+  const text = textOf(value);
+  if (text.startsWith('[Request interrupted by user')) tail.end = { kind: 'stopped', at, cause: 'interrupted by the user' };
+  else if (text) tail.end = null; // asked something more
+}
+
+/** A file inside the agent's folder by its path there, another by its name. */
+function fileOf({ input }, cwd) {
+  const path = input?.file_path ?? input?.notebook_path;
+  if (typeof path !== 'string') return null;
+  const inside = isAbsolute(path) ? relative(cwd ?? '/', path) : path;
+  return clean(inside.startsWith('..') || isAbsolute(inside) ? basename(path) : inside);
+}
+
+/** The tool's own words for what it does, never its command. */
+const titleOf = (block, cwd) => firstLine(block.input?.description) ?? fileOf(block, cwd) ?? hint(block);
+
+/** The program, the host or the skill. */
+function hint({ name, input }) {
+  if (name === 'Bash') return programOf(input?.command);
+  if (name === 'Skill') return clean(input?.skill);
+  return name === 'WebFetch' && URL.canParse(input?.url) ? clean(new URL(input.url).hostname) : null;
+}
+
+/** The first program a command starts, after `cd`. Its arguments are never shown. */
+function programOf(command) {
+  if (typeof command !== 'string') return null;
+  const start = command.split('\n', 1)[0].replace(/^\s*(?:cd\s+[^\s;&|"']+\s*(?:&&|;)\s*)?(?:[A-Z_]{1,40}=[^\s"'$`]*\s+)*/, '');
+  return start.match(/^[a-z][a-z-]{0,14}\d{0,2}(?=\s|$)/)?.[0] ?? null;
+}
+
+const toolId = (id) => `claude:${opaque('tool', id)}`;
+const messageId = (value, text) => `claude:${opaque('message', value.uuid ?? value.timestamp, text)}`;
+const ended = (block) => block.type === 'tool_result' && block.tool_use_id;
+
+/** The last entries, without commands and outputs. */
+export async function readActivity({ path, size }, cwd, signal) {
+  const entries = new Map();
+  for await (const line of eachLine(path, { from: Math.max(0, size - ACTIVITY), signal })) {
+    const value = line.text && parse(line);
+    if (!value) continue;
+    const at = timeOf(value);
+    for (const block of content(value)) {
+      if (value.type === 'assistant' && block.type === 'tool_use' && block.id) {
+        const id = toolId(block.id);
+        entries.set(id, { id, at, tool: clean(block.name), title: titleOf(block, cwd), durationMs: null, ok: null, more: true });
+      } else if (value.type === 'assistant' && block.type === 'text' && block.text?.trim()) {
+        const id = messageId(value, block.text);
+        entries.set(id, { id, at, tool: null, title: 'Message', durationMs: null, ok: null, more: true });
+      } else if (value.type === 'user' && ended(block)) {
+        const entry = entries.get(toolId(block.tool_use_id));
+        if (!entry) continue;
+        entry.ok = block.is_error !== true;
+        entry.durationMs = at === null || entry.at === null ? null : Math.max(0, at - entry.at);
+      }
+    }
+  }
+  return [...entries.values()].slice(-ENTRIES);
+}
+
+/** One entry, looked for in the whole file, a line at a time. */
+export async function readOpened({ path }, entryId, signal) {
+  let use = null;
+  for await (const line of eachLine(path, { signal })) {
+    const value = line.text && parse(line);
+    if (!value) continue;
+    for (const block of content(value)) {
+      if (use) {
+        if (ended(block) && block.tool_use_id === use.id) return opened(use, block);
+      } else if (value.type === 'assistant' && block.type === 'tool_use' && block.id && toolId(block.id) === entryId) use = block;
+      else if (value.type === 'assistant' && block.type === 'text' && block.text?.trim() && messageId(value, block.text) === entryId) {
+        return { input: null, output: clean(block.text, 20_000) };
+      }
+    }
+  }
+  return use && opened(use, null);
+}
+
+const MENTIONS_ENV = /(?:^|[\s/"'`=<(*])\.env(?:rc)?(?![A-Za-z0-9])/;
+
+function opened(use, result) {
+  const input = use.name === 'Bash' && typeof use.input?.command === 'string' ? use.input.command : JSON.stringify(use.input ?? {}, null, 2);
+  const path = use.input?.file_path;
+  const env = MENTIONS_ENV.test(input) || (typeof path === 'string' && isEnvFile(path));
+  return { input: clean(input, 20_000), output: !result ? null : env ? 'Not shown: it reads an env file.' : clean(outputOf(result.content), 20_000) };
+}
+
+function outputOf(c) {
+  const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (typeof b?.text === 'string' ? b.text : `[${b?.type ?? 'unknown'}]`)).join('\n') : '';
+  // a search may answer with lines of an env file
+  return text.replace(/^.*(?:^|\/)\.env[\w.-]*[:-].*$/gm, 'Not shown: a line of an env file.');
+}

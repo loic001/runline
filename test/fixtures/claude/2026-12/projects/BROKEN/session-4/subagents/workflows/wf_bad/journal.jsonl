@@ -1,0 +1,8 @@
+{"type":"started","key":"v2:k1","agentId":"c1","label":"one","phase":"Build"}
+{"type":"result","key":"v2:k1","agentId":"c1","result":{"status":"done"}}
+{"type":"result","key":"v2:k1","agentId":"c1","result":{"sta
+{"type":"reopened","agentId":"c2"}
+{"type":"started","key":"v2:k2","agentId":"c2","label":"two","phase":"Build"}
+{"type":"result","key":"v2:k2","agentId":"c2","result":{"status":"done"}}
+{"type":"started","key":"v2:k3","agentId":"c3","label":"three","phase":"Build"}
+{"type":"result","key":"v2:k3","agentId":"c3","result":{"status":"done"}}
