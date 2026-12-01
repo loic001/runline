@@ -8,6 +8,7 @@
   "engines": { "node": ">=22" },
   "exports": {
     ".": "./src/core/index.js",
+    "./start": "./src/start.js",
     "./adapter": "./src/adapter.js",
     "./adapters": "./src/adapters/index.js",
     "./redact": "./src/redact.js",

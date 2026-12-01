@@ -8,6 +8,8 @@ import { header } from '../../src/web/views/header.js';
 import { liveList } from '../../src/web/views/live.js';
 import { needsList } from '../../src/web/views/needs.js';
 import { planGrid, planView } from '../../src/web/views/plans.js';
+import { stoppedList } from '../../src/web/views/stopped.js';
+import { markView } from '../../src/web/views/marks.js';
 import { runStrips } from '../../src/web/views/runs.js';
 import { timeline } from '../../src/web/views/timeline.js';
 import { findAll, textOf } from './fake-dom.js';
@@ -29,13 +31,76 @@ test('header: reading, stopped, locked', () => {
   assert.match(say('locked'), /address printed in the terminal/);
 });
 
+const NOBODY = { working: 0, quiet: 0 };
 test('at work: nobody is said in words', () => {
-  assert.match(textOf(liveList({ live: [], now: NOW, status: 'live', act })), /No agent at work/);
-  assert.match(textOf(liveList({ live: [], now: NOW, status: 'late', act })), /not known/);
-  const full = liveList({ live: board.live, now: NOW, status: 'live', act });
-  assert.match(textOf(full), /3 agents live.*no sign for 12 min/s);
+  assert.match(textOf(liveList({ live: [], crew: NOBODY, now: NOW, status: 'live', act })), /No agent at work/);
+  assert.match(textOf(liveList({ live: [], crew: NOBODY, now: NOW, status: 'late', act })), /not known/);
+  const full = liveList({ live: board.live, crew: board.crew, now: NOW, status: 'live', act });
+  assert.match(textOf(full), /2 at work, 1 quiet.*no sign for 12 min/s);
+  assert.match(textOf(liveList({ live: board.live.filter((b) => b.look === 'quiet'), crew: { working: 0, quiet: 1 }, now: NOW, status: 'live', act })), /^1 quiet/);
   buttons(full, 'assemble')[0].props.onclick({});
   assert.equal(calls.pop()[0], 'select');
+});
+
+test('nothing is stated before every source is read, or when one cannot be', () => {
+  const none = { now: NOW, status: 'live', act, live: [], needs: [], crew: { working: 0, quiet: 0 } };
+  for (const view of [liveList, needsList]) {
+    const says = (more) => textOf(view({ ...none, ...more }));
+    assert.match(says({ pending: ['claude'] }), /Reading\./);
+    assert.match(says({ failed: ['Claude Code'] }), /Not known: Claude Code cannot be read/);
+    for (const more of [{ pending: ['claude'] }, { failed: ['Claude Code'] }]) assert.doesNotMatch(says(more), /Nothing|No agent/);
+  }
+  assert.match(textOf(liveList({ ...none, live: board.live, failed: ['Git'] })), /Git cannot be read.*may be more/s);
+  assert.match(textOf(needsList({ ...none, needs: board.needs, pending: ['git'] })), /[Ss]till reading.*may be more/s);
+  assert.match(textOf(drawn({ board: { ...board, bars: [] }, lanes: [], failed: ['Claude Code'] })), /Not known: Claude Code/);
+});
+
+test('stopped: each with its run, its cause and since when; five, then all', () => {
+  const view = (more) => stoppedList({ stopped: board.stopped, now: NOW, expanded: new Set(), act, ...more });
+  assert.match(textOf(view()), /Stopped, not resumed \(4\).*tide alerts.*blocked.*47 min ago.*map layers.*partial.*offline copy.*stopped by a person/s);
+  buttons(view(), 'offline copy')[0].props.onclick({});
+  assert.equal(calls.pop()[0], 'select');
+  assert.equal(stoppedList({ stopped: [], now: NOW, expanded: new Set(), act }), null);
+  const many = [...board.stopped, ...board.stopped].map((b, i) => ({ ...b, id: `x:${i}` }));
+  assert.equal(findAll(view({ stopped: many }), (n) => n.tag === 'li').length, 5);
+  assert.match(textOf(view({ stopped: many })), /Show all \(8\)/);
+  assert.equal(findAll(view({ stopped: many, expanded: new Set(['stopped']) }), (n) => n.tag === 'li').length, 8);
+});
+
+test('the beginning of a need is read without a click', () => {
+  const need = { ...board.needs[0], detail: 'one\ntwo\nthree' };
+  const v = needsList({ needs: [need], now: NOW, act });
+  const [summary] = findAll(v, (n) => n.tag === 'summary');
+  assert.match(textOf(summary), /one.*two/s);
+  assert.doesNotMatch(textOf(summary), /three/);
+  assert.match(textOf(v), /three/);
+  assert.equal(findAll(needsList({ needs: [{ ...need, detail: 'one' }], now: NOW, act }), (n) => n.tag === 'details').length, 0);
+});
+
+test('a chip says how many are in the period; a mark can be reached, named and opened', () => {
+  const v = drawn({ here: { ...board.counts, cut: 0 } });
+  const [chip] = findAll(v, (n) => n.tag === 'button' && n.props.class?.startsWith('chip') && textOf(n).trim().startsWith('cut'));
+  assert.match(textOf(chip), new RegExp(`0 of ${board.counts.cut}`));
+  const cut = board.marks.find((m) => m.ids.length === 3);
+  const commits = board.marks.filter((m) => m.kind === 'commit');
+  const marked = drawn({ marks: [{ id: cut.id, kind: 'cut', x: 9, marks: [cut] }, { id: 'c', kind: 'commit', x: 50, marks: commits }] });
+  const marks = findAll(marked, (n) => n.props['data-mark']);
+  assert.deepEqual(marks.map((m) => [m.tag, m.props.tabindex]), [['button', -1], ['button', 0]]);
+  assert.match(marks[0].props['aria-label'], /\d\d:\d\d:\d\d.*3 agents cut: stopped by a person/);
+  marks[0].props.onclick({});
+  assert.deepEqual(calls.pop().slice(0, 2), ['selectMarks', [cut.id]]);
+  assert.equal(findAll(marked, (n) => n.props['aria-hidden'] === 'true' && findAll(n.kids, (k) => k.props['data-mark']).length).length, 0);
+  const listed = markView({ marks: [cut], board, now: NOW, act });
+  assert.match(textOf(listed), /stopped by a person.*tide store.*map layers.*offline copy/s);
+  buttons(listed, 'offline copy')[0].props.onclick({});
+  assert.equal(calls.pop()[0], 'select');
+});
+
+test('a cut tells by its words if it was resumed', () => {
+  const words = (label) => findAll(drawn(), (n) => n.props['data-bar'] && n.props['aria-label'].startsWith(label))[0].props;
+  assert.match(words('tide store, attempt 1')['aria-label'], /Resumed later/);
+  assert.match(words('tide store, attempt 1').class, /resumed/);
+  assert.match(words('offline copy')['aria-label'], /Not resumed/);
 });
 
 test('needs: nothing waits, or each with its agent', () => {
@@ -89,6 +154,26 @@ const log = { status: 'ok', available: true, entries: [{ id: 'd:1', at: NOW, too
 test('an agent: asked, result, interruptions, files, activity', () => {
   const text = textOf(open('tide store', log));
   for (const part of [/Store seven days/, /All points are built/, /cut, stopped by a person/, /src\/tides\/store.js/, /Run the tests/, /failed/]) assert.match(text, part);
+});
+
+test('a result shows what is missing and more; files that are not known are said so', () => {
+  assert.match(textOf(open('map layers', log)), /Missing.*list of icons.*Checks.*npm test/s);
+  assert.match(textOf(open('map search', log)), /Files not recorded/);
+  assert.match(textOf(open('tide store', log, { attemptId: 'demo-agents:tide-store.1' })), /Cut at the same time as.*map layers.*offline copy/s);
+});
+
+test('from a list, the timeline is one click away; every entry can be opened at once', () => {
+  const v = open('assemble', log);
+  buttons(v, 'Show in timeline')[0].props.onclick({});
+  assert.equal(calls.pop()[0], 'showInTimeline');
+  buttons(v, 'Open all')[0].props.onclick({});
+  assert.equal(calls.pop()[0], 'openAll');
+  assert.equal(buttons(open('assemble', log, { opened: { 'd:1': { status: 'ok' } } }), 'Close all').length, 1);
+});
+
+test('a run that was killed says so', () => {
+  const [run] = board.runs;
+  assert.match(textOf(runStrips({ runs: [{ ...run, outcome: 'killed' }], filter: { run: null }, act })), /killed/);
 });
 
 test('what it does now is told only for a live agent', () => {

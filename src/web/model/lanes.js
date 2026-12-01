@@ -19,9 +19,10 @@ export function barsOf(state, stale = false) {
     const look = attemptLook(attempt, stale);
     const end = attempt.endedAt ?? (look === 'running' ? state.now : attempt.lastSignAt) ?? from;
     const waits = waiting.has(agent.id) && last.get(agent.id) === attempt.id;
-    const note = [look === 'partial' || look === 'blocked' ? look : null, waits ? 'waits for you' : null].filter(Boolean).join(', ');
+    const found = attempt.evidence.findLast((e) => e.kind === 'result')?.note;
+    const note = [look === 'partial' || look === 'blocked' ? look : null, found, waits ? 'waits for you' : null].filter(Boolean).join(', ');
     return [{
-      id: attempt.id, agentId: agent.id, runId: run?.id ?? null, agent, attempt, look, note,
+      id: attempt.id, agentId: agent.id, runId: run?.id ?? null, agent, attempt, look, note, resumed: last.get(agent.id) !== attempt.id,
       label: agent.label, lane: agent.lane, run: run?.title ?? null,
       from, to: Math.max(from, end), tail: look === 'quiet' ? state.now : null,
       words: [agent.label, agent.lane, run?.title, tasks.get(agent.taskId)?.title].filter(Boolean).join('\n').toLowerCase(),
@@ -33,6 +34,8 @@ export function filterBars(bars, { text, looks, run }) {
   const asked = text.trim().toLowerCase();
   return bars.filter((b) => b.words.includes(asked) && (!looks.length || looks.includes(b.look)) && (!run || b.runId === run));
 }
+
+export const barsIn = (bars, { from, to }) => bars.filter((b) => (b.tail ?? b.to) >= from && b.from <= to);
 
 export function countLooks(bars) {
   const counts = Object.fromEntries(LOOKS.map((l) => [l, 0]));

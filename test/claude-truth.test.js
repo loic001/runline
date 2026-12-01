@@ -184,7 +184,7 @@ test('what waits for a person is the question itself', async () => {
   assert.deepEqual(await needs({ status: 'partial', summary: 'Built.', questions: ['Red or green?', 'How long?'] }), [['Red or green?', 'Built.'], ['How long?', 'Built.']]);
   assert.deepEqual(await needs({ status: 'done', questions: 'Two things.\n1. Red or green?\n- How long?' }), [['Red or green?', null], ['How long?', null]]);
   assert.deepEqual(await needs({ status: 'done', questions: 'None.' }), []);
-  assert.deepEqual(await needs({ status: 'blocked', summary: 'Built.', missing: 'The key of the lamp\nand more' }), [['The key of the lamp', 'and more\nBuilt.']]);
+  assert.deepEqual(await needs({ status: 'blocked', summary: 'Built.', missing: '1. The key of the lamp\nand more' }), [['The key of the lamp', 'and more\nBuilt.']]);
   assert.deepEqual(await needs({ status: 'blocked', concerns: 'No light' }), [['No light', null]]);
   assert.deepEqual(await needs({ status: 'blocked' }), [['scanner is blocked', null]]);
   assert.deepEqual(await needs({ status: 'partial', missing: 'Half' }), []);

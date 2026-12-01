@@ -20,7 +20,7 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 - When two results cannot be ordered, the least green counts.
 - A source in error keeps its results and shows nobody at work.
 - Whatever the schema refuses is counted in `source.skipped` and takes the green away from what it belonged to.
-- A phase is done when all its agents are and a later phase began or the run ended. A phase whose agents are all done without that is `idle`.
+- A run carries its `outcome`: `completed`, `killed`, `failed`, or null when it is not known. A phase is done when the run ended as `completed` and all its agents are done. Without that, a phase whose agents are all done is `idle`, shown as "done so far". A later phase that began says nothing: steps loop.
 - A task ticked in one worktree is done and counts once; `doneIn` and `openIn` say where.
 
 ## Adapter
@@ -31,10 +31,12 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 - Every id is `adapterid:opaque`, with no slash. Ids name things, never places on disk.
 - Two attempts share an agent only if one is a new try of the other. Equal labels are not enough.
 - `lastSignAt` is the last time the agent itself wrote something.
+- A result may carry `note` (a few words, drawn by the bar) and `sections` (`[{ title, text }]`, shown with the agent).
 - `outcome: 'done'` only when the tool recorded that claim, with `proof` saying where. If the result does not say, leave `outcome` null.
 - `{ kind: 'stopped' }` only for a recorded stop, or a process seen ended. Give `cause` only when it is written down.
 - Evidence that is there but cannot be read goes in `unread` on the attempt. Unknown lines go in `source.skipped`.
-- `activity` never carries commands or outputs. `entry` does, and the server redacts it.
+- `activity` never carries commands or outputs: a title is the tool's own words, the first line of a message, or the program, a known sub-command and a file name. `entry` carries them, and the server redacts it.
+- A file that cannot be read is `unread` on what it belongs to. It must not hide the rest. A fault of the system is told by its code only: its text holds paths.
 
 ## The adapters
 
@@ -44,8 +46,8 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 | --- | --- | --- |
 | openspec | `openspec/changes/*/tasks.md` of every worktree, and `openspec list --json` when installed and a file changed | Plans and tasks. When the two counts differ, the plan keeps an open task that says so. |
 | git | the last 40 commits of all branches, the status of the 20 worktrees with the last commits | Events `commit` and `worktree`. |
-| claude | `~/.claude/projects` of the last 7 days: workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. A run is of this folder when its session began here or one of its agents works here. |
-| superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. |
+| claude | `~/.claude/projects` of the last 7 days: workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. An agent is of this folder when the folder it works in is inside it or one of its worktrees. The name Claude gives to a folder is shared by several, so it counts only when no agent of the group tells where it works. A run that lost agents this way has no outcome. |
+| superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. A task is done when its last line is one of the two complete lines of the tool. |
 | ralph | `.claude/ralph-loop.local.md`, `loop/BLOCKED.md`, `loop/PROGRESS.md` | One agent per loop, needs, activity. |
 | needs | `runline.needs.md` | Needs: each list item not ticked, or a heading with a text. |
 
@@ -53,13 +55,15 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 - Files of a Claude attempt are those seen in the last part of its transcript.
 - Free text is redacted by the adapters already. `redact(text)` from `runline/redact` can be applied again to all that leaves.
 
-Check yours with `runline/testing`, see the top of `src/testing.js`.
+`git` never starts a filter program: a file that a filter changes may then count as changed.
+
+Check yours with `runline/testing` and load it with `start()` from `runline/start`: the README has a whole example.
 
 ## The server
 
 `runline [--demo] [--port n] [--no-open] [--json]`. 127.0.0.1 only, port 4180, or any free one when it is taken and `--port` is not given. `serve()` in `src/server/index.js`.
 
-The address in the terminal, `/?token=...`, gives a cookie and goes to `/`. Every other request needs the cookie, the exact host `127.0.0.1:port`, no foreign `Origin` or `Sec-Fetch-Site`, GET, no body. Refusals: 400, 401, 403, 405 in plain text.
+The address in the terminal, `/?token=...`, gives a cookie and goes to `/`. The browser is opened with another one, `/?once=...`, which works once and for 20 seconds, because arguments of a process can be read by other users. The cookie is a third value. Every other request needs the cookie, the exact host `127.0.0.1:port`, no foreign `Origin` or `Sec-Fetch-Site`, GET, no body. Refusals: 400, 401, 403, 405 in plain text.
 
 | Address | Answer |
 | --- | --- |
@@ -77,7 +81,7 @@ Events of the stream:
 - `change`: `{ schema, rev, pending, change }`, for `patch(state, change)`. `rev` goes up by one.
 - `beat`: `{ schema, now }`, every 10 seconds. Without any event for 25 seconds, say that the reading stopped.
 
-In the stream, attempts have no `asked`, no `files`, and evidence has no `summary`: they come with the agent. Sources are read only while a page is open, and 30 seconds after.
+A source is told 50 ms after it is read. In the stream, attempts have no `asked`, no `files`, and evidence has no `summary` and no `sections`: they come with the agent. Sources are read only while a page is open, and 30 seconds after.
 
 The policy of the page (CSP): own files only, no inline script or style, no `style` attribute in HTML (`element.style.x = ...` works), no `innerHTML` (trusted types), no `data:` image.
 
@@ -86,6 +90,9 @@ The policy of the page (CSP): own files only, no inline script or style, no `sty
 `src/web`, plain modules, no build. One direction: `model/` (pure: state -> board, lanes, pixels, words) -> `views/` (pure: board -> description) -> `lib/h.js` (makes the page match it, keeping nodes). `main.js` joins them; `connection.js`, `detail.js`, `actions.js`, `gestures.js`, `keys.js`, `address.js` each do one thing, `dom.js` alone touches sizes and focus.
 
 - The page adds one look to the states: `ended`, for reason `no-outcome`. It is pale grey, never the grey of done. A phase of such agents is `ended` too.
-- When the reading stops, nobody is shown at work.
+- When the reading stops, nobody is shown at work. A step whose live agents are all quiet is `quiet`.
+- An empty list is stated as a fact only when every source was read.
+- `Stopped, not resumed`: agents whose last attempt is cut, partial, blocked, or silent for more than an hour. An earlier cut is drawn paler.
+- Only what opens from the timeline moves the page. Counts in the legend are of the period, then of all.
 - The address keeps `agent`, `attempt`, `plan`, `q`, `show`, `run`, `span`, `end` after `#`.
 - `test/web/page.test.js` drives a real Chrome (`CHROME_PATH`, or the usual places) and is skipped without one.

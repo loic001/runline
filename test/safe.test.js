@@ -22,10 +22,10 @@ test('a list of ids that is not one is redacted', () => {
 });
 
 test('the stream leaves out the long texts of an attempt and changes nothing else', () => {
-  const attempt = { id: 'acme:t', agentId: 'acme:a', doing: 'x', asked: 'long', files: ['a'], evidence: [{ kind: 'result', at: 1, outcome: 'done', proof: 'p', summary: 'long' }] };
+  const attempt = { id: 'acme:t', agentId: 'acme:a', doing: 'x', asked: 'long', files: ['a'], evidence: [{ kind: 'result', at: 1, outcome: 'done', proof: 'p', note: 'n', summary: 'long', sections: [{ title: 'Missing', text: 'long' }] }] };
   const run = { id: 'acme:r', title: 'r' };
   const out = light({ runs: [run], attempts: [attempt] });
-  assert.deepEqual(out, { runs: [run], attempts: [{ id: 'acme:t', agentId: 'acme:a', doing: 'x', evidence: [{ kind: 'result', at: 1, outcome: 'done', proof: 'p' }] }] });
+  assert.deepEqual(out, { runs: [run], attempts: [{ id: 'acme:t', agentId: 'acme:a', doing: 'x', evidence: [{ kind: 'result', at: 1, outcome: 'done', proof: 'p', note: 'n' }] }] });
   assert.equal(attempt.asked, 'long');
   assert.deepEqual(light({ runs: [run] }), { runs: [run] });
 });

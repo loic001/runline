@@ -23,6 +23,9 @@
 .tick { top: 2px; margin-left: var(--lane); transform: translateX(-50%); white-space: nowrap; }
 .tick.now { color: var(--go); font-weight: 600; }
 .mark { bottom: 1px; width: 11px; height: 10px; margin-left: calc(var(--lane) - 5px); }
+
+.mark { cursor: pointer; }
+.mark::before { content: ""; position: absolute; inset: -6px -3px -2px; }
 .mark::after { content: ""; position: absolute; inset: 2px; }
 .mark.commit::after { inset: 3px 4px; border-radius: 50%; background: var(--soft); }
 .mark.cut::after { background: var(--cut); clip-path: polygon(0 0, 100% 0, 50% 100%); }
@@ -54,10 +57,12 @@
 :is(.after, .before) .tag { background: var(--paper); }
 .after .tag { left: calc(100% + var(--tail)); }
 .before .tag { right: 100%; }
+.bar.resumed { --fill: repeating-linear-gradient(135deg, color-mix(in srgb, var(--cut) 35%, var(--paper)) 0 3px, var(--cut-soft) 3px 7px); }
 .tail { position: absolute; left: 100%; top: 8px; width: var(--tail); height: 2px; background: repeating-linear-gradient(90deg, var(--go) 0 4px, transparent 4px 8px); }
 .more { padding: 8px 0 0 var(--lane); color: var(--soft); border-top: 1px solid var(--faint); }
 .chart > .none { padding-left: var(--lane); border-top: 1px solid var(--faint); padding-top: 24px; padding-bottom: 24px; position: relative; z-index: 2; }
 
+@media (pointer: coarse) { .mark::before { inset: -14px -8px -6px; } }
 @media (pointer: coarse) { .bar { height: 26px; line-height: 26px; } .tail { top: 12px; } .chip, .segments button, .follow, #search { padding-top: 8px; padding-bottom: 8px; } }
 @media (prefers-color-scheme: dark) { .in:is(.partial, .blocked) .tag { color: #2b1800; } }
 @container (max-width: 640px) {

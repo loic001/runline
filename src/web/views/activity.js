@@ -7,8 +7,18 @@ const SAID = { error: 'The log could not be read. Trying again.', gone: 'The log
 
 export function activity({ log, opened, live, logFilter, now, act }) {
   return h('section', { class: 'activity' },
-    h('div', { class: 'activity-head' }, h('h3', null, 'Activity'), log?.entries.length ? choice(log.entries, logFilter, act) : null),
+    h('div', { class: 'activity-head' }, h('h3', null, 'Activity'), log?.entries.length ? h('div', { class: 'activity-tools' }, openAll(log.entries, opened, logFilter, act), choice(log.entries, logFilter, act)) : null),
     body({ log, opened, live, logFilter, now, act }));
+}
+
+const kept = (entries, logFilter) => entries.filter((e) => logFilter !== 'failed' || e.ok === false);
+
+/** Commands stay closed until asked. */
+function openAll(entries, opened, logFilter, act) {
+  const ids = kept(entries, logFilter).filter((e) => e.more).map((e) => e.id);
+  if (!ids.length) return null;
+  const all = ids.every((id) => opened[id]);
+  return h('button', { class: 'link', onclick: () => (all ? act.closeAll() : act.openAll(ids)) }, all ? 'Close all' : 'Open all');
 }
 
 function choice(entries, chosen, act) {
@@ -23,7 +33,7 @@ function body({ log, opened, live, logFilter, now, act }) {
   if (!log.available) return h('p', { class: 'none' }, 'This source keeps no log.');
   const wrong = SAID[log.status] ? h('p', { class: 'note bad' }, SAID[log.status]) : null;
   if (!log.entries.length) return wrong ?? h('p', { class: 'none' }, 'Nothing recorded yet.');
-  const entries = log.entries.filter((e) => logFilter !== 'failed' || e.ok === false).toReversed();
+  const entries = kept(log.entries, logFilter).toReversed();
   return [wrong,
     h('ol', { class: 'entries', key: 'entries' }, entries.map((e) => entry(e, opened[e.id], { live, now, act }))),
     entries.length ? null : h('p', { class: 'none' }, 'No failure in what is loaded.'),

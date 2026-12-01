@@ -7,7 +7,7 @@ import { createDom } from './dom.js';
 import { attachKeys } from './keys.js';
 import { createStore } from './lib/store.js';
 import { readAddress, writeAddress } from './model/address.js';
-import { NO_FILTER, firstStart, lastEnd } from './model/lanes.js';
+import { NO_FILTER, barsIn, countLooks, firstStart, lastEnd } from './model/lanes.js';
 import { cluster, defaultView, place, windowOf } from './model/layout.js';
 import { boardOf, sourceNotes } from './model/board.js';
 import { NOTHING, receive, serverNow, statusOf } from './model/live.js';
@@ -20,7 +20,7 @@ const chosen = readAddress(location.hash);
 const store = createStore({
   known: NOTHING, link: 'live', beat: 0, width: 0, page: innerWidth,
   filter: { ...NO_FILTER, text: chosen.text, looks: chosen.looks, run: chosen.run }, view: chosen.view,
-  agent: chosen.agent, plan: chosen.plan, detail: null, logFilter: 'all', expanded: new Set(),
+  agent: chosen.agent, plan: chosen.plan, marks: null, detail: null, logFilter: 'all', expanded: new Set(),
   hover: null, pick: null, focusNext: null,
 }, (fn) => (document.hidden ? setTimeout(fn, 200) : requestAnimationFrame(fn)));
 
@@ -47,7 +47,7 @@ function modelOf(s) {
   const lanes = all.filter((l) => l.placed.length);
   const notes = sourceNotes(state, s.known.pending, now);
   return {
-    ...base, state, board, clock, view, win, width, lanes, hiddenLanes: all.length - lanes.length,
+    ...base, state, board, clock, view, win, width, lanes, here: countLooks(barsIn(board.counted, win)), hiddenLanes: all.length - lanes.length,
     ticks: ticks(win.from, win.to, width), marks: cluster(board.marks, win, width), notes,
     readAt: Math.max(...state.sources.map((x) => x.readAt), -1),
   };
@@ -82,7 +82,7 @@ addEventListener('popstate', () => {
   const { text, looks, run, view, agent, attempt, plan } = readAddress(location.hash);
   if (agent) detail.open(agent, attempt);
   else detail.close();
-  store.set({ filter: { text, looks, run }, view: view ?? store.get().view, agent, plan });
+  store.set({ filter: { text, looks, run }, view: view ?? store.get().view, agent, plan, marks: null });
 });
 
 // What the server says.

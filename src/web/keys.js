@@ -18,6 +18,7 @@ function press(e, act) {
   const arrow = ARROWS[e.key];
   const inDrawer = e.target.closest('#drawer');
   if (arrow && inDrawer) return (arrow === 'left' || arrow === 'right') && !e.target.closest('pre') && act.step(arrow === 'left' ? -1 : 1);
+  if (arrow && e.target.closest('[data-mark]')) return (arrow === 'left' || arrow === 'right') && act.moveMark(arrow);
   if (arrow) return (e.target.closest('[data-bar]') || (e.target === document.body && arrow !== 'up' && arrow !== 'down')) && act.move(arrow);
   if (e.key in PRESETS) return act.preset(PRESETS[e.key]);
   if (e.key === '/') return act.search();

@@ -7,7 +7,7 @@ import { places } from '../lib/places.js';
 import { inTurns, snapshot } from '../lib/snapshot.js';
 import { clean, opaque } from '../lib/text.js';
 import { findGroups, projectName, projectsOf, scriptOf } from './find.js';
-import { readEnd, readJournal, readScript } from './run.js';
+import { readEnd, readJournal, readScript, unlisted } from './run.js';
 import { readActivity, readHead, readOpened, readTail } from './transcript.js';
 
 const RECENT = 7 * 24 * 3600_000;
@@ -202,7 +202,7 @@ function needsOf({ agentId, label, end, asks, worked: goesOn }) {
   if (asks.length) return asks.map((question, i) => need(i, question, joined(about('Missing'), about('Concerns'), end.summary)));
   if (end.outcome !== 'blocked') return [];
   const [title, ...rest] = (about('Missing') ?? about('Concerns'))?.split('\n') ?? [`${label} is blocked`];
-  return [need(0, clean(title), joined(...rest, end.summary))];
+  return [need(0, clean(unlisted(title)), joined(...rest, end.summary))];
 }
 
 const joined = (...parts) => parts.filter(Boolean).join('\n') || null;

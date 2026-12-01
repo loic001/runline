@@ -77,6 +77,16 @@ export function createDetail({ get, read, write }) {
       if (status !== 200) return void change(mine, { log: { ...now, status: failed(status) } });
       change(mine, { log: { ...now, entries: joinEntries(body.entries, now.entries), earlier: body.earlier } });
     },
+    /** A few at a time: each is looked for in the whole log. */
+    async openAll(ids) {
+      const mine = turn;
+      const closed = ids.filter((id) => !read().opened[id]);
+      write({ ...read(), opened: { ...read().opened, ...Object.fromEntries(closed.map((id) => [id, { status: 'loading' }])) } });
+      await Promise.all([0, 1, 2, 3].map(async (first) => {
+        for (let i = first; i < closed.length && mine === turn; i += 4) await loadEntry(mine, closed[i]);
+      }));
+    },
+    closeAll: () => write({ ...read(), opened: {} }),
     async toggle(entryId) {
       const { [entryId]: open, ...others } = read().opened;
       if (open) return write({ ...read(), opened: others });

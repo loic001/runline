@@ -5,6 +5,7 @@ import { readSource } from '../adapter.js';
 
 const REST = 10; // a source rests ten times as long as its reading took,
 const MOST = 60_000; // and one minute at most
+const SOON = 50; // sources read together are told together
 const SETTLE = 100; // a source that watches may tell the same change several times
 
 /** Messages: `{ schema, rev, pending, state }` first, then `{ schema, rev, pending, change }`. */
@@ -29,13 +30,23 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
     for (const listener of listeners) listener(told);
   }
 
+  let told = null;
+  const tellSoon = () => {
+    told ??= setTimeout(() => {
+      told = null;
+      publish();
+    }, SOON);
+  };
+
   function start() {
     const into = (snapshots = new Map());
     state = merge([], { now: ctx.now() });
-    const stops = adapters.map((adapter) => follow(adapter, ctx, into, { every, timeoutMs }));
+    const stops = adapters.map((adapter) => follow(adapter, ctx, into, { every, timeoutMs, onRead: tellSoon }));
     const timer = setInterval(publish, tick);
     stopReading = () => {
       clearInterval(timer);
+      clearTimeout(told);
+      told = null;
       for (const stop of stops) stop();
       stopReading = null;
     };
@@ -65,7 +76,7 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
 }
 
 /** Read one source again and again, into `snapshots`. Gives its stop. */
-function follow(adapter, ctx, snapshots, { every, timeoutMs }) {
+function follow(adapter, ctx, snapshots, { every, timeoutMs, onRead }) {
   let stopped = false;
   let reading = false;
   let again = false;
@@ -81,6 +92,7 @@ function follow(adapter, ctx, snapshots, { every, timeoutMs }) {
     reading = false;
     if (snapshot.source.status !== 'error') good = snapshot.source.status === 'ok' ? snapshot : null;
     snapshots.set(adapter.id, snapshot);
+    if (!stopped) onRead();
     plan(again ? SETTLE : Math.max(every, Math.min(MOST, REST * (performance.now() - began))));
   }
   function plan(wait) {

@@ -1,6 +1,6 @@
 // Everything the page shows, from the state and the filter. Pure.
 
-import { agentLook, isLive, phaseLook } from './words.js';
+import { agentLook, crewWords, isLive, phaseLook } from './words.js';
 import { NO_FILTER, barsOf, countLooks, filterBars, lanesOf, marksOf } from './lanes.js';
 import { span } from './time.js';
 
@@ -13,18 +13,26 @@ export function boardOf(state, { filter = NO_FILTER, stale = false } = {}) {
   const tries = Map.groupBy(state.attempts, (t) => t.agentId);
   const looks = new Map(state.agents.map((a) => [a.id, agentLook(a, tries.get(a.id) ?? [], stale)]));
   const byId = new Map(state.agents.map((a) => [a.id, a]));
+  const live = bars.filter((b) => isLive(b.look));
+  const counted = filterBars(bars, { ...filter, looks: [] });
   return {
-    bars, shown, looks,
+    bars, shown, counted, looks,
     tries: new Map([...tries].map(([id, list]) => [id, list.length])),
     lanes: lanesOf(state, shown),
     marks: marksOf(state),
-    counts: countLooks(filterBars(bars, { ...filter, looks: [] })),
-    live: bars.filter((b) => isLive(b.look)),
+    counts: countLooks(counted),
+    live, crew: crewOf(live.map((b) => b.look)),
+    stopped: bars.filter(isStopped).sort((a, b) => b.to - a.to),
     runs: runsOf(state, looks),
     needs: state.needs.map((n) => ({ ...n, agent: byId.get(n.agentId) ?? null })),
     plans: state.plans,
   };
 }
+
+const crewOf = (looks) => ({ working: looks.filter((l) => l === 'running').length, quiet: looks.filter((l) => l === 'quiet').length });
+
+/** The last attempt of an agent, that did not finish. Not what only the page lost sight of. */
+const isStopped = ({ resumed, attempt: { state, reason } }) => !resumed && (['cut', 'partial', 'blocked'].includes(state) || reason === 'long-silence');
 
 /** Runs with someone at work, else the last one. Only those with steps. */
 function runsOf(state, looks) {
@@ -35,18 +43,19 @@ function runsOf(state, looks) {
       const inside = own.filter((a) => a.phaseId === phase.id).map((a) => looks.get(a.id));
       return { ...phase, look: phaseLook(phase, inside), note: phaseNote(inside) };
     });
-    const active = phases.some((p) => p.look === 'active');
-    for (const p of phases) p.here = active ? p.look === 'active' : p.id === run.phaseId && p.look !== 'ended';
+    const at = phases.some((p) => isNow(p.look));
+    for (const p of phases) p.here = at ? isNow(p.look) : p.id === run.phaseId && p.look !== 'ended';
     return { ...run, phases, live: own.some((a) => isLive(looks.get(a.id))) };
   }).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
   const live = runs.filter((r) => r.live);
   return (live.length ? live : runs.slice(0, 1)).slice(0, MOST_RUNS);
 }
 
+const isNow = (look) => look === 'active' || look === 'quiet';
+
 function phaseNote(looks) {
-  const live = looks.filter(isLive).length;
   const open = looks.filter((l) => ['partial', 'blocked', 'cut', 'unknown'].includes(l)).length;
-  return [live && `${live} live`, open && `${open} not finished`].filter(Boolean).join(', ');
+  return [crewWords(crewOf(looks)), open && `${open} not finished`].filter(Boolean).join(', ');
 }
 
 /** One line per source: ok, part (something was not understood), bad, or off. */

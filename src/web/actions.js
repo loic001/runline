@@ -1,6 +1,6 @@
 // What a person can do. Each changes the store; nothing here writes outside the page.
 
-import { NO_FILTER, neighbour } from './model/lanes.js';
+import { NO_FILTER, barsIn, filterBars, neighbour } from './model/lanes.js';
 import { pan, windowOf, zoom, zoomTo } from './model/layout.js';
 
 /** `model()` is what was drawn last. */
@@ -27,15 +27,38 @@ export function createActions({ store, detail, model, dom }) {
     set({ view: end >= clock.now ? { span: size, end: null } : { span: size, end } });
   }
 
-  function open(agentId, attemptId, { focus = false } = {}) {
-    if (!store.get().agent && !store.get().plan) dom.remember();
-    set({ agent: agentId, plan: null, hover: null, focusNext: focus ? { drawer: true } : null, logFilter: 'all' });
-    detail.open(agentId, attemptId).then(() => dom.showBar(store.get().detail?.attemptId));
+  /** A filter whose matches are all outside of the period brings the period to them. */
+  function widen(filter) {
+    const { board, win, clock } = model();
+    const found = board && (filter.text || filter.looks.length || filter.run) ? filterBars(board.bars, filter) : [];
+    if (!found.length || barsIn(found, win).length) return;
+    const [from, to] = [Math.min(...found.map((b) => b.from)), Math.max(...found.map((b) => b.tail ?? b.to))];
+    const room = Math.max(5 * 60_000, (to - from) * 0.05);
+    set({ view: zoomTo(from - room, to + room, clock) });
+  }
+
+  const isOpen = ({ agent, plan, marks }) => Boolean(agent || plan || marks);
+
+  /** Only what opens from the timeline moves the page to its bar. */
+  function open(agentId, attemptId, { focus = false, show = false } = {}) {
+    if (!isOpen(store.get())) dom.remember();
+    set({ agent: agentId, plan: null, marks: null, hover: null, focusNext: focus ? { drawer: true } : null, logFilter: 'all' });
+    detail.open(agentId, attemptId).then(() => show && dom.showBar(store.get().detail?.attemptId));
     return true;
   }
 
+  /** A plan or marks in the drawer. */
+  function openOther(what, event) {
+    if (!isOpen(store.get())) dom.remember();
+    detail.close();
+    set({ plan: null, marks: null, agent: null, hover: null, focusNext: event?.detail === 0 ? { drawer: true } : null, ...what });
+  }
+
   const act = {
-    filter: (more) => set(({ filter }) => ({ filter: { ...filter, ...more } })),
+    filter(more) {
+      set(({ filter }) => ({ filter: { ...filter, ...more } }));
+      widen(store.get().filter);
+    },
     clear: () => set({ filter: NO_FILTER }),
     search: () => dom.search(),
     leaveSearch(input) {
@@ -61,18 +84,20 @@ export function createActions({ store, detail, model, dom }) {
 
     hover: (hover) => set({ hover }),
     /** A click made with the keyboard moves the focus into the drawer. */
-    select: (agentId, attemptId, event) => open(agentId, attemptId, { focus: event?.detail === 0 }),
-    selectPlan(planId, event) {
-      if (!store.get().agent && !store.get().plan) dom.remember();
-      detail.close();
-      set({ plan: planId, agent: null, hover: null, focusNext: event?.detail === 0 ? { drawer: true } : null });
+    select: (agentId, attemptId, event, { show = false } = {}) => open(agentId, attemptId, { focus: event?.detail === 0, show }),
+    selectPlan: (planId, event) => openOther({ plan: planId }, event),
+    selectMarks: (marks, event) => openOther({ marks }, event),
+    showInTimeline() {
+      const id = store.get().detail?.attemptId;
+      reveal(barOf(id));
+      dom.showBar(id);
     },
     close() {
-      const { agent, plan } = store.get();
-      if (!agent && !plan) return false;
+      if (!isOpen(store.get())) return false;
       const last = store.get().detail?.attemptId;
       detail.close();
-      set({ agent: null, plan: null, focusNext: { bar: last ?? null } });
+      set({ agent: null, plan: null, marks: null, focusNext: { bar: last ?? null } });
+      dom.restore();
       return true;
     },
     move(direction) {
@@ -80,7 +105,7 @@ export function createActions({ store, detail, model, dom }) {
       const id = neighbour(lanes.map((l) => ({ bars: l.placed })).filter((l) => l.bars.length), dom.focusedBar(), direction);
       if (!id) return false;
       dom.focusBar(id);
-      if (store.get().agent) open(barOf(id).agentId, id);
+      if (store.get().agent) open(barOf(id).agentId, id, { show: true });
       return true;
     },
     step(by) {
@@ -89,13 +114,16 @@ export function createActions({ store, detail, model, dom }) {
       const next = order[order.findIndex((b) => b.id === held?.attemptId) + by];
       if (!held || !next) return false;
       reveal(next);
-      return open(next.agentId, next.id, { focus: true });
+      return open(next.agentId, next.id, { focus: true, show: true });
     },
+    moveMark: (direction) => dom.focusMark(direction),
     reveal: (attemptId) => reveal(barOf(attemptId)),
 
     expand: (key) => set(({ expanded }) => ({ expanded: expanded.has(key) ? new Set([...expanded].filter((k) => k !== key)) : new Set([...expanded, key]) })),
     logFilter: (logFilter) => set({ logFilter }),
     earlier: () => detail.earlier(),
+    openAll: (ids) => detail.openAll(ids),
+    closeAll: () => detail.closeAll(),
     toggle: (entryId) => detail.toggle(entryId),
   };
   return act;

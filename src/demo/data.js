@@ -11,7 +11,7 @@ export const runs = [
 export const agents = [
   ['ferry draft', 'ferry', 'Draft', 'Timetable', null, 'Read the sample timetables and draft the import.', [[236, 201, 'done']]],
   ['ferry holidays', 'ferry', 'Draft', 'Timetable', null, 'Add holiday timetables to the import.', [[200, 188, { stopped: null }], [186, 170, 'done']]],
-  ['ferry review', 'ferry', 'Check', 'Review', null, 'Review the import for missing stops.', [[168, 139, 'done']]],
+  ['ferry review', 'ferry', 'Check', 'Review', null, 'Review the import for missing stops.', [[168, 139, 'review']]],
 
   ['contract', 'harbour', 'Contract', 'Contract', 'tide-tables:1.1', 'Write the contract between the map and the tide service.', [[128, 109, 'done']]],
   ['tide store', 'harbour', 'Build', 'Tides', 'tide-tables:1.2', 'Store seven days of tides for every port.', [[108, 95, { stopped: 'stopped by a person' }], [88, 61, 'done']]],
@@ -30,7 +30,15 @@ export const summaries = {
   partial: 'Depth and berths are shown. Services wait for the list of icons.',
   blocked: 'Cannot go on without a choice of sound and of hours.',
   silent: 'Here is the list of names.',
+  review: 'The import is right, but three stops are not.',
 };
+// What else a result says.
+export const sections = {
+  partial: [{ title: 'Missing', text: 'Services: the list of icons is not there yet.' }, { title: 'Checks', text: 'npm test: 31 pass, 2 skipped' }],
+  blocked: [{ title: 'Questions', text: 'Which sound?\nFrom what hour to what hour?' }],
+  review: [{ title: 'Findings', text: 'important, src/ferry/import.js: Two stops of the night line are lost.\nminor, src/ferry/stops.js: A name is spelt in two ways.\nminor: The sample of July is not used.' }],
+};
+export const notes = { review: '3 findings, 1 to fix' };
 export const doing = { 'tide chart': 'Run the chart tests', assemble: 'Read the test report' };
 export const files = {
   'tide store': ['src/tides/store.js', 'test/tides/store.test.js'],
@@ -49,6 +57,16 @@ export const steps = [
   ['Edit', 'Make the test pass', 'src/feature.js', '31 lines added'],
   ['Shell', 'Check the size of the page', 'npm run size', '48 kB'],
 ];
+
+// The same without any description, as most tools leave it.
+export const bareSteps = [
+  [null, 'I look for how berths are listed.', null, 'I look for how berths are listed.\nThe map keeps them by port.'],
+  ['Shell', 'grep berths.js', 'grep -n byName src/map/berths.js', '12: export function byName'],
+  ['Shell', 'sed search.js', 'sed -n 1,40p src/map/search.js', 'export function search() {}'],
+  ['Shell', 'npm test', 'npm test', '24 passed, 0 failed'],
+  ['Shell', null, '(a && b) || c', 'fine'],
+];
+export const bare = ['map search'];
 
 export const plans = [
   ['tide-tables', 'Tide tables', [

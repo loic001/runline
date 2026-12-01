@@ -70,10 +70,13 @@ function countOf(findings) {
   return `${findings.length} ${findings.length === 1 ? 'finding' : 'findings'}${open ? `, ${open} to fix` : ''}`;
 }
 
+/** Without the mark of a list. */
+export const unlisted = (line) => line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '');
+
 /** Each question on its own. In a text, its lines that end with a question mark, else its first line. */
 function questionsOf(value) {
   const lines = (Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : [])
-    .filter((l) => typeof l === 'string' && !NOTHING.test(l)).map((l) => firstLine(l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')));
+    .filter((l) => typeof l === 'string' && !NOTHING.test(l)).map((l) => firstLine(unlisted(l)));
   const asked = lines.filter((l) => l?.endsWith('?'));
   return Array.isArray(value) ? lines : asked.length ? asked : lines.slice(0, 1);
 }

@@ -2,6 +2,8 @@ import { h } from '../lib/h.js';
 import { LOOKS, isLive, why, word } from '../model/words.js';
 import { PRESETS, presetOf } from '../model/layout.js';
 import { clock, span, when } from '../model/time.js';
+import { markTitle } from './marks.js';
+import { emptyList } from './gaps.js';
 
 const PRESET_WORDS = { '30m': '30 min', '2h': '2 h', all: 'All' };
 const px = (n) => `${n.toFixed(2)}px`;
@@ -17,14 +19,14 @@ export function timeline(p) {
 }
 
 /** The legend is the filter. */
-function tools({ board, filter, view, act }) {
+function tools({ board, here = board.counts, filter, view, act }) {
   const preset = presetOf(view);
   return h('div', { class: 'tools' },
     h('h2', null, 'Timeline'),
     h('div', { class: 'legend', role: 'group', 'aria-label': 'Show only' }, LOOKS.filter((l) => board.counts[l] || filter.looks.includes(l)).map((l) => {
       const on = filter.looks.includes(l);
       return h('button', { key: l, class: filter.looks.length && !on ? 'chip off' : 'chip', 'aria-pressed': String(on), title: `${on ? 'Stop showing' : 'Show'} only ${word(l)}`, onclick: () => act.filter({ looks: on ? filter.looks.filter((x) => x !== l) : [...filter.looks, l] }) },
-        h('i', { class: `swatch ${l}` }), l === 'ended' ? 'ended' : word(l), h('span', { class: 'soft' }, String(board.counts[l])));
+        h('i', { class: `swatch ${l}` }), l === 'ended' ? 'ended' : word(l), h('span', { class: 'soft' }, here[l] === board.counts[l] ? String(board.counts[l]) : `${here[l]} of ${board.counts[l]}`));
     })),
     h('div', { class: 'controls' },
       h('input', { id: 'search', type: 'search', placeholder: 'Search agents', 'aria-label': 'Search agents', autocomplete: 'off', spellcheck: 'false', value: filter.text, oninput: (e) => act.filter({ text: e.target.value }) }),
@@ -39,10 +41,14 @@ function axis({ win, width, ticks, marks, now, act }) {
   const x = (t) => ((t - win.from) / (win.to - win.from)) * width;
   const nowX = x(now);
   const seen = now >= win.from && now <= win.to;
-  return h('div', { class: 'axis', 'aria-hidden': 'true' },
-    ticks.filter((t) => !seen || Math.abs(x(t.at) - nowX) > 44).map((t) => h('span', { key: t.at, class: 'tick', style: { left: px(x(t.at)) } }, t.label)),
-    seen ? h('span', { key: 'now', class: 'tick now', style: { left: px(nowX) } }, clock(now)) : null,
-    marks.map((m) => h('i', { key: `mark ${m.id}`, class: `mark ${m.kind}`, style: { left: px(m.x) }, ...hovering(act, () => markLines(m, now)) })));
+  return h('div', { class: 'axis', role: 'group', 'aria-label': 'Interruptions and commits' },
+    ticks.filter((t) => !seen || Math.abs(x(t.at) - nowX) > 44).map((t) => h('span', { key: t.at, 'aria-hidden': 'true', class: 'tick', style: { left: px(x(t.at)) } }, t.label)),
+    seen ? h('span', { key: 'now', 'aria-hidden': 'true', class: 'tick now', style: { left: px(nowX) } }, clock(now)) : null,
+    marks.toSorted((a, b) => a.x - b.x).map((m, i) => h('button', {
+      key: `mark ${m.id}`, 'data-mark': m.id, class: `mark ${m.kind}`, style: { left: px(m.x) }, tabindex: i === marks.length - 1 ? 0 : -1,
+      'aria-label': markLines(m, now).join('. '), onclick: (e) => act.selectMarks(m.marks.map((one) => one.id), e),
+      ...hovering(act, () => markLines(m, now)),
+    })));
 }
 
 /** Hour lines, now, interruptions, and the period being drawn. */
@@ -67,10 +73,10 @@ function bar(b, p) {
   const kin = !on && (p.kin === b.agentId);
   const first = selected && p.lanes.some((l) => l.placed.some((x) => x.id === selected)) ? selected : lastPlaced(p.lanes);
   return h('button', {
-    key: b.id, 'data-bar': b.id, class: `bar ${b.look} ${b.side}${kin ? ' kin' : ''}`, tabindex: first === b.id ? 0 : -1,
+    key: b.id, 'data-bar': b.id, class: `bar ${b.look} ${b.side}${kin ? ' kin' : ''}${b.look === 'cut' && b.resumed ? ' resumed' : ''}`, tabindex: first === b.id ? 0 : -1,
     'aria-pressed': String(on), 'aria-label': barLines(b, p).join('. '),
     style: { left: px(b.x), width: px(b.w), '--at': String(b.row), '--tail': px(b.tailW) },
-    onclick: (e) => act.select(b.agentId, b.id, e),
+    onclick: (e) => act.select(b.agentId, b.id, e, { show: true }),
     ...hovering(act, () => barLines(b, p), b.agentId),
   }, b.tailW ? h('i', { class: 'tail' }) : null, h('span', { class: 'tag' }, b.text));
 }
@@ -82,14 +88,16 @@ function barLines(b, { now, stale, board }) {
   const total = board.tries.get(b.agentId);
   const name = total > 1 ? `${b.label}, attempt ${b.attempt.number} of ${total}` : b.label;
   const end = b.look === 'running' ? 'now' : when(b.to, now);
-  const state = [word(b.look), b.note.includes('waits') ? 'waits for you' : null].filter(Boolean).join(', ');
-  return [name, state, `${when(b.from, now)} to ${end}, ${span(b.to - b.from)}`, why(b.attempt, stale)].concat(isLive(b.look) && b.attempt.doing ? [b.attempt.doing] : []);
+  const state = [word(b.look), b.note.replace(`${b.look}`, '').replace(/^, /, '')].filter(Boolean).join(', ');
+  return [name, state, `${when(b.from, now)} to ${end}, ${span(b.to - b.from)}`, why(b.attempt, stale)].concat(after(b)).concat(isLive(b.look) && b.attempt.doing ? [b.attempt.doing] : []);
 }
+
+const after = ({ look, resumed }) => (look === 'cut' || look === 'partial' || look === 'blocked' ? [resumed ? 'Resumed later.' : 'Not resumed.'] : []);
 
 function markLines({ kind, marks }, now) {
   if (kind === 'cut') return marks.map((m) => `${when(m.at, now)}  ${m.text}`);
   const shown = marks.slice(-6).map((m) => `${when(m.at, now)}  ${m.text}`);
-  return [marks.length === 1 ? '1 commit' : `${marks.length} commits`, ...shown, ...(marks.length > 6 ? [`and ${marks.length - 6} before`] : [])];
+  return [markTitle(marks), ...shown, ...(marks.length > 6 ? [`and ${marks.length - 6} before`] : [])];
 }
 
 const hovering = (act, lines, agentId = null) => {
@@ -102,10 +110,10 @@ const hovering = (act, lines, agentId = null) => {
   };
 };
 
-function nothing({ board, lanes, hiddenLanes, filter, pending, matches = board.shown.length, act }) {
+function nothing({ board, lanes, hiddenLanes, filter, pending, failed, matches = board.shown.length, act }) {
   if (lanes.length) return null;
   const filtered = filter.text || filter.looks.length || filter.run;
-  if (!board.bars.length) return h('p', { class: 'none' }, pending.length ? 'Reading the sources.' : 'No agent has worked in this folder in the last days. An agent appears here as soon as it starts.');
+  if (!board.bars.length) return emptyList({ pending, failed, nothing: 'No agent has worked in this folder in the last days. An agent appears here as soon as it starts.' });
   if (filtered && !matches) return h('p', { class: 'none' }, 'Nothing matches. ', h('button', { class: 'link', onclick: () => act.clear() }, 'Clear the filters'));
   return hiddenLanes ? h('p', { class: 'none' }, 'Nothing in this period. ', h('button', { class: 'link', onclick: () => act.preset(null) }, 'Show all')) : null;
 }

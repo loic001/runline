@@ -7,6 +7,7 @@ export function createDom({ onWidth }) {
   let act;
   let chart;
   let opener = null;
+  let scroll = null; // where the page was when a list opened the drawer
   let pen;
   const bar = (id) => document.querySelector(`[data-bar="${CSS.escape(id)}"]`);
   const laneWidth = () => parseFloat(getComputedStyle(chart).getPropertyValue('--lane')) || 0;
@@ -34,7 +35,22 @@ export function createDom({ onWidth }) {
     },
     /** Once the board has its new width. */
     showBar: (id) => setTimeout(() => bar(id)?.scrollIntoView({ block: 'nearest' }), 150),
-    remember: () => { opener = document.activeElement; },
+    remember() {
+      opener = document.activeElement;
+      scroll = opener?.closest('.chart') ? null : scrollY;
+    },
+    /** Once the board has its width again. */
+    restore() {
+      const top = scroll;
+      scroll = null;
+      if (top !== null) setTimeout(() => scrollTo({ top, behavior: 'instant' }), 60);
+    },
+    focusMark(direction) {
+      const all = [...document.querySelectorAll('[data-mark]')];
+      const next = all[all.indexOf(document.activeElement) + (direction === 'right' ? 1 : -1)];
+      next?.focus({ focusVisible: true });
+      return true;
+    },
     focusedBar: () => document.activeElement?.dataset?.bar ?? document.querySelector('.bar[aria-pressed="true"]')?.dataset.bar ?? null,
     focusBar(id) {
       bar(id)?.focus({ focusVisible: true });

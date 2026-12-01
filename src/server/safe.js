@@ -17,7 +17,7 @@ export function safe(value, ids = false) {
 export function light(lists) {
   if (!lists.attempts) return lists;
   const attempts = lists.attempts.map(({ asked, files, ...attempt }) => ({
-    ...attempt, evidence: attempt.evidence.map(({ summary, ...e }) => e),
+    ...attempt, evidence: attempt.evidence.map(({ summary, sections, ...e }) => e),
   }));
   return { ...lists, attempts };
 }

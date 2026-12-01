@@ -33,13 +33,15 @@ export function demoAdapters(start) {
       doing: last ? null : data.doing[name], files: data.files[name] ?? [],
     }))),
   });
+  const stepsOf = (attemptId) => (data.bare.some((name) => attemptId.startsWith(`${A}:${slug(name)}.`)) ? data.bareSteps : data.steps);
   const entries = (ctx, attemptId) => {
     const attempt = readAgents(ctx).attempts.find((t) => t.id === attemptId);
     if (!attempt) return null;
+    const steps = stepsOf(attemptId);
     const list = [];
     for (let t = attempt.startedAt; t < attempt.lastSignAt; t += ENTRY_EVERY) {
-      const [tool, title] = data.steps[list.length % data.steps.length];
-      list.push({ id: `${A}:e${list.length + 1}`, at: t, tool, title, durationMs: 9000 + 700 * list.length, ok: true, more: true });
+      const [tool, title] = steps[list.length % steps.length];
+      list.push({ id: `${A}:e${list.length + 1}`, at: t, tool, title, durationMs: tool && 9000 + 700 * list.length, ok: true, more: true });
     }
     const last = list.at(-1);
     if (!attempt.evidence.length) Object.assign(last, { ok: null, durationMs: null, title: attempt.doing ?? last.title });
@@ -49,7 +51,8 @@ export function demoAdapters(start) {
   const open = (ctx, attemptId, entryId) => {
     const i = (entries(ctx, attemptId) ?? []).findIndex((e) => e.id === entryId);
     if (i < 0) return null;
-    const [, , input, output] = data.steps[i % data.steps.length];
+    const steps = stepsOf(attemptId);
+    const [, , input, output] = steps[i % steps.length];
     return { input, output };
   };
 
@@ -76,7 +79,8 @@ export function demoAdapters(start) {
 
 function evidence(end, at) {
   if (typeof end === 'object') return { kind: 'stopped', at, cause: end.stopped };
-  return { kind: 'result', at, outcome: end === 'silent' ? null : end, proof: data.proof, summary: data.summaries[end] };
+  const outcome = { silent: null, review: 'done' }[end];
+  return { kind: 'result', at, outcome: outcome === undefined ? end : outcome, proof: data.proof, note: data.notes[end] ?? null, summary: data.summaries[end], sections: data.sections[end] ?? [] };
 }
 
 export async function demoState(start, now = start) {

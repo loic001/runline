@@ -31,6 +31,8 @@ test('a phase whose agents ended without a claim is ended, never done', () => {
   assert.equal(phaseLook({ state: 'done' }, ['done']), 'done');
   assert.equal(phaseLook({ state: 'active' }, ['running']), 'active');
   assert.equal(phaseLook({ state: 'active' }, ['unknown']), 'stopped');
+  assert.equal(phaseLook({ state: 'active' }, ['quiet', 'done']), 'quiet');
+  assert.equal(phaseLook({ state: 'active' }, ['quiet', 'running']), 'active');
 });
 
 test('every look has a word, every reason a sentence', () => {

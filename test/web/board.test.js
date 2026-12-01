@@ -5,6 +5,7 @@ import { boardOf, sourceNotes } from '../../src/web/model/board.js';
 
 const NOW = 1_800_000_000_000;
 const demo = await demoState(NOW);
+const board0 = boardOf(demo);
 
 test('agents at work, with what they do and since when', () => {
   const { live } = boardOf(demo);
@@ -24,9 +25,9 @@ test('the runs shown are those at work, else the last one', () => {
 test('a phase tells who works and what is not finished', () => {
   const [{ phases }] = boardOf(demo).runs;
   assert.deepEqual(phases.map((p) => [p.title, p.look, p.note]), [
-    ['Contract', 'done', ''],
-    ['Build', 'active', '2 live, 4 not finished'],
-    ['Assemble', 'active', '1 live'],
+    ['Contract', 'idle', ''],
+    ['Build', 'active', '1 at work, 1 quiet, 4 not finished'],
+    ['Assemble', 'active', '1 at work'],
     ['Review', 'todo', ''],
     ['Release', 'todo', ''],
   ]);
@@ -37,6 +38,22 @@ test('counts are of all looks, whatever looks are chosen', () => {
   const all = boardOf(demo).counts;
   assert.deepEqual(boardOf(demo, { filter: { text: '', looks: ['cut'], run: null } }).counts, all);
   assert.equal(boardOf(demo, { filter: { text: '', looks: ['cut'], run: null } }).lanes.flatMap((l) => l.bars).length, all.cut);
+});
+
+test('a step whose agents are all quiet is not at work', async () => {
+  const later = boardOf({ ...demo, agents: demo.agents.map((a) => (a.state === 'running' ? { ...a, state: 'quiet' } : a)) });
+  assert.deepEqual(later.runs[0].phases.slice(1, 3).map((p) => [p.look, p.here, p.note.split(',')[0]]), [['quiet', true, '2 quiet'], ['quiet', true, '1 quiet']]);
+  assert.deepEqual(board0.crew, { working: 2, quiet: 1 });
+});
+
+test('a run says how it ended', () => {
+  const killed = boardOf({ ...demo, runs: demo.runs.map((r) => ({ ...r, outcome: 'killed' })) });
+  assert.equal(killed.runs[0].outcome, 'killed');
+});
+
+test('what stopped and was not resumed, the latest first', () => {
+  assert.deepEqual(board0.stopped.map((b) => [b.label, b.look]), [['tide alerts', 'blocked'], ['map layers', 'partial'], ['weather line', 'unknown'], ['offline copy', 'cut']]);
+  assert.deepEqual(boardOf(demo, { stale: true }).stopped.map((b) => b.label), board0.stopped.map((b) => b.label), 'the reading that stopped stops nobody');
 });
 
 test('needs name the agent that waits, the oldest first', () => {

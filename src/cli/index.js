@@ -2,18 +2,15 @@
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { adapters } from '../adapters/index.js';
 import { merge } from '../core/index.js';
 import { readSource } from '../adapter.js';
 import { demoAdapters } from '../demo/index.js';
-import { loadFiles } from '../server/files.js';
-import { serve } from '../server/index.js';
 import { safe } from '../server/safe.js';
+import { start } from '../start.js';
 import { HELP, readArgs } from './args.js';
-import { openBrowser } from './open.js';
 
-const PORT = 4180;
 const SRC = join(import.meta.dirname, '..');
 
 /** Gives the exit code, or null while the server runs. */
@@ -32,12 +29,9 @@ export async function main(args, { print, complain, onStop }) {
   const ctx = { root: process.cwd(), home: homedir(), now: Date.now };
   if (options.json) return said(print(`${JSON.stringify(await readOnce(sources, ctx), null, 2)}\n`));
 
-  const files = loadFiles([['/', join(SRC, 'web')], ['/core/', join(SRC, 'core')]]);
   try {
-    const server = await serve({ adapters: sources, ctx, title: options.demo ? 'Demo' : basename(ctx.root), files, port: options.port ?? PORT, anyPort: options.port === null });
+    const server = await start({ adapters: sources, root: ctx.root, title: options.demo ? 'Demo' : undefined, port: options.port, open: options.open, print });
     onStop(() => server.close());
-    await print(`${server.address}\nKeep this address to yourself. Ctrl+C to stop.\n`);
-    if (options.open) openBrowser(server.invite());
     return null;
   } catch (error) {
     if (error.code !== 'EADDRINUSE') throw error;

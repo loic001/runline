@@ -21,18 +21,29 @@ export function agentLook(agent, attempts, stale = false) {
   return attemptLook({ state: agent.state }, stale);
 }
 
-/** done, active, todo, idle, ended, stopped. Reviews end without a claim: that is not a stop. */
+/** `{ working, quiet }` in words; nothing when there is nobody. */
+export const crewWords = ({ working, quiet }) => [working && `${working} at work`, quiet && `${quiet} quiet`].filter(Boolean).join(', ');
+
+/** done, active, quiet, todo, idle, ended, stopped. Reviews end without a claim: that is not a stop. */
 export function phaseLook(phase, agentLooks) {
   if (phase.state === 'active' && !agentLooks.some(isLive)) return 'stopped';
+  if (phase.state === 'active' && !agentLooks.includes('running')) return 'quiet';
   const allEnded = agentLooks.length > 0 && agentLooks.every((l) => l === 'done' || l === 'ended');
   return phase.state === 'stopped' && allEnded ? 'ended' : phase.state;
 }
 
 const PHASES = {
-  done: 'done', active: 'in progress', todo: 'to come', idle: 'nothing at work now',
+  done: 'done', active: 'in progress', quiet: 'no recent sign', todo: 'to come', idle: 'done so far',
   ended: 'ended, result not stated', stopped: 'not finished',
 };
 export const phaseWord = (look) => PHASES[look];
+
+/** Why an attempt stopped, in a few words. */
+export function stoppedWhy({ state, cause, evidence }) {
+  if (state === 'cut') return `cut, ${cause ?? 'cause unknown'}`;
+  if (state === 'unknown') return 'no sign for a long time';
+  return [state, evidence.findLast((e) => e.kind === 'result')?.note].filter(Boolean).join(', ');
+}
 
 const WHY = {
   result: 'The agent recorded this result.',

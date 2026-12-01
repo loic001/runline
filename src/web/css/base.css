@@ -3,7 +3,7 @@
   --paper: #fff; --ink: #1b1f24; --soft: #5f6871; --faint: #e4e7ea; --hair: #eff1f3; --wash: #f5f6f8;
   --go: #0e6b50; --go-soft: #cfe5dd; --on-go: #fff;
   --done: #a9b7c2; --on-done: #1b1f24; --ended: #dfe5ea;
-  --warn: #ad5e08; --cut: #b3392f; --cut-soft: #f3dcda;
+  --quiet: #4a7465; --warn: #ad5e08; --cut: #b3392f; --cut-soft: #f3dcda;
   --row: 22px; --lane: 150px; --side: 36px; --drawer: min(468px, 46vw);
 }
 @media (prefers-color-scheme: dark) {
@@ -11,7 +11,7 @@
     --paper: #16191d; --ink: #e8ebee; --soft: #9aa4ad; --faint: #2e343a; --hair: #23282d; --wash: #1e2328;
     --go: #3db389; --go-soft: #1f4639; --on-go: #06251b;
     --done: #566470; --on-done: #f2f4f6; --ended: #30383f;
-    --warn: #dd8f35; --cut: #e4695d; --cut-soft: #4b2522;
+    --quiet: #7fb3a0; --warn: #dd8f35; --cut: #e4695d; --cut-soft: #4b2522;
   }
 }
 @media (pointer: coarse) { :root { --row: 32px; } }
@@ -41,7 +41,7 @@ summary::marker { color: var(--soft); }
 
 /* One look per state, shared by bars, legend and dots. */
 .running { --fill: var(--go); }
-.quiet { --fill: var(--go-soft); --edge: var(--go); }
+.quiet { --fill: var(--go-soft); --edge: var(--quiet); }
 .done { --fill: var(--done); }
 .ended { --fill: var(--ended); --edge: var(--done); }
 .partial, .blocked { --fill: var(--warn); }

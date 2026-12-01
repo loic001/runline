@@ -7,7 +7,7 @@ export function runStrips({ runs, filter, act }) {
     const chosen = filter.run === run.id;
     const at = run.phases.findIndex((p) => p.here);
     return h('div', { class: 'run', key: run.id },
-      h('button', { class: 'run-name', 'aria-pressed': String(chosen), title: chosen ? 'Show every run' : 'Show only this run in the timeline', onclick: () => act.filter({ run: chosen ? null : run.id }) }, run.title),
+      h('button', { class: 'run-name', 'aria-pressed': String(chosen), title: chosen ? 'Show every run' : 'Show only this run in the timeline', onclick: () => act.filter({ run: chosen ? null : run.id }) }, run.title, run.outcome && run.outcome !== 'completed' ? h('span', { class: 'run-end' }, run.outcome) : null),
       h('ol', { class: 'phases', style: { '--steps': String(run.phases.length) } }, run.phases.map((p) => h('li', {
         key: p.id, class: `phase ${p.look}${p.here ? ' here' : ''}`, 'aria-current': p.here ? 'step' : null, title: `${p.title}: ${phaseWord(p.look)}`,
       }, h('span', { class: 'phase-name' }, p.title), h('span', { class: 'phase-note' }, p.note || (p.look === 'todo' ? '' : phaseWord(p.look)))))),

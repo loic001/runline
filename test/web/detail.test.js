@@ -108,3 +108,17 @@ test('an entry that cannot be read says so', async () => {
   await detail.toggle('d:e1');
   assert.equal(held().opened['d:e1'].status, 'gone');
 });
+
+test('all entries are opened at once, those already open are kept, and closed at once', async () => {
+  const E = (n) => `/api/attempts/d%3Aa.2/entries/d%3Ae${n}`;
+  const answers = { [A]: agent, [L]: page([entry(1), entry(2), entry(3, { more: false })]) };
+  for (const n of [1, 2]) answers[E(n)] = ok({ schema: 1, input: `in ${n}`, output: '' });
+  const { detail, held, asked } = setup(answers);
+  await detail.open('d:a', null);
+  await detail.toggle('d:e1');
+  await detail.openAll(['d:e1', 'd:e2']);
+  assert.deepEqual([held().opened['d:e1'].input, held().opened['d:e2'].input], ['in 1', 'in 2']);
+  assert.equal(asked.filter((p) => p.includes('/entries/')).length, 2);
+  detail.closeAll();
+  assert.deepEqual(held().opened, {});
+});

@@ -145,3 +145,10 @@ test('someone who comes back soon finds the state as it was', async (t) => {
   stop();
   board.subscribe((m) => assert.equal(m.state?.plans.length ?? 1, 1));
 });
+
+test('a source is told as soon as it is read, without waiting for the tick, and several in one message', async (t) => {
+  const { got } = setup(t, [source('a', () => ({})), source('b', () => ({})), source('slow', () => new Promise(() => {}))], { every: 1e6, tick: 1e6 });
+  await until(() => got.length > 1);
+  await sleep(100);
+  assert.deepEqual([got.length, got[1].pending], [2, ['slow']]);
+});

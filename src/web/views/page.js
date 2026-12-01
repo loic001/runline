@@ -5,13 +5,16 @@ import { holdPlace } from '../lib/place.js';
 import { agentView } from './agent.js';
 import { drawer } from './drawer.js';
 import { header } from './header.js';
+import { markTitle, markView } from './marks.js';
 import { liveList } from './live.js';
 import { needsList } from './needs.js';
 import { planGrid, planView } from './plans.js';
 import { runStrips } from './runs.js';
 import { foot } from './sources.js';
+import { stoppedList } from './stopped.js';
 import { timeline } from './timeline.js';
 import { tip, tipPlace } from './tip.js';
+import { crewWords } from '../model/words.js';
 
 const byId = (id) => document.getElementById(id);
 
@@ -50,8 +53,12 @@ function page(m) {
   return [
     head,
     runStrips({ runs: board.runs, filter: s.filter, act }),
-    h('div', { class: 'top' }, liveList({ live: board.live, now, status, act }), needsList({ needs: board.needs, now, act })),
-    timeline({ ...m, filter: s.filter, selected: s.detail?.attemptId ?? null, kin: s.hover?.agentId ?? s.agent, pick: s.pick, manyRuns: new Set(m.lanes.map((l) => l.runId)).size > 1 }),
+    h('div', { class: 'top' },
+      h('div', { class: 'agents' },
+        liveList({ live: board.live, crew: board.crew, now, status, pending: m.pending, failed: bad, act }),
+        stoppedList({ stopped: board.stopped, now, expanded: s.expanded, act })),
+      needsList({ needs: board.needs, now, pending: m.pending, failed: bad, act })),
+    timeline({ ...m, failed: bad, filter: s.filter, selected: s.detail?.attemptId ?? null, kin: s.hover?.agentId ?? s.agent, pick: s.pick, manyRuns: new Set(m.lanes.map((l) => l.runId)).size > 1 }),
     planGrid({ plans: board.plans, act }),
     foot({ notes: m.notes, worktrees: m.state.events.filter((e) => e.kind === 'worktree') }),
   ];
@@ -59,6 +66,8 @@ function page(m) {
 
 function openedView(m) {
   const { s, board, state, act } = m;
+  const marks = s.marks && board.marks.filter((x) => s.marks.includes(x.id));
+  if (marks?.length) return drawer({ title: markTitle(marks), above: 'Timeline', id: marks[0].id, steps: false, body: markView({ marks, board, now: m.now, act }), act });
   const plan = s.plan && board.plans.find((p) => p.id === s.plan);
   if (s.plan && plan) return drawer({ title: plan.title, above: 'Plan', id: plan.id, steps: false, body: planView({ plan, state, board, act }), act });
   if (!s.detail) return null;
@@ -73,6 +82,6 @@ function openedView(m) {
 function titleOf({ s, board, status }) {
   const name = s.known.title ?? 'runline';
   if (!board || status !== 'live') return status === 'live' || status === 'opening' ? name : `Reading stopped, ${name}`;
-  const says = [board.live.length && `${board.live.length} live`, board.needs.length && `${board.needs.length} waiting`].filter(Boolean).join(', ');
+  const says = [crewWords(board.crew), board.needs.length && `${board.needs.length} waiting`].filter(Boolean).join(', ');
   return says ? `${says}, ${name}` : name;
 }

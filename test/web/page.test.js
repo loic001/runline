@@ -107,6 +107,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     await page.until(DRAWER);
     await page.click('button.line');
     await page.until("document.querySelector('.opened pre')");
+    await page.run('new Promise((r) => setTimeout(r, 400))'); // the bar was brought into view
     await page.run(`window.kept = [...document.querySelectorAll('.bar, .entry, .lane, .plan')]; document.querySelector('.drawer-scroll').scrollTop = 150; scrollTo(0, 120); window.added = 0; window.seen = document.querySelector('.entry:nth-child(3)').getBoundingClientRect().top;
       new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && !n.matches('.tick, .hour')) window.added += 1; }).observe(document.body, { childList: true, subtree: true });`);
     const clockBefore = await page.run("document.querySelector('.clock').textContent");
@@ -155,10 +156,67 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     assert.deepEqual(page.problems, []);
   });
 
+  await step('lists keep their place: opening, the next one, and Esc', async () => {
+    const { page } = await open({ height: 700 });
+    const rows = "document.querySelectorAll('.live .row, .stopped .row')";
+    assert.ok(await page.run(`${rows}.length`) > 4);
+    const top = () => page.run(`[scrollY, Math.round(${rows}[1].getBoundingClientRect().top)]`);
+    const before = await top();
+    for (const i of [1, 2, 4]) {
+      await page.run(`${rows}[${i}].click()`);
+      await page.until(DRAWER);
+      await page.run('new Promise((r) => setTimeout(r, 500))');
+      assert.equal((await top())[0], before[0], `row ${i}`);
+    }
+    await page.run("[...document.querySelectorAll('#drawer button')].find((b) => b.textContent === 'Show in timeline').click()");
+    await page.until('scrollY > 50');
+    await page.key('Escape');
+    await page.until("document.getElementById('drawer').hidden && scrollY === 0");
+    assert.deepEqual(await top(), before);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('interruptions and commits with the keyboard alone', async () => {
+    const { page } = await open();
+    await page.run("document.querySelector('[data-mark][tabindex=\"0\"]').focus()");
+    const name = () => page.run("document.activeElement.getAttribute('aria-label')");
+    for (let i = 0; i < 12 && !(await name()).includes('3 agents cut'); i += 1) await page.key('ArrowLeft');
+    assert.match(await name(), /3 agents cut: stopped by a person/);
+    await page.key('Enter');
+    await page.until("!document.getElementById('drawer').hidden && document.activeElement.id === 'drawer-title'");
+    assert.match(await page.run("document.getElementById('drawer').innerText"), /tide store[\s\S]*offline copy/);
+    await page.run("[...document.querySelectorAll('#drawer .link')].find((b) => b.textContent.includes('offline copy')).click()");
+    await page.until("document.getElementById('drawer-title').textContent === 'offline copy' && document.querySelector('.entry')");
+    assert.match(await page.run("document.getElementById('drawer').innerText"), /Cut at the same time as/);
+    await page.key('Escape');
+    await page.until("document.getElementById('drawer').hidden");
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('a filter whose matches are older shows them, and all entries open at once', async () => {
+    const { page } = await open();
+    await page.key('1');
+    await page.until("location.hash.includes('span=1800000')");
+    await page.run("[...document.querySelectorAll('.chip')].find((b) => b.textContent.startsWith('cut')).click()");
+    await page.until("document.querySelectorAll('.bar.cut').length === 5");
+    await page.run(`${bar('offline copy')}.click()`);
+    await page.until(DRAWER);
+    await page.run("[...document.querySelectorAll('#drawer .link')].find((b) => b.textContent === 'Open all').click()");
+    await page.until("document.querySelectorAll('.opened pre').length >= 4");
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('before anything is read, nothing is stated', async () => {
+    const never = { id: 'slow', label: 'Slow', detect: () => new Promise(() => {}), read: async () => ({}) };
+    const { page } = await open({}, { adapters: [never], ready: "document.querySelector('.needs')" });
+    assert.doesNotMatch(await page.run('document.body.innerText'), /Nothing\.|No agent/);
+  });
+
   await step('nothing in the folder, and a source that cannot be read', async () => {
     const adapters = [{ id: 'none', label: 'Nothing', detect: () => false, read: async () => ({}) }, demoAdapters(Date.now()).at(-1)];
     const { page } = await open({}, { adapters, ready: "document.querySelectorAll('.sources li').length === 2 && document.body.innerText.includes('Notes cannot be read')" });
-    assert.match(await page.run('document.body.innerText'), /No agent has worked in this folder/);
+    assert.match(await page.run('document.body.innerText'), /Not known: Notes cannot be read/);
+    assert.doesNotMatch(await page.run('document.body.innerText'), /Nothing\.|No agent/);
     assert.deepEqual(page.problems, []);
   });
 

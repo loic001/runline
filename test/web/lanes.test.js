@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demoState } from '../../src/demo/index.js';
-import { NO_FILTER, barsOf, countLooks, filterBars, firstStart, lanesOf, neighbour, marksOf } from '../../src/web/model/lanes.js';
+import { NO_FILTER, barsIn, barsOf, countLooks, filterBars, firstStart, lanesOf, neighbour, marksOf } from '../../src/web/model/lanes.js';
 
 const NOW = new Date(2026, 11, 1, 19, 15).getTime();
 const MIN = 60_000;
@@ -36,6 +36,21 @@ test('what went wrong is written by the bar, and who waits for a person', () => 
   assert.equal(bar('tide alerts')[0].note, 'blocked, waits for you');
   assert.equal(bar('map layers')[0].note, '', 'its hatching says it');
   assert.equal(bar('contract')[0].note, '');
+});
+
+test('a cut that was resumed is told from one that was not', () => {
+  assert.deepEqual([bar('tide store')[0].resumed, bar('tide store')[1].resumed, bar('offline copy')[0].resumed], [true, false, false]);
+});
+
+test('the findings of a review are written by its bar', () => {
+  assert.equal(bar('ferry review')[0].note, '3 findings, 1 to fix');
+});
+
+test('bars in a period', () => {
+  const win = { from: NOW - 60 * MIN, to: NOW };
+  const here = barsIn(bars, win);
+  assert.ok(here.length && here.length < bars.length);
+  assert.ok(here.some((b) => b.look === 'quiet') && !here.some((b) => b.label === 'contract'));
 });
 
 test('lanes: by lane name inside a run, the latest run first, agents in order', () => {
