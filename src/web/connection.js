@@ -5,7 +5,7 @@ export function connect({ Source, probe, later, onMessage, onStatus }) {
 
   function open() {
     source?.close();
-    const mine = (source = new Source('/api/stream'));
+    const mine = (source = new Source('../api/stream'));
     for (const name of ['state', 'change', 'beat']) mine.addEventListener(name, (e) => mine === source && onMessage(name, JSON.parse(e.data)));
     mine.onerror = async () => {
       if (mine !== source) return;

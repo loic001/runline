@@ -2,6 +2,7 @@ import { h } from '../lib/h.js';
 import { LOOKS, isLive, why, word } from '../model/words.js';
 import { PRESETS, presetOf } from '../model/layout.js';
 import { clock, span, when } from '../model/time.js';
+import { laterWords } from '../model/stopped.js';
 import { markTitle } from './marks.js';
 import { emptyList } from './gaps.js';
 
@@ -18,8 +19,14 @@ export function timeline(p) {
       h('button', { class: 'link', onclick: () => p.act.preset(null) }, `${p.hiddenLanes} ${p.hiddenLanes === 1 ? 'lane has' : 'lanes have'} nothing in this period. Show all`)) : null);
 }
 
+const isOn = ({ text, looks, run }) => Boolean(text || looks.length || run);
+const onlyRun = (state, id) => {
+  const run = state.runs.find((r) => r.id === id);
+  return run ? `Only ${run.title}` : 'Only one run';
+};
+
 /** The legend is the filter. */
-function tools({ board, here = board.counts, filter, view, act }) {
+function tools({ state, board, here = board.counts, filter, view, act }) {
   const preset = presetOf(view);
   return h('div', { class: 'tools' },
     h('h2', null, 'Timeline'),
@@ -28,7 +35,10 @@ function tools({ board, here = board.counts, filter, view, act }) {
       return h('button', { key: l, class: filter.looks.length && !on ? 'chip off' : 'chip', 'aria-pressed': String(on), title: `${on ? 'Stop showing' : 'Show'} only ${word(l)}`, onclick: () => act.filter({ looks: on ? filter.looks.filter((x) => x !== l) : [...filter.looks, l] }) },
         h('i', { class: `swatch ${l}` }), l === 'ended' ? 'ended' : word(l), h('span', { class: 'soft' }, here[l] === board.counts[l] ? String(board.counts[l]) : `${here[l]} of ${board.counts[l]}`));
     })),
-    h('div', { class: 'controls' },
+    isOn(filter) ? h('div', { key: 'filters', class: 'filters' },
+      filter.run ? h('button', { class: 'chip', title: 'Show every run', onclick: () => act.filter({ run: null }) }, `${onlyRun(state, filter.run)} ×`) : null,
+      h('button', { class: 'link', onclick: () => act.clear() }, 'Clear the filters')) : null,
+    h('div', { key: 'controls', class: 'controls' },
       h('input', { id: 'search', type: 'search', placeholder: 'Search agents', 'aria-label': 'Search agents', autocomplete: 'off', spellcheck: 'false', value: filter.text, oninput: (e) => act.filter({ text: e.target.value }) }),
       h('div', { class: 'segments', role: 'group', 'aria-label': 'Period' },
         PRESETS.map(([name, ms]) => h('button', { key: name, 'aria-pressed': String(preset === name), onclick: () => act.preset(ms) }, PRESET_WORDS[name])),
@@ -75,7 +85,7 @@ function bar(b, p) {
   return h('button', {
     key: b.id, 'data-bar': b.id, class: `bar ${b.look} ${b.side}${kin ? ' kin' : ''}${b.look === 'cut' && b.resumed ? ' resumed' : ''}`, tabindex: first === b.id ? 0 : -1,
     'aria-pressed': String(on), 'aria-label': barLines(b, p).join('. '),
-    style: { left: px(b.x), width: px(b.w), '--at': String(b.row), '--tail': px(b.tailW) },
+    style: { left: px(b.x), width: px(b.w), '--at': String(b.row), '--tail': px(b.tailW), '--most': px(b.most) },
     onclick: (e) => act.select(b.agentId, b.id, e, { show: true }),
     ...hovering(act, () => barLines(b, p), b.agentId),
   }, b.tailW ? h('i', { class: 'tail' }) : null, h('span', { class: 'tag' }, b.text));
@@ -92,7 +102,7 @@ function barLines(b, { now, stale, board }) {
   return [name, state, `${when(b.from, now)} to ${end}, ${span(b.to - b.from)}`, why(b.attempt, stale)].concat(after(b)).concat(isLive(b.look) && b.attempt.doing ? [b.attempt.doing] : []);
 }
 
-const after = ({ look, resumed }) => (look === 'cut' || look === 'partial' || look === 'blocked' ? [resumed ? 'Resumed later.' : 'Not resumed.'] : []);
+const after = (b) => (b.resumed && ['cut', 'partial', 'blocked'].includes(b.look) ? ['Resumed later.'] : [laterWords(b)].filter(Boolean));
 
 function markLines({ kind, marks }, now) {
   if (kind === 'cut') return marks.map((m) => `${when(m.at, now)}  ${m.text}`);
@@ -112,8 +122,7 @@ const hovering = (act, lines, agentId = null) => {
 
 function nothing({ board, lanes, hiddenLanes, filter, pending, failed, matches = board.shown.length, act }) {
   if (lanes.length) return null;
-  const filtered = filter.text || filter.looks.length || filter.run;
-  if (!board.bars.length) return emptyList({ pending, failed, nothing: 'No agent has worked in this folder in the last days. An agent appears here as soon as it starts.' });
-  if (filtered && !matches) return h('p', { class: 'none' }, 'Nothing matches. ', h('button', { class: 'link', onclick: () => act.clear() }, 'Clear the filters'));
+  if (!board.bars.length) return emptyList({ pending, failed, nothing: 'No agent was seen at work in this folder in the last days. An agent appears here once it works here.' });
+  if (isOn(filter) && !matches) return h('p', { class: 'none' }, 'Nothing matches.');
   return hiddenLanes ? h('p', { class: 'none' }, 'Nothing in this period. ', h('button', { class: 'link', onclick: () => act.preset(null) }, 'Show all')) : null;
 }

@@ -39,19 +39,22 @@ export function createActions({ store, detail, model, dom }) {
 
   const isOpen = ({ agent, plan, marks }) => Boolean(agent || plan || marks);
 
+  /** On a small screen the drawer covers the page, which is then inert. */
+  const goesIn = (focus) => (focus || model().narrow ? { drawer: true } : null);
+
   /** Only what opens from the timeline moves the page to its bar. */
-  function open(agentId, attemptId, { focus = false, show = false } = {}) {
-    if (!isOpen(store.get())) dom.remember();
-    set({ agent: agentId, plan: null, marks: null, hover: null, focusNext: focus ? { drawer: true } : null, logFilter: 'all' });
+  function open(agentId, attemptId, { event, focus = event?.detail === 0, show = false } = {}) {
+    if (!isOpen(store.get())) dom.remember(event?.currentTarget);
+    set({ agent: agentId, plan: null, marks: null, hover: null, focusNext: goesIn(focus), logFilter: 'all' });
     detail.open(agentId, attemptId).then(() => show && dom.showBar(store.get().detail?.attemptId));
     return true;
   }
 
   /** A plan or marks in the drawer. */
   function openOther(what, event) {
-    if (!isOpen(store.get())) dom.remember();
+    if (!isOpen(store.get())) dom.remember(event?.currentTarget);
     detail.close();
-    set({ plan: null, marks: null, agent: null, hover: null, focusNext: event?.detail === 0 ? { drawer: true } : null, ...what });
+    set({ plan: null, marks: null, agent: null, hover: null, focusNext: goesIn(event?.detail === 0), ...what });
   }
 
   const act = {
@@ -84,12 +87,19 @@ export function createActions({ store, detail, model, dom }) {
 
     hover: (hover) => set({ hover }),
     /** A click made with the keyboard moves the focus into the drawer. */
-    select: (agentId, attemptId, event, { show = false } = {}) => open(agentId, attemptId, { focus: event?.detail === 0, show }),
+    select: (agentId, attemptId, event, { show = false } = {}) => open(agentId, attemptId, { event, show }),
     selectPlan: (planId, event) => openOther({ plan: planId }, event),
     selectMarks: (marks, event) => openOther({ marks }, event),
     showInTimeline() {
       const id = store.get().detail?.attemptId;
-      reveal(barOf(id));
+      const bar = model().board?.bars.find((b) => b.id === id);
+      if (bar && !barOf(id)) act.clear();
+      reveal(bar);
+      if (model().narrow) {
+        dom.forget();
+        detail.close();
+        set({ agent: null, plan: null, marks: null, focusNext: { bar: id } });
+      }
       dom.showBar(id);
     },
     close() {

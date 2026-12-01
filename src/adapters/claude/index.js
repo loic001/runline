@@ -4,11 +4,12 @@ import { stat } from 'node:fs/promises';
 import { fileInfo, readText } from '../lib/files.js';
 import { memo } from '../lib/memo.js';
 import { places } from '../lib/places.js';
-import { inTurns, snapshot } from '../lib/snapshot.js';
+import { inTurns, orElse, snapshot } from '../lib/snapshot.js';
 import { clean, opaque } from '../lib/text.js';
 import { findGroups, projectName, projectsOf, scriptOf } from './find.js';
 import { readEnd, readJournal, readScript, unlisted } from './run.js';
 import { readActivity, readHead, readOpened, readTail } from './transcript.js';
+import { placeOf, readWork } from './work.js';
 
 const RECENT = 7 * 24 * 3600_000;
 const SETTLE = 15_000;
@@ -17,7 +18,7 @@ const UNREADABLE = { unread: 1, skipped: 1 };
 
 export function claudeAdapter() {
   const self = { id: 'claude', label: 'Claude Code' };
-  const kept = { heads: memo(), tails: memo(), journals: memo(), others: memo() };
+  const kept = { heads: memo(), works: memo(), tails: memo(), journals: memo(), others: memo() };
   const heads = new Map(); // a head never changes once it is whole
   let known = new Map(); // attempt id -> its transcript, for activity and entry
 
@@ -29,52 +30,39 @@ export function claudeAdapter() {
     return read;
   }
 
-  /** The groups of this folder: started here, or with an agent that works here. */
+  /** The groups of this folder: with an agent that works here. */
   async function groupsHere(ctx, count = () => {}) {
     const paths = (await places(ctx)).map((p) => p.path);
     const names = new Set(paths.map(projectName));
-    const inside = (cwd) => cwd !== null && paths.some((p) => cwd === p || cwd.startsWith(p.endsWith('/') ? p : `${p}/`));
     const groups = await findGroups(ctx, ctx.now() - RECENT, (project) => names.has(project) && count());
     const here = await inTurns(groups, async (group) => {
-      const cwds = await inTurns(group.agents, (a) => cwdOf(a, ctx.signal));
+      const where = await inTurns(group.agents, (a) => whereIs(a, paths, ctx.signal));
       // Claude writes several folders as one name: it counts only when nothing else tells.
-      const named = names.has(group.project) && cwds.every((cwd) => cwd === null);
-      if (!named && !cwds.some(inside)) return null;
-      const away = group.agents.filter((_, i) => cwds[i] !== null && !inside(cwds[i]));
-      return { ...group, agents: group.agents.filter((a) => !away.includes(a)), away: new Set(away.map((a) => a.agentId)) };
+      const named = names.has(group.project) && where.every((w) => w === null);
+      if (!named && !where.some(Boolean)) return null;
+      const agents = group.agents.map((a, i) => ({ ...a, place: where[i] })).filter((a) => a.place !== false);
+      return { ...group, agents, away: new Set(group.agents.filter((_, i) => where[i] === false).map((a) => a.agentId)) };
     });
     return here.filter(Boolean);
   }
 
-  /** Null when it is not known. */
-  async function cwdOf(agent, signal) {
-    try {
-      return (await head(agent, signal)).cwd;
-    } catch {
-      signal?.throwIfAborted();
-      return null;
-    }
-  }
+  /** Its place here, false for elsewhere, null when it is not known. */
+  const whereIs = (agent, paths, signal) => orElse(signal, async () => {
+    const { cwd } = await head(agent, signal);
+    return placeOf(await kept.works.get(agent.info, (info) => readWork(info, cwd, signal)), cwd, paths);
+  }, () => null);
 
   async function readTranscript(agent, signal) {
     if (!agent) return null;
-    try {
-      const { cwd, startedAt, asked } = await head(agent, signal);
+    return orElse(signal, async () => {
+      const { cwd: startedIn, startedAt, asked } = await head(agent, signal);
+      const cwd = agent.place || startedIn;
       return { cwd, startedAt, asked, ...(await kept.tails.get(agent.info, (info) => readTail(info, cwd, signal))) };
-    } catch {
-      signal?.throwIfAborted();
-      return UNREADABLE;
-    }
+    }, () => UNREADABLE);
   }
 
-  async function journalOf(group, signal) {
-    try {
-      return await kept.journals.get(group.journal, (info) => readJournal(info, signal));
-    } catch {
-      signal?.throwIfAborted();
-      return { agents: new Map(), unread: new Map(), skipped: 1, unreadable: true };
-    }
-  }
+  const journalOf = (group, signal) => orElse(signal, () => kept.journals.get(group.journal, (info) => readJournal(info, signal)),
+    () => ({ agents: new Map(), unread: new Map(), skipped: 1, unreadable: true }));
 
   async function description(agent) {
     const info = agent && (await fileInfo(agent.meta));
@@ -112,12 +100,17 @@ export function claudeAdapter() {
     });
 
     const last = new Map(); // a key started again is a new try of the same agent
-    for (const { id, agent, entry, transcript } of read) {
+    for (const [i, { id, agent, entry, transcript }] of read.entries()) {
       const agentId = `claude:${opaque(runId, entry?.key ?? id)}`;
       const label = entry?.label ?? (await description(agent)) ?? 'Agent';
       if (!last.has(agentId)) out.agents.push({ id: agentId, label, runId, phaseId: entry?.phase ? opaque(entry.phase) : null });
-      const end = endOf(id, entry, transcript, over);
-      add(out, { id: `${agentId}.${opaque(id)}`, agentId, unread: (journal.unread.get(id) ?? 0) + (journal.unreadable ? 1 : 0), evidence: end ? [end] : [] }, transcript, agent);
+      const again = entry && read.slice(i + 1).find((r) => r.entry?.key === entry.key);
+      const restarted = again?.transcript?.startedAt >= transcript?.lastSignAt;
+      const end = endOf(id, entry, transcript, over) ?? (over && !restarted ? cutOff(id, over, transcript, journal) : null);
+      // Under a run that ended, nothing known of its end is not the same as work.
+      const doubt = over && !restarted && !end ? 1 : 0;
+      const unread = (journal.unread.get(id) ?? 0) + (journal.unreadable ? 1 : 0) + doubt;
+      add(out, { id: `${agentId}.${opaque(id)}`, agentId, unread, evidence: end ? [end] : [] }, transcript, agent);
       last.set(agentId, { agentId, label, end, asks: entry?.end?.asks ?? [], worked: worked(transcript, end) });
     }
     for (const of of last.values()) out.needs.push(...needsOf(of));
@@ -137,8 +130,16 @@ export function claudeAdapter() {
     const cause = over?.errors.get(id) ?? (seen?.kind === 'stopped' ? seen.cause : null);
     if (entry?.end) return { kind: 'stopped', at: transcript?.lastSignAt ?? null, cause };
     if (seen?.kind === 'stopped') return { kind: 'stopped', at: seen.at, cause };
-    if (over && over.status !== 'completed' && over.atWork.has(id)) return { kind: 'stopped', at: over.endedAt, cause: `the run was ${over.status}` };
     return null;
+  }
+
+  /** The end of who has none, under a run that ended. Null when a line of the journal, not understood, may tell it. */
+  function cutOff(id, { status, endedAt, atWork }, transcript, journal) {
+    if (journal.skipped && !atWork.has(id)) return null;
+    if (status !== 'completed') return { kind: 'stopped', at: endedAt, cause: `the run was ${status}` };
+    const seen = transcript?.end;
+    if (seen) return { kind: 'result', at: seen.at, summary: seen.text };
+    return { kind: 'stopped', at: endedAt, cause: 'the run ended without its result' };
   }
 
   async function readSession(ctx, group, out) {

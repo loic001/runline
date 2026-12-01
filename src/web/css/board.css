@@ -12,7 +12,8 @@ h1 { font-size: 20px; font-weight: 500; }
 .runs { margin-bottom: 30px; display: grid; gap: 16px; }
 .run { display: grid; grid-template-columns: var(--lane) minmax(0, 1fr); align-items: start; }
 .run-name { padding-right: 16px; font-weight: 600; }
-.run-end { display: block; color: var(--cut); font-weight: 400; font-size: 12px; }
+.run-crew { color: var(--go); font-weight: 600; }
+.run-end { display: block; color: var(--soft); font-weight: 400; font-size: 12px; }
 .run-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .run-name[aria-pressed="true"] { color: var(--go); }
 .phases { display: grid; grid-template-columns: repeat(var(--steps), minmax(0, 1fr)); border-bottom: 1px solid var(--faint); }
@@ -35,6 +36,8 @@ h1 { font-size: 20px; font-weight: 500; }
 .row-time { white-space: nowrap; text-align: right; }
 .row-time.quiet { color: var(--quiet); font-weight: 600; }
 .agents { display: grid; gap: 26px; align-content: start; }
+.stopped h2 .soft { font-weight: 400; }
+.stopped h3 { margin: 14px 0 6px; }
 .link.all { margin-top: 8px; }
 .gap { color: var(--soft); font-size: 12px; padding-top: 6px; }
 .need { padding: 7px 0; }
@@ -70,7 +73,7 @@ kbd { font: inherit; color: var(--ink); border: 1px solid var(--faint); border-r
   .run { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
   .run-name { grid-column: 1; grid-row: 1; }
   .phase-count { display: block; grid-column: 2; grid-row: 1; color: var(--soft); }
-  .phases { grid-column: 1 / -1; }
+  .phases, .run-crew { grid-column: 1 / -1; }
   .phase { padding: 0 4px 6px 0; }
   .phase-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
   .phase-note { display: none; }

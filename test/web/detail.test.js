@@ -14,7 +14,7 @@ function setup(answers) {
 }
 const ok = (body) => ({ status: 200, body });
 const agent = ok({ schema: 1, agent: { id: 'd:a' }, attempts: [{ id: 'd:a.1' }, { id: 'd:a.2' }] });
-const A = '/api/agents/d%3Aa', L = '/api/attempts/d%3Aa.2/activity';
+const A = '../api/agents/d%3Aa', L = '../api/attempts/d%3Aa.2/activity';
 const page = (entries, earlier = null) => ok({ schema: 1, available: true, entries, earlier, skipped: 0 });
 
 test('opening an agent shows its last attempt and the log of it', async () => {
@@ -26,7 +26,7 @@ test('opening an agent shows its last attempt and the log of it', async () => {
 });
 
 test('the attempt of the address is kept when it exists', async () => {
-  const { detail, held } = setup({ [A]: agent, '/api/attempts/d%3Aa.1/activity': page([]) });
+  const { detail, held } = setup({ [A]: agent, '../api/attempts/d%3Aa.1/activity': page([]) });
   await detail.open('d:a', 'd:a.1');
   assert.equal(held().attemptId, 'd:a.1');
   const other = setup({ [A]: agent, [L]: page([]) });
@@ -56,7 +56,7 @@ test('a slow answer for a closed agent changes nothing', async () => {
 });
 
 test('refresh adds what is new, keeps what is open, and stays quiet while it loads', async () => {
-  const answers = { [A]: agent, [L]: page([entry(1), entry(2, { ok: null })]), '/api/attempts/d%3Aa.2/entries/d%3Ae1': ok({ schema: 1, input: 'in', output: 'out' }) };
+  const answers = { [A]: agent, [L]: page([entry(1), entry(2, { ok: null })]), '../api/attempts/d%3Aa.2/entries/d%3Ae1': ok({ schema: 1, input: 'in', output: 'out' }) };
   const { detail, held, asked } = setup(answers);
   await detail.open('d:a', null);
   await detail.toggle('d:e1');
@@ -83,7 +83,7 @@ test('two refreshes at once ask once', async () => {
 });
 
 test('an entry opened while it was running is asked again when it ends', async () => {
-  const E = '/api/attempts/d%3Aa.2/entries/d%3Ae1';
+  const E = '../api/attempts/d%3Aa.2/entries/d%3Ae1';
   const answers = { [A]: agent, [L]: page([entry(1, { ok: null })]), [E]: ok({ schema: 1, input: 'in', output: null }) };
   const { detail, held } = setup(answers);
   await detail.open('d:a', null);
@@ -110,7 +110,7 @@ test('an entry that cannot be read says so', async () => {
 });
 
 test('all entries are opened at once, those already open are kept, and closed at once', async () => {
-  const E = (n) => `/api/attempts/d%3Aa.2/entries/d%3Ae${n}`;
+  const E = (n) => `../api/attempts/d%3Aa.2/entries/d%3Ae${n}`;
   const answers = { [A]: agent, [L]: page([entry(1), entry(2), entry(3, { more: false })]) };
   for (const n of [1, 2]) answers[E(n)] = ok({ schema: 1, input: `in ${n}`, output: '' });
   const { detail, held, asked } = setup(answers);

@@ -16,7 +16,7 @@ function setup(probe) {
 test('messages come parsed, with their name', () => {
   const { opened, got } = setup();
   opened[0].on.state({ data: '{"rev":1}' });
-  assert.deepEqual([opened[0].url, got], ['/api/stream', [['state', { rev: 1 }]]]);
+  assert.deepEqual([opened[0].url, got], ['../api/stream', [['state', { rev: 1 }]]]);
 });
 
 test('a break is said; the browser tries again by itself', () => {

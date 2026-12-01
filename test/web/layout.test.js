@@ -87,6 +87,25 @@ test('a label goes inside when it fits, else after, and before at the right edge
   assert.deepEqual([a.side, b.side, c.side], ['in', 'after', 'before']);
 });
 
+test('on a small screen no words begin before the edge; the note goes first, then the end of the name', () => {
+  for (const width of [320, 360]) {
+    for (let from = 0; from < 1000; from += 7) {
+      for (const size of [1, 60, 400]) {
+        for (const note of ['', '4 findings, 1 to fix']) {
+          const [p] = place([bar('a', from, Math.min(1000, from + size), 'review correctness 2 of the lamps', note)], win, width, measure).placed;
+          assert.ok(p.side !== 'before' || (p.left >= 0 && p.x - p.most >= 0), `${width} ${from} ${size}`);
+          assert.ok(p.text.startsWith('review correctness 2'));
+        }
+      }
+    }
+  }
+  const at = (from, label) => place([bar('a', from, from + 10, label, 'a long note of words')], win, 360, measure).placed[0];
+  assert.deepEqual([at(500, 'short name').text, at(500, 'short name').side], ['short name', 'before']);
+  assert.deepEqual([at(100, 'short name').text, at(100, 'short name').side], ['short name, a long note of words', 'after']);
+  const long = at(600, 'a name that is far too long for the room there');
+  assert.deepEqual([long.side, Math.round(long.most)], ['before', 216]);
+});
+
 test('words are never written on the hatching of a cut', () => {
   assert.equal(place([{ ...bar('a', 0, 500, 'short'), look: 'cut' }], win, 800, measure).placed[0].side, 'after');
 });

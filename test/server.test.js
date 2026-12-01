@@ -31,9 +31,10 @@ async function setup(t, { adapters = [acme()], files = new Map(), ...options } =
   t.after(() => server.close());
   const base = { host: '127.0.0.1', port: server.port, agent: false };
   const token = new URL(server.address).searchParams.get('token');
-  const cookie = await new Promise((resolve, reject) => request({ ...base, path: `/?token=${token}` }, (res) => { res.resume(); resolve(res.headers['set-cookie'][0].split(';')[0]); }).on('error', reject).end());
-  const open = (path, headers = {}, more = {}) => new Promise((resolve, reject) => {
-    const req = request({ ...base, path, headers: { cookie, ...headers }, ...more }, resolve);
+  const [cookie, root] = await new Promise((resolve, reject) => request({ ...base, path: `/?token=${token}` }, (res) => { res.resume(); resolve([res.headers['set-cookie'][0].split(';')[0], res.headers.location.replace(/web\/$/, '')]); }).on('error', reject).end());
+  // Below the own path of the server, unless `bare`.
+  const open = (path, headers = {}, { bare = false, ...more } = {}) => new Promise((resolve, reject) => {
+    const req = request({ ...base, path: bare ? path : root.slice(0, -1) + path, headers: { cookie, ...headers }, ...more }, resolve);
     req.on('error', reject);
     req.end();
   });
@@ -43,7 +44,7 @@ async function setup(t, { adapters = [acme()], files = new Map(), ...options } =
     for await (const part of res) body += part;
     return { status: res.statusCode, headers: res.headers, body, json: () => JSON.parse(body) };
   };
-  return { server, token, cookie, open, get };
+  return { server, token, cookie, root, open, get };
 }
 
 /** Messages of a stream, as they come. */
@@ -84,11 +85,12 @@ test('it listens on this machine only', async (t) => {
 });
 
 test('the opened address gives the cookie and goes to the page without the token', async (t) => {
-  const { server, token, cookie, get } = await setup(t);
+  const { server, token, cookie, root, get } = await setup(t);
   assert.match(server.address, /^http:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]{43}$/);
-  const got = await get(`/?token=${token}`, { cookie: '' });
-  assert.deepEqual([got.status, got.headers.location, got.headers['set-cookie']], [303, '/', [`${cookie}; Path=/; HttpOnly; SameSite=Strict`]]);
-  assert.ok(!cookie.includes(token));
+  const got = await get(`/?token=${token}`, { cookie: '' }, { bare: true });
+  assert.match(root, /^\/[\w-]{43}\/$/);
+  assert.deepEqual([got.status, got.headers.location, got.headers['set-cookie']], [303, `${root}web/`, [`${cookie}; Path=${root}; HttpOnly; SameSite=Strict`]]);
+  assert.ok(!cookie.includes(token) && !root.includes(token) && !cookie.includes(root.slice(1, -1)));
 });
 
 test('the address given to the browser holds no token, and works once', async (t) => {
@@ -96,7 +98,7 @@ test('the address given to the browser holds no token, and works once', async (t
   const path = server.invite().replace(/^http:\/\/127\.0\.0\.1:\d+/, '');
   assert.match(path, /^\/\?once=[\w-]{43}$/);
   assert.ok(!path.includes(token) && !path.includes(cookie.split('=')[1]));
-  assert.deepEqual([(await get(path, { cookie: '' })).status, (await get(path, { cookie: '' })).status], [303, 401]);
+  assert.deepEqual([(await get(path, { cookie: '' }, { bare: true })).status, (await get(path, { cookie: '' }, { bare: true })).status], [303, 401]);
 });
 
 test('every place refuses who has no cookie, a foreign host, origin or site, and what is not GET', async (t) => {
@@ -122,23 +124,24 @@ test('every place refuses who has no cookie, a foreign host, origin or site, and
     await refused(405, {}, { method: 'DELETE' });
     await refused(405, {}, { method: 'OPTIONS' });
   }
-  assert.equal((await get('/?token=wrong', { cookie: '' })).status, 401);
+  assert.equal((await get('/?token=wrong', { cookie: '' }, { bare: true })).status, 401);
+  for (const path of ['/', '/web/', '/api/stream', '/api/agents/acme%3Aa', '/core/index.js']) assert.equal((await get(path, {}, { bare: true })).status, 401, 'with the cookie, without the own path');
   assert.equal((await get('/api/stream?token=wrong', { cookie: '' })).status, 401);
 });
 
 test('the right token does not help a foreign host or site', async (t) => {
   const { token, get } = await setup(t);
   for (const headers of [{ host: 'evil.test' }, { origin: 'http://evil.test' }, { 'sec-fetch-site': 'cross-site' }]) {
-    const got = await get(`/?token=${token}`, { cookie: '', ...headers });
+    const got = await get(`/?token=${token}`, { cookie: '', ...headers }, { bare: true });
     assert.deepEqual([got.status, got.headers['set-cookie']], [403, undefined]);
   }
   assert.equal((await get(`/api/agents/acme%3Aa?token=${token}`, { cookie: '' })).status, 401);
 });
 
 test('every answer, also a refusal, forbids scripts of others, frames, guessing and keeping', async (t) => {
-  const { token, get } = await setup(t, { files: new Map([['/', { type: 'text/html; charset=utf-8', body: 'page' }]]) });
-  for (const [path, headers] of [['/', {}], ['/', { cookie: '' }], [`/?token=${token}`, {}], ['/nothing', {}], ['/', { host: 'evil.test' }]]) {
-    const got = (await get(path, headers)).headers;
+  const { token, get } = await setup(t, { files: new Map([['/web/', { type: 'text/html; charset=utf-8', body: 'page' }]]) });
+  for (const [path, headers, more] of [['/web/', {}], ['/web/', { cookie: '' }], [`/?token=${token}`, {}, { bare: true }], ['/nothing', {}], ['/web/', { host: 'evil.test' }]]) {
+    const got = (await get(path, headers, more)).headers;
     assert.equal(got['content-security-policy'], "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'");
     assert.deepEqual([got['x-content-type-options'], got['referrer-policy'], got['cache-control'], got['cross-origin-resource-policy'], got['cross-origin-opener-policy'], got['x-frame-options']], ['nosniff', 'no-referrer', 'no-store', 'same-origin', 'same-origin', 'DENY']);
   }
@@ -153,14 +156,14 @@ test('only the listed files are served, whatever the path', async (t) => {
   writeFileSync(join(folder('other'), 'secret.js'), 'secret');
   symlinkSync(join(folder('other'), 'secret.js'), join(web, 'link.js'));
   symlinkSync(folder('other'), join(web, 'linked'));
-  const { get } = await setup(t, { files: loadFiles([['/', web], ['/core/', join(import.meta.dirname, '../src/core')]]) });
+  const { get } = await setup(t, { files: loadFiles([['/web/', web], ['/core/', join(import.meta.dirname, '../src/core')]]) });
 
-  const page = await get('/');
+  const page = await get('/web/');
   assert.deepEqual([page.status, page.body, page.headers['content-type']], [200, 'index.html', 'text/html; charset=utf-8']);
-  assert.equal((await get('/app.js?v=1')).headers['content-type'], 'text/javascript; charset=utf-8');
-  assert.equal((await get('/views/a.css')).headers['content-type'], 'text/css; charset=utf-8');
+  assert.equal((await get('/web/app.js?v=1')).headers['content-type'], 'text/javascript; charset=utf-8');
+  assert.equal((await get('/web/views/a.css')).headers['content-type'], 'text/css; charset=utf-8');
   assert.match((await get('/core/index.js')).body, /export/);
-  for (const path of ['/notes.txt', '/.env', '/.hidden.js', '/link.js', '/linked/secret.js', '/../other/secret.js', '/%2e%2e/other/secret.js', '/views/../app.js', '/core/..%2fredact.js', '/core/../redact.js', '/views', '/views/', '/app.js/', '/app.js%00', '/__proto__', '/constructor', '/%', '//app.js']) {
+  for (const path of ['/web/notes.txt', '/web/.env', '/web/.hidden.js', '/web/link.js', '/web/linked/secret.js', '/web/../other/secret.js', '/web/%2e%2e/other/secret.js', '/web/views/../app.js', '/core/..%2fredact.js', '/core/../redact.js', '/web/views', '/web/views/', '/web/app.js/', '/web/app.js%00', '/__proto__', '/constructor', '/web/%', '//web/app.js', '/', '/web', '/index.html']) {
     assert.ok([400, 404].includes((await get(path)).status), path);
   }
 });

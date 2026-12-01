@@ -15,3 +15,13 @@ export async function inTurns(items, work, width = 4) {
   }));
   return out;
 }
+
+/** What `work` gives, or `otherwise()` when something cannot be read. An abort goes on. */
+export async function orElse(signal, work, otherwise) {
+  try {
+    return await work();
+  } catch {
+    signal?.throwIfAborted();
+    return otherwise();
+  }
+}

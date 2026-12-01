@@ -37,6 +37,10 @@ export function draw(m) {
   render(byId('app'), page(m));
   keep();
 
+  // For a screen reader; on a small screen the focus goes in instead.
+  const said = opened && !narrow ? `Opened: ${byId('drawer-title').textContent}` : '';
+  if (byId('said').textContent !== said) byId('said').textContent = said;
+
   const box = byId('tip');
   box.hidden = !s.hover;
   if (s.hover) {
@@ -52,7 +56,7 @@ function page(m) {
   if (!board) return [head];
   return [
     head,
-    runStrips({ runs: board.runs, filter: s.filter, act }),
+    runStrips({ runs: board.runs, filter: s.filter, now, act }),
     h('div', { class: 'top' },
       h('div', { class: 'agents' },
         liveList({ live: board.live, crew: board.crew, now, status, pending: m.pending, failed: bad, act }),

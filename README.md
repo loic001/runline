@@ -14,18 +14,22 @@ runline --demo   with invented data
 runline --json   the state, printed once
 ```
 
-The terminal prints an address with a token. Keep it to yourself: it opens the page as long as the command runs. The browser is opened with another address, which works once and for 20 seconds, because other users of the machine can read the arguments of a process.
+The terminal prints an address with a token. Keep it to yourself: it opens the page as long as the command runs. The browser is opened with another address, which works once and for 20 seconds, because other users of the machine can read the arguments of a process. The page is below a random path, so the browser does not send its cookie to other ports of 127.0.0.1.
 
 ## What it reads
 
 | Source | Where |
 | --- | --- |
-| Claude Code | `~/.claude/projects`, the last 7 days, only agents that work in this folder or its worktrees |
+| Claude Code | `~/.claude/projects`, the last 7 days, only agents that work in this folder or its worktrees, wherever they were started |
 | Git | commits, worktrees, number of changed files |
 | OpenSpec | `openspec/changes`, in every worktree |
 | Superpowers | `.superpowers/sdd` |
 | Ralph loop | `.claude/ralph-loop.local.md`, `loop/` |
 | Your notes | `runline.needs.md`: each open list item waits for you |
+
+Where an agent works is told by the files it writes, the folders it goes to and where its commands run, then by the folder it was started in. An agent that has not done anything yet is shown where it was started. One that works in several folders is shown where it works at least half of the time. Only the two ends of a long log are read for this, so it can be wrong.
+
+A task is ticked by any worktree where it has the same number and the same title. A tick under another title is counted under Sources, not believed.
 
 Any of them can be missing. One that cannot be read is said so, and changes no other.
 
@@ -43,13 +47,15 @@ It never starts, stops or writes anything in what it reads, never opens an env f
 | cut | a recorded stop, or a new try that began after its last sign |
 | unknown | anything else. Silence is never called done, nor cut |
 
+`Stopped` lists what did not finish. When an agent of the same name in the same run, or of the same task, began later, that is said and the line is folded: the same name does not prove the same work.
+
 A step is done when its run is recorded as completed and all its agents are done. Before that it is "done so far".
 
 ## Logs and secrets
 
-Click an agent: what it was asked, what it does now, its result, its files, its interruptions, its activity. Commands and outputs are opened one by one, or all at once, and pass through redaction first: known key formats, headers, cookies, `NAME=value` with a secret name, private keys, passwords in addresses and arguments, long random strings. What touches an env file is not shown at all.
+Click an agent: what it was asked, what it does now, its result, its files, its interruptions, its activity. Commands and outputs are opened one by one, or all at once, and pass through redaction first: known key formats, headers, cookies, `NAME=value` with a secret name, private keys, passwords in addresses and arguments, long random strings. What touches an env file is not shown, as far as its name is written in the command or in the output.
 
-Redaction is best effort. It knows shapes, not meaning: a secret that looks like an ordinary word stays. Do not share a screen, a screenshot or `--json` as if nothing were in it.
+Redaction is best effort. It knows shapes, not meaning: a secret that looks like an ordinary word stays. So do UUIDs, short hexadecimal strings and some random strings of 20 characters when no name before them says that they are secret, and passwords given by their place alone (`login bob hunter2`). Do not share a screen, a screenshot or `--json` as if nothing were in it.
 
 ## Keys
 

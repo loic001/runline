@@ -4,6 +4,8 @@
 .chip:hover { background: var(--wash); }
 .chip[aria-pressed="true"] { color: var(--ink); background: var(--wash); box-shadow: inset 0 0 0 1px var(--done); }
 .chip.off { opacity: .55; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.filters .chip { background: var(--wash); box-shadow: inset 0 0 0 1px var(--done); }
 .swatch { width: 18px; height: 9px; border-radius: 2px; }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; font-size: 12px; }
 #search { width: 150px; padding: 3px 8px; border: 1px solid var(--faint); border-radius: 3px; background: var(--paper); }
@@ -54,7 +56,7 @@
 .in.running .tag { color: var(--on-go); }
 .in:is(.partial, .blocked) .tag { color: #fff; }
 .in:is(.quiet, .ended, .unknown) .tag { color: var(--ink); }
-:is(.after, .before) .tag { background: var(--paper); }
+:is(.after, .before) .tag { background: var(--paper); max-width: max(0px, calc(var(--most) - 8px)); overflow: hidden; text-overflow: ellipsis; }
 .after .tag { left: calc(100% + var(--tail)); }
 .before .tag { right: 100%; }
 .bar.resumed { --fill: repeating-linear-gradient(135deg, color-mix(in srgb, var(--cut) 35%, var(--paper)) 0 3px, var(--cut-soft) 3px 7px); }

@@ -51,9 +51,54 @@ test('a run says how it ended', () => {
   assert.equal(killed.runs[0].outcome, 'killed');
 });
 
-test('what stopped and was not resumed, the latest first', () => {
-  assert.deepEqual(board0.stopped.map((b) => [b.label, b.look]), [['tide alerts', 'blocked'], ['map layers', 'partial'], ['weather line', 'unknown'], ['offline copy', 'cut']]);
-  assert.deepEqual(boardOf(demo, { stale: true }).stopped.map((b) => b.label), board0.stopped.map((b) => b.label), 'the reading that stopped stops nobody');
+const MIN = 60_000;
+/** Agents [label, run, from, to, state, more]; one attempt each. */
+function stateOf(rows, runs = [{ id: 'x:r1', title: 'Lamps', startedAt: NOW - 600 * MIN }, { id: 'x:r2', title: 'Pier', startedAt: NOW - 300 * MIN }]) {
+  const agents = rows.map(([label, runId, , , state, more], i) => ({ id: `x:a${i}`, label, runId, taskId: null, lane: null, phaseId: null, state, ...more }));
+  const attempts = rows.map(([, , from, to, state, , reason], i) => ({
+    id: `x:a${i}.1`, agentId: `x:a${i}`, number: 1, startedAt: NOW - from * MIN, lastSignAt: NOW - to * MIN, endedAt: state === 'running' ? null : NOW - to * MIN,
+    state, reason: reason ?? (state === 'done' ? 'result' : state === 'running' ? 'recent-sign' : 'stopped'), cause: null, evidence: [], doing: null,
+  }));
+  return { now: NOW, sources: [], runs: runs.map((r) => ({ phases: [], phaseId: null, endedAt: null, outcome: null, ...r })), agents, attempts, plans: [], tasks: [], needs: [], events: [], interruptions: [] };
+}
+const stoppedOf = (rows) => {
+  const { stopped } = boardOf(stateOf(rows));
+  return Object.fromEntries(Object.entries(stopped).map(([group, list]) => [group, list.map((b) => [b.label, b.later])]));
+};
+
+test('what stopped, the latest first', () => {
+  assert.deepEqual(board0.stopped.open.map((b) => [b.label, b.look]), [['tide alerts', 'blocked'], ['map layers', 'partial'], ['weather line', 'unknown'], ['offline copy', 'cut']]);
+  assert.deepEqual([board0.stopped.again, board0.stopped.older], [[], []]);
+  assert.deepEqual(boardOf(demo, { stale: true }).stopped.open.map((b) => b.label), board0.stopped.open.map((b) => b.label), 'the reading that stopped stops nobody');
+});
+
+test('a later agent of the same run and name, or of the same task, is told and leaves the main list', () => {
+  const [cut, done] = [['build', 'x:r1', 100, 90, 'cut'], ['build', 'x:r1', 80, 70, 'done']];
+  assert.deepEqual(stoppedOf([cut, done]), { open: [], again: [['build', 'same name ran later: done']], older: [] });
+  assert.deepEqual(stoppedOf([cut, ['build', 'x:r1', 80, 70, 'cut']]), { open: [['build', null]], again: [['build', 'same name ran later: cut']], older: [] }, 'told once');
+  assert.deepEqual(stoppedOf([['a', 'x:r1', 100, 90, 'cut', { taskId: 't:1' }], ['b', 'x:r2', 80, 70, 'done', { taskId: 't:1' }]]).again, [['a', 'same task ran later: done']]);
+  assert.deepEqual(stoppedOf([['build', 'x:r1', 100, 60, 'cut'], done]).open, [['build', null]], 'one beside it is not a later try');
+  assert.deepEqual(stoppedOf([['Agent', 'x:r1', 100, 90, 'cut'], ['Agent', 'x:r1', 80, 70, 'done']]).open, [['Agent', null]], 'the name of who has none');
+});
+
+test('the same name in another run is told, and stays in the main list', () => {
+  assert.deepEqual(stoppedOf([['build', 'x:r1', 100, 90, 'cut'], ['build', 'x:r2', 80, 70, 'done']]).open, [['build', 'same name ran later in Pier: done']]);
+});
+
+test('those of long before the last activity are apart', () => {
+  const rows = [['old', 'x:r1', 60 * 48, 60 * 47, 'cut'], ['new', 'x:r2', 100, 90, 'cut']];
+  assert.deepEqual(stoppedOf(rows), { open: [['new', null]], again: [], older: [['old', null]] });
+  assert.deepEqual(stoppedOf(rows.slice(0, 1)).older, [], 'the last activity, not the clock');
+});
+
+test('the strips show who is at work, also in a run without steps', () => {
+  const steps = { phases: [{ id: 'b', title: 'Build', state: 'stopped' }], phaseId: 'b' };
+  const runs = [{ id: 'x:r1', title: 'Lamps', startedAt: 1, ...steps, endedAt: NOW - 200 * MIN, outcome: 'killed' }, { id: 'x:r2', title: 'Session', startedAt: 2 }];
+  const dead = ['build', 'x:r1', 400, 210, 'cut', { phaseId: 'b' }];
+  const strips = (rows) => boardOf(stateOf(rows, runs)).runs.map((r) => [r.title, r.live, r.crew, r.last, r.phases.map((p) => p.here)]);
+  assert.deepEqual(strips([dead, ['a', 'x:r2', 10, 0, 'running'], ['b', 'x:r2', 10, 0, 'running']]), [['Session', true, { working: 2, quiet: 0 }, false, []]]);
+  assert.deepEqual(strips([dead, ['a', 'x:r2', 10, 5, 'done']]), [['Lamps', false, { working: 0, quiet: 0 }, true, [false]]]);
+  assert.deepEqual(strips([dead, ['a', null, 10, 0, 'running']]), [], 'work that belongs to no run');
 });
 
 test('needs name the agent that waits, the oldest first', () => {

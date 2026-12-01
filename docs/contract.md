@@ -21,7 +21,7 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 - A source in error keeps its results and shows nobody at work.
 - Whatever the schema refuses is counted in `source.skipped` and takes the green away from what it belonged to.
 - A run carries its `outcome`: `completed`, `killed`, `failed`, or null when it is not known. A phase is done when the run ended as `completed` and all its agents are done. Without that, a phase whose agents are all done is `idle`, shown as "done so far". A later phase that began says nothing: steps loop.
-- A task ticked in one worktree is done and counts once; `doneIn` and `openIn` say where.
+- A task ticked in one worktree under the same title is done and counts once; `doneIn` and `openIn` say where. A tick under another title is not believed, and counted in `skipped`.
 
 ## Adapter
 
@@ -46,8 +46,8 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 | --- | --- | --- |
 | openspec | `openspec/changes/*/tasks.md` of every worktree, and `openspec list --json` when installed and a file changed | Plans and tasks. When the two counts differ, the plan keeps an open task that says so. |
 | git | the last 40 commits of all branches, the status of the 20 worktrees with the last commits | Events `commit` and `worktree`. |
-| claude | `~/.claude/projects` of the last 7 days: workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. An agent is of this folder when the folder it works in is inside it or one of its worktrees. The name Claude gives to a folder is shared by several, so it counts only when no agent of the group tells where it works. A run that lost agents this way has no outcome. |
-| superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. A task is done when its last line is one of the two complete lines of the tool. |
+| claude | `~/.claude/projects` of the last 7 days: workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. An agent is of this folder when it works in it or in one of its worktrees (`claude/work.js`: files written, folders gone to, then where it was started). Under a run that ended nobody is at work: who has no end there is cut, or unknown when a line of the journal is not understood. The name Claude gives to a folder is shared by several, so it counts only when no agent of the group tells where it works. A run that lost agents this way has no outcome. |
+| superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. A plan is known by its folder, its file and its title. A task is done when its last line is one of the two complete lines of the tool. |
 | ralph | `.claude/ralph-loop.local.md`, `loop/BLOCKED.md`, `loop/PROGRESS.md` | One agent per loop, needs, activity. |
 | needs | `runline.needs.md` | Needs: each list item not ticked, or a heading with a text. |
 

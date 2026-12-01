@@ -21,7 +21,7 @@ const calls = [];
 const act = new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) });
 const win = windowOf({ span: null, end: null }, { now: NOW, first: NOW - 4 * 3_600_000 });
 const placed = board.lanes.map((lane) => ({ ...lane, ...place(lane.bars, win, 1000, (t) => t.length * 6) }));
-const drawn = (more) => timeline({ board, lanes: placed, hiddenLanes: 0, win, width: 1000, ticks: [], marks: [], now: NOW, view: { span: null, end: null }, filter: { text: '', looks: [], run: null }, selected: null, pick: null, pending: [], act, ...more });
+const drawn = (more) => timeline({ state: demo, board, lanes: placed, hiddenLanes: 0, win, width: 1000, ticks: [], marks: [], now: NOW, view: { span: null, end: null }, filter: { text: '', looks: [], run: null }, selected: null, pick: null, pending: [], act, ...more });
 const buttons = (v, text) => findAll(v, (n) => n.tag === 'button' && textOf(n).includes(text));
 
 test('header: reading, stopped, locked', () => {
@@ -56,15 +56,22 @@ test('nothing is stated before every source is read, or when one cannot be', () 
 });
 
 test('stopped: each with its run, its cause and since when; five, then all', () => {
-  const view = (more) => stoppedList({ stopped: board.stopped, now: NOW, expanded: new Set(), act, ...more });
-  assert.match(textOf(view()), /Stopped, not resumed \(4\).*tide alerts.*blocked.*47 min ago.*map layers.*partial.*offline copy.*stopped by a person/s);
+  const view = (more, expanded = new Set()) => stoppedList({ stopped: { ...board.stopped, ...more }, now: NOW, expanded, act });
+  assert.match(textOf(view()), /Stopped \(4\).*no later try found.*tide alerts.*blocked.*47 min ago.*map layers.*partial.*offline copy.*stopped by a person/is);
+  assert.doesNotMatch(textOf(view()), /not resumed/i);
   buttons(view(), 'offline copy')[0].props.onclick({});
   assert.equal(calls.pop()[0], 'select');
-  assert.equal(stoppedList({ stopped: [], now: NOW, expanded: new Set(), act }), null);
-  const many = [...board.stopped, ...board.stopped].map((b, i) => ({ ...b, id: `x:${i}` }));
-  assert.equal(findAll(view({ stopped: many }), (n) => n.tag === 'li').length, 5);
-  assert.match(textOf(view({ stopped: many })), /Show all \(8\)/);
-  assert.equal(findAll(view({ stopped: many, expanded: new Set(['stopped']) }), (n) => n.tag === 'li').length, 8);
+  assert.equal(view({ open: [] }), null);
+  const named = (list, name) => list.map((b) => ({ ...b, id: `${name}:${b.id}`, label: `${name} ${b.label}` }));
+  const more = { open: [...board.stopped.open, ...named(board.stopped.open, 'x')], again: named(board.stopped.open.slice(0, 2), 'twice').map((b) => ({ ...b, later: 'same name ran later: done' })), older: named(board.stopped.open.slice(0, 1), 'past') };
+  const rows = (v) => findAll(v, (n) => n.tag === 'li').length;
+  assert.equal(rows(view(more)), 5);
+  assert.match(textOf(view(more)), /Show 3 more, 2 with a later try, 1 older/);
+  const all = view(more, new Set(['stopped']));
+  assert.equal(rows(all), 11);
+  assert.match(textOf(all), /With a later try.*same name ran later: done.*Older.*past tide alerts/s);
+  const only = { open: [], again: more.again };
+  assert.match(textOf(view(only)), /Stopped \(0\).*Show 2 with a later try/s);
 });
 
 test('the beginning of a need is read without a click', () => {
@@ -100,7 +107,10 @@ test('a cut tells by its words if it was resumed', () => {
   const words = (label) => findAll(drawn(), (n) => n.props['data-bar'] && n.props['aria-label'].startsWith(label))[0].props;
   assert.match(words('tide store, attempt 1')['aria-label'], /Resumed later/);
   assert.match(words('tide store, attempt 1').class, /resumed/);
-  assert.match(words('offline copy')['aria-label'], /Not resumed/);
+  assert.match(words('offline copy')['aria-label'], /No later try found/);
+  const lanes = placed.map((l) => ({ ...l, placed: l.placed.map((b) => ({ ...b, later: b.label === 'offline copy' ? 'same name ran later: done' : b.later })) }));
+  const told = findAll(drawn({ lanes }), (n) => n.props['data-bar'] && n.props['aria-label'].startsWith('offline copy'))[0];
+  assert.match(told.props['aria-label'], /Same name ran later: done/);
 });
 
 test('needs: nothing waits, or each with its agent', () => {
@@ -109,7 +119,7 @@ test('needs: nothing waits, or each with its agent', () => {
 });
 
 test('strips: the step in progress is marked for screen readers too', () => {
-  const v = runStrips({ runs: board.runs, filter: { run: null }, act });
+  const v = runStrips({ runs: board.runs, filter: { run: null }, now: NOW, act });
   assert.equal(findAll(v, (n) => n.props['aria-current'] === 'step').length, 2);
 });
 
@@ -132,8 +142,8 @@ test('an empty timeline says why and what to do', () => {
   const none = { ...board, bars: [], lanes: [], counts: Object.fromEntries(Object.keys(board.counts).map((k) => [k, 0])) };
   const empty = (more) => textOf(drawn({ board: none, lanes: [], ...more }));
   assert.match(empty({ pending: ['claude'] }), /Reading/);
-  assert.match(empty(), /No agent has worked/);
-  assert.match(textOf(drawn({ board, lanes: [], filter: { text: 'zz', looks: [], run: null }, matches: 0 })), /Nothing matches.*Clear/s);
+  assert.match(empty(), /No agent was seen at work in this folder/);
+  assert.match(textOf(drawn({ board, lanes: [], filter: { text: 'zz', looks: [], run: null }, matches: 0 })), /Clear the filters.*Nothing matches/s);
   assert.match(textOf(drawn({ lanes: [], hiddenLanes: 4 })), /Nothing in this period/);
   assert.match(textOf(drawn({ hiddenLanes: 2 })), /2 lanes have nothing in this period/);
 });
@@ -171,9 +181,30 @@ test('from a list, the timeline is one click away; every entry can be opened at 
   assert.equal(buttons(open('assemble', log, { opened: { 'd:1': { status: 'ok' } } }), 'Close all').length, 1);
 });
 
-test('a run that was killed says so', () => {
+test('a run that is over says so, and has no current step', () => {
   const [run] = board.runs;
-  assert.match(textOf(runStrips({ runs: [{ ...run, outcome: 'killed' }], filter: { run: null }, act })), /killed/);
+  const strip = (more) => textOf(runStrips({ runs: [{ ...run, ...more }], filter: { run: null }, now: NOW, act }));
+  const over = { live: false, last: true, crew: NOBODY, phases: run.phases.map((p) => ({ ...p, here: false })) };
+  assert.match(strip({ ...over, endedAt: NOW, outcome: 'killed' }), /Last run, ended \d\d:\d\d:\d\d, killed/);
+  assert.match(strip({ ...over, endedAt: null }), /Last run, no end recorded/);
+  assert.doesNotMatch(strip({ ...over, endedAt: NOW, outcome: 'killed' }), /Step \d of/);
+});
+
+test('a run without steps shows its name and who is at work', () => {
+  assert.match(textOf(runStrips({ runs: [{ ...board.runs[0], phases: [], crew: { working: 2, quiet: 0 } }], filter: { run: null }, now: NOW, act })), /Harbour guide.*2 at work/s);
+});
+
+test('a run filter is seen and can be taken away, whatever the strips show', () => {
+  const v = drawn({ filter: { text: '', looks: [], run: 'demo-agents:ferry' } });
+  const [chip] = buttons(v, 'Only Ferry times');
+  chip.props.onclick({});
+  assert.deepEqual(calls.pop(), ['filter', { run: null }]);
+  assert.equal(buttons(drawn(), 'Clear the filters').length, 0);
+  for (const filter of [{ text: 'x', looks: [], run: null }, { text: '', looks: ['cut'], run: null }, { text: '', looks: [], run: 'gone' }]) {
+    buttons(drawn({ filter }), 'Clear the filters')[0].props.onclick({});
+    assert.equal(calls.pop()[0], 'clear');
+  }
+  assert.match(textOf(drawn({ filter: { text: '', looks: [], run: 'gone' } })), /Only one run/);
 });
 
 test('what it does now is told only for a live agent', () => {
@@ -192,6 +223,11 @@ test('an opened entry shows its command and output, said to be redacted', () => 
   const text = textOf(open('assemble', log, { opened: { 'd:1': { status: 'ok', input: 'npm test', output: '24 passed' } } }));
   assert.match(text, /npm test.*24 passed/s);
   assert.match(text, /[Ss]ecrets are hidden as far as they are recognised/);
+});
+
+test('an agent that stopped tells what is known of a later try', () => {
+  assert.match(textOf(open('offline copy', log)), /Later.*No later try found/s);
+  assert.doesNotMatch(textOf(open('tide store', log)), /later try/);
 });
 
 test('an agent that is gone', () => {

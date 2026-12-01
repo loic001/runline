@@ -9,12 +9,14 @@ export const newToken = () => randomBytes(32).toString('base64url');
 /**
  * `token`: in the address shown in the terminal, for its owner. `session`: in the
  * cookie. `invite()`: for the browser, whose arguments other users may read, so it
- * works once and for some seconds.
+ * works once and for some seconds. `nonce`: the path below which everything is.
  */
-export function createGuard({ port, token, session = newToken(), now = Date.now }) {
+export function createGuard({ port, token, session = newToken(), nonce = newToken(), now = Date.now }) {
   const host = `127.0.0.1:${port}`;
   const origin = `http://${host}`;
-  // Cookies of 127.0.0.1 are shared by all its ports, so the name holds the port.
+  // Cookies of 127.0.0.1 are shared by all its ports: the path, which no other server
+  // has, keeps this one from them, and the name keeps two runlines apart.
+  const base = `/${nonce}/`;
   const name = `runline-${port}`;
   const same = (text, right) => timingSafeEqual(digest(text), digest(right));
   let invited = null;
@@ -46,8 +48,9 @@ export function createGuard({ port, token, session = newToken(), now = Date.now 
   }
 
   return {
-    cookie: `${name}=${session}; Path=/; HttpOnly; SameSite=Strict`,
-    refusal: (req) => foreign(req) ?? (hasCookie(req) ? null : { status: 401, why: 'Open the address shown in the terminal.' }),
+    base,
+    cookie: `${name}=${session}; Path=${base}; HttpOnly; SameSite=Strict`,
+    refusal: (req) => foreign(req) ?? (req.url.startsWith(base) && hasCookie(req) ? null : { status: 401, why: 'Open the address shown in the terminal.' }),
     invite() {
       invited = { key: newToken(), until: now() + INVITED };
       return invited.key;

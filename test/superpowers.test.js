@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, symlinkSync } from 'node:fs';
+import { chmodSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { superpowersAdapter } from '../src/adapters/superpowers.js';
 import { merge } from '../src/core/index.js';
 import { testAdapter } from '../src/testing.js';
-import { NOW, workplace } from './places.js';
+import { git, NOW, repository, workplace } from './places.js';
 
 const { copy, ctx, top, emptyRoot, home } = workplace(test);
 const root = copy('superpowers/good', 'good');
@@ -81,4 +81,46 @@ test('a list item is a line of the ledger too', async () => {
   writeFileSync(join(other, '.superpowers/sdd/lamp-plan/progress.md'), `# SDD ledger — plan: docs/lamp-plan.md\nTask 1: ${CLEAN}\n- Task 1: reopened\n`);
   const { tasks } = await superpowersAdapter().read(ctx(other));
   assert.equal(tasks.find((t) => t.title.startsWith('Task 1: Light')).done, false);
+});
+
+async function twoPlaces(name, change) {
+  const main = repository(copy('superpowers/good', name));
+  const other = join(top, `${name}-other`);
+  git(main, ['worktree', 'add', '-q', '-b', `lane/${name}`, other]);
+  await change(main, other);
+  const snapshot = await superpowersAdapter().read(ctx(main));
+  return { snapshot, state: merge([snapshot], { now: NOW }) };
+}
+const lamp = (place, plan, ledger) => {
+  writeFileSync(join(place, 'docs/lamp-plan.md'), plan);
+  writeFileSync(join(place, '.superpowers/sdd/lamp-plan/progress.md'), `# SDD ledger — plan: docs/lamp-plan.md\n${ledger}`);
+};
+
+test('a task of another plan of the same name ticks nothing here', async () => {
+  const { state } = await twoPlaces('rewritten', (main, other) => {
+    lamp(main, '## Task 1: Check the lamps\n', '');
+    lamp(other, '## Task 1: Old pier\n', `Task 1: ${CLEAN}\n`);
+  });
+  assert.equal(state.tasks.find((t) => t.title === 'Task 1: Check the lamps').done, false);
+  assert.equal(state.sources[0].skipped >= 1, true);
+});
+
+test('the same task title in a plan of another title ticks nothing here', async () => {
+  const { state } = await twoPlaces('retitled', (main, other) => {
+    lamp(main, '# Lamps\n## Task 1: Tests\n', '');
+    lamp(other, '# Pier\n## Task 1: Tests\n', `Task 1: ${CLEAN}\n`);
+  });
+  assert.deepEqual(state.tasks.filter((t) => t.title === 'Task 1: Tests').map((t) => t.done).sort(), [false, true]);
+  assert.equal(new Set(state.tasks.filter((t) => t.title === 'Task 1: Tests').map((t) => t.planId)).size, 2);
+});
+
+test('a ledger that cannot be read hides no other, and its plan never looks complete', async () => {
+  const { snapshot, state } = await twoPlaces('shut', (main, other) => {
+    lamp(main, '# Lamps\n## Task 1: Tests\n', `Task 1: ${CLEAN}\n`);
+    chmodSync(join(main, '.superpowers/sdd/lost-plan/progress.md'), 0);
+  });
+  assert.equal(snapshot.source.status, 'ok');
+  const of = (title) => state.plans.filter((p) => p.title === title).map((p) => [p.done, p.total]);
+  assert.deepEqual(of('lamp-plan').find(([, total]) => total === 1), [1, 1]);
+  assert.ok(of('lost-plan').some(([done, total]) => done === 0 && total === 1));
 });

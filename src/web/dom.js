@@ -35,9 +35,13 @@ export function createDom({ onWidth }) {
     },
     /** Once the board has its new width. */
     showBar: (id) => setTimeout(() => bar(id)?.scrollIntoView({ block: 'nearest' }), 150),
-    remember() {
-      opener = document.activeElement;
+    remember(from) {
+      opener = from ?? document.activeElement;
       scroll = opener?.closest('.chart') ? null : scrollY;
+    },
+    /** The page stays where it goes next. */
+    forget() {
+      opener = scroll = null;
     },
     /** Once the board has its width again. */
     restore() {

@@ -13,27 +13,42 @@ const SHAPES = [
   /\bxox[a-z]-[\w-]{8,}/g,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
   /\bAIza[\w-]{20,}/g,
+  /\bre_(?=[\w-]{0,60}\d)[\w-]{16,}/g,
+  /\bhooks\.slack\.com\/[a-z]{1,20}\/[\w/-]{4,}/g,
   /\beyJ[\w-]{5,}\.[\w-]{5,}(?:\.[\w-]*)?/g,
 ];
 
 const QUOTE = String.raw`\\{0,3}["'\x60]`;
 const WORD = String.raw`(?:secret|token|passw(?:or)?d|passphrase|pwd|api[_.-]?key|access[_.-]?key|private[_.-]?key|secret[_.-]?key|signing[_.-]?key|encryption[_.-]?key|credentials?|authorization)`;
 const TYPE = String.raw`(?:\??\s{0,2}:\s{0,2}(?:string|str|&?str|any|unknown|bytes|Buffer|Optional\[str\])(?:\s{0,2}\|\s{0,2}(?:null|undefined|None))?\s{0,2}(?==))?`;
-const IS = String.raw`(?:${QUOTE})?${TYPE}\s{0,4}(?:[!=]==?|:=|\+=|=>|[:=])\s{0,4}`;
+const SPACE = String.raw`(?:\s{0,40}(?=${QUOTE})|\s{0,4}(?![ \t])|[ \t]{0,40})`; // a value on the next line has quotes
+const IS = String.raw`(?:${QUOTE}[\])]?)?${TYPE}\s{0,40}(?:[!=]==?|:=|\+=|=>|[:=])${SPACE}`;
+const NAME = String.raw`[\w.-]{0,60}${WORD}[\w.-]{0,30}`;
 const ORDINARY = String.raw`(?!(?:primary|foreign|sort|row|partition|unique)[_-]?[Kk]ey)`;
 
 // What comes just before a secret. The value itself is found by `valueEnd`.
 const BEFORE = [
   // NAME=value, "name": "value", name := value, name: string = value, name => value
-  new RegExp(String.raw`(?<![\w-])[\w.-]{0,60}${WORD}[\w.-]{0,30}${IS}`, 'gi'),
+  new RegExp(String.raw`(?<![\w-])${NAME}${IS}`, 'gi'),
   new RegExp(String.raw`(?<![\w-])(?:[\w.-]{0,60}[_.-])?(?:pass|pw)${IS}(?!\d{1,4}(?!\w))`, 'gi'),
   new RegExp(String.raw`(?<![\w-])${ORDINARY}[\w.-]{0,60}[_-]key${IS}`, 'gi'),
   new RegExp(String.raw`(?<![\w-])${ORDINARY}[\w.-]{0,60}[a-z0-9](?:Key|Pass|Pw)${IS}`, 'g'),
   new RegExp(String.raw`(?<!\w)[A-Z0-9_]{0,60}_(?:PASS|PW|AUTH|SALT|DSN)${IS}`, 'g'),
-  // {"name": "API_TOKEN", "value": "..."}, "--password", "...", --password ..., sshpass -p ...
-  new RegExp(String.raw`(?<!\w)(?:name|key)(?:${QUOTE})?\s{0,4}[:=]\s{0,4}(?:${QUOTE})?[\w.-]{0,60}${WORD}[\w.-]{0,30}(?:${QUOTE})?\s{0,4},?\s{0,20}(?:${QUOTE})?value(?:${QUOTE})?\s{0,4}[:=]\s{0,4}`, 'gi'),
+  // X-Auth: value, ?sig=value
+  new RegExp(String.raw`(?<![\w-])x-(?:[\w-]{1,40}-)?auth(?:-[\w-]{1,20})?${IS}`, 'gi'),
+  /[?&][\w-]{0,30}(?<![a-z])(?:sig|signature)=/gi,
+  // set('API_TOKEN', 'value'), ["authorization", "value"]
+  new RegExp(String.raw`${QUOTE}${NAME}${QUOTE}\s{0,20},\s{0,40}(?=${QUOTE})(?!${QUOTE}[\w.-]{0,60}${QUOTE}\s{0,4}:)`, 'gi'),
+  // {"name": "API_TOKEN", "value": "..."}, also with something between
+  new RegExp(String.raw`(?<!\w)(?:name|key)(?:${QUOTE})?\s{0,4}[:=]\s{0,4}(?:${QUOTE})?${NAME}(?:${QUOTE})?[^{}\w][^{}]{0,200}?(?<!\w)value(?:${QUOTE})?\s{0,4}[:=]\s{0,4}`, 'gi'),
+  // ENV API_TOKEN value, gh secret set NAME --body value
+  new RegExp(String.raw`(?<![\w-])(?:ENV|setx|setenv)\s{1,10}${NAME}\s{1,10}`, 'gi'),
+  /\bsecret\s{1,4}set\b[^\n;|&]{0,200}?\s(?:--body|-b)[\s=]{1,4}/gi,
+  // "--password", "...", --password ..., sshpass -p ..., docker login -p ..., .netrc
   new RegExp(String.raw`${QUOTE}--?[\w-]{0,30}(?:${WORD}|pass)[\w-]{0,20}${QUOTE}\s{0,4},\s{0,20}`, 'gi'),
   new RegExp(String.raw`--[\w-]{0,30}${WORD}[\w-]{0,20}\s{1,4}(?![-\[])`, 'gi'),
+  /\blogin\b[^\n;|&]{0,200}?\s-p\s{1,4}/g,
+  /\b(?:machine|login|default)\s{1,20}\S{1,100}\s{1,20}(?:login\s{1,20}\S{1,100}\s{1,20})?password\s{1,20}/gi,
   /\bsshpass\s{1,4}-p\s{0,4}/g,
 ];
 
@@ -53,6 +68,8 @@ const PAIRS = [
 
 const MOST = 4000; // characters of one value over several lines
 const BARE = /(?:\\.|,(?=[^\s"'\x60{[])|[^\s"'\x60,;&<>})\]\\])*/y;
+const CELL = new RegExp(String.raw`^[ \t|]{0,20}${NAME}[ \t]{0,40}\|[ \t]{0,40}`, 'gim'); // | API_TOKEN | value |
+const CELL_BARE = /[^\s|]*(?: [^\s|]+)*/y;
 const COOKIE = /\b(?:set-)?cookie(?:\\{0,3}["'])?\s{0,4}[:=]\s{0,4}/gi;
 const COOKIE_BARE = /[^\n"']*/y;
 const OPENS = /(?:[$frbu]{0,2}(?=["']))?(?:(\\{1,3})"|("{3}|'{3})|(["'\x60]))/iy;
@@ -78,12 +95,14 @@ function quoteEnd(text, start, [, escaped, triple, quote]) {
     const end = text.indexOf(triple, start);
     return end < 0 ? text.length : end + 3;
   }
-  for (let i = start; i < text.length; i += 1) {
-    if (text[i] === '\n') return i;
+  const last = Math.min(text.length, start + MOST);
+  for (let i = start; i < last; i += 1) {
     if (text[i] === (quote ?? '"')) return i + 1;
     if (!escaped && text[i] === '\\') i += 1;
   }
-  return text.length;
+  // Never closed: to the end of the line.
+  const line = text.indexOf('\n', start);
+  return line < 0 ? text.length : line;
 }
 
 function bracketEnd(text, start) {
@@ -155,5 +174,6 @@ export function redact(text) {
   out = hideAfter(out, COOKIE, COOKIE_BARE);
   for (const [pair, by] of PAIRS) out = out.replace(pair, by);
   for (const before of BEFORE) out = hideAfter(out, before);
+  out = hideAfter(out, CELL, CELL_BARE);
   return out.replace(/[A-Za-z0-9+/_=-]{20,}/g, hideRandom);
 }

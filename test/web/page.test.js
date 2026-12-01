@@ -1,6 +1,7 @@
 // The whole page in a real browser, on the demo. Skipped where there is no Chrome.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { demoAdapters } from '../../src/demo/index.js';
 import { loadFiles } from '../../src/server/files.js';
@@ -8,7 +9,7 @@ import { serve } from '../../src/server/index.js';
 import { chrome, chromePath } from './chrome.js';
 
 const SRC = join(import.meta.dirname, '../../src');
-const files = () => loadFiles([['/', join(SRC, 'web')], ['/core/', join(SRC, 'core')]]);
+const files = () => loadFiles([['/web/', join(SRC, 'web')], ['/core/', join(SRC, 'core')]]);
 const bar = (label, n = 0) => `[...document.querySelectorAll('.bar')].filter((b) => b.getAttribute('aria-label').startsWith(${JSON.stringify(label)}))[${n}]`;
 const DRAWER = "!document.getElementById('drawer').hidden && document.querySelector('.entry') && document.getElementById('drawer-title').textContent";
 
@@ -119,8 +120,8 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   await step('new entries on top do not move what is read', async () => {
     const { page } = await open();
     const moved = await page.run(`(async () => {
-      const { h, render } = await import('/lib/h.js');
-      const { holdPlace } = await import('/lib/place.js');
+      const { h, render } = await import(new URL('lib/h.js', location.href));
+      const { holdPlace } = await import(new URL('lib/place.js', location.href));
       const box = document.createElement('div');
       Object.assign(box.style, { height: '100px', overflow: 'auto' });
       box.style.setProperty('overflow-anchor', 'none');
@@ -154,6 +155,41 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     await page.run("document.querySelector('[aria-label^=Close]').click()");
     await page.until("document.getElementById('drawer').hidden && !document.getElementById('app').inert");
     assert.deepEqual(page.problems, []);
+  });
+
+  await step('small screens: a tap moves the focus in, Close brings it back, the timeline is shown without the drawer', async () => {
+    const { page } = await open({ width: 360, height: 740, touch: true });
+    const row = "document.querySelectorAll('.stopped .row')[0]";
+    await clickOn(page, row);
+    await page.until(`${DRAWER} && document.activeElement.id === 'drawer-title'`);
+    await clickOn(page, "document.querySelector('[aria-label^=Close]')");
+    await page.until(`document.getElementById('drawer').hidden && document.activeElement === ${row}`);
+    await clickOn(page, row);
+    await page.until(DRAWER);
+    const id = await page.run("location.hash.length && new URLSearchParams(location.hash.slice(1)).get('attempt')") || 'demo-agents:tide-alerts.1';
+    await page.run("[...document.querySelectorAll('#drawer button')].find((b) => b.textContent === 'Show in timeline').click()");
+    await page.until(`document.getElementById('drawer').hidden && document.activeElement.dataset.bar === ${JSON.stringify(id)}`);
+    await page.run('new Promise((r) => setTimeout(r, 400))');
+    const box = await page.run("(() => { const b = document.activeElement.getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; })()");
+    assert.ok(box.top >= 0 && box.bottom <= 740, JSON.stringify(box));
+    const lefts = await page.run("[...document.querySelectorAll('.tag')].map((n) => n.getBoundingClientRect().left)");
+    assert.ok(Math.min(...lefts) >= 0, JSON.stringify(lefts.filter((l) => l < 0)));
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('what opens is said on a wide page too', async () => {
+    const { page } = await open();
+    await clickOn(page, "document.querySelectorAll('.stopped .row')[0]");
+    await page.until("document.getElementById('said').textContent === 'Opened: tide alerts'");
+    assert.equal(await page.run("document.getElementById('said').getAttribute('role')"), 'status');
+    await page.key('Escape');
+    await page.until("document.getElementById('said').textContent === ''");
+  });
+
+  await step('a run filter of the address can be seen and taken away', async () => {
+    const { page } = await open({}, { hash: '#run=demo-agents%3Aferry', ready: "document.querySelectorAll('.bar').length === 4" });
+    await page.run("[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Only Ferry times')).click()");
+    await page.until("document.querySelectorAll('.bar').length > 10");
   });
 
   await step('lists keep their place: opening, the next one, and Esc', async () => {
@@ -218,6 +254,20 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     assert.match(await page.run('document.body.innerText'), /Not known: Notes cannot be read/);
     assert.doesNotMatch(await page.run('document.body.innerText'), /Nothing\.|No agent/);
     assert.deepEqual(page.problems, []);
+  });
+
+  await step('another port of this machine never gets the cookie', async () => {
+    const { page, server } = await open();
+    const seen = [];
+    const other = createServer((req, res) => { seen.push(req.headers.cookie ?? ''); res.end('<!doctype html>'); });
+    await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve));
+    opened.push(() => new Promise((resolve) => { other.close(resolve); other.closeAllConnections(); }));
+    await page.go(`http://127.0.0.1:${other.address().port}/`);
+    for (let i = 0; i < 50 && !seen.length; i += 1) await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual([...new Set(seen)], ['']);
+    await page.go(server.address);
+    await page.until("document.querySelectorAll('.bar').length > 10");
+    assert.match(await page.run('location.pathname'), /^\/[\w-]{43}\/web\/$/);
   });
 
   await step('a broken address opens the board', async () => {

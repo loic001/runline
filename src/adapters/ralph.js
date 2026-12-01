@@ -3,7 +3,7 @@
 import { join } from 'node:path';
 import { fileInfo, readText } from './lib/files.js';
 import { places } from './lib/places.js';
-import { snapshot } from './lib/snapshot.js';
+import { orElse, snapshot } from './lib/snapshot.js';
 import { clean, opaque } from './lib/text.js';
 import { toNeeds } from './needs.js';
 
@@ -27,7 +27,7 @@ export function ralphAdapter() {
     ...self,
     detect: async (ctx) => {
       for (const { path } of await places(ctx)) {
-        for (const file of Object.keys(FILES)) if (await fileInfo(at(path, file))) return true;
+        for (const file of Object.keys(FILES)) if (await orElse(ctx.signal, () => fileInfo(at(path, file)), () => true)) return true;
       }
       return false;
     },
@@ -35,17 +35,22 @@ export function ralphAdapter() {
       const out = { agents: [], attempts: [], needs: [] };
       let skipped = 0;
       for (const { path, place } of await places(ctx)) {
-        const info = await fileInfo(at(path, 'state'));
-        const state = info && readState((await readText(at(path, 'state'))) ?? '');
-        if (state) {
-          const agentId = `ralph:${opaque(path)}`;
-          out.agents.push({ id: agentId, label: `Loop in ${clean(place, 200)}` });
-          // The plugin writes the state file at each iteration.
-          out.attempts.push({ id: attemptId(path), agentId, lastSignAt: info.mtimeMs, ...state });
-        } else if (info) skipped += 1;
-        const { needs, unread } = toNeeds(self.id, (await readText(at(path, 'blocked'))) ?? '');
-        out.needs.push(...needs.filter((n) => !out.needs.some((m) => m.id === n.id)));
-        skipped += unread;
+        const orUnread = (work) => orElse(ctx.signal, work, () => { skipped += 1; });
+        await orUnread(async () => {
+          const info = await fileInfo(at(path, 'state'));
+          const state = info && readState((await readText(at(path, 'state'))) ?? '');
+          if (state) {
+            const agentId = `ralph:${opaque(path)}`;
+            out.agents.push({ id: agentId, label: `Loop in ${clean(place, 200)}` });
+            // The plugin writes the state file at each iteration.
+            out.attempts.push({ id: attemptId(path), agentId, lastSignAt: info.mtimeMs, ...state });
+          } else if (info) skipped += 1;
+        });
+        await orUnread(async () => {
+          const { needs, unread } = toNeeds(self.id, (await readText(at(path, 'blocked'))) ?? '');
+          out.needs.push(...needs.filter((n) => !out.needs.some((m) => m.id === n.id)));
+          skipped += unread;
+        });
       }
       return snapshot(self, ctx, skipped, out);
     },

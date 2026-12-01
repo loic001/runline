@@ -36,13 +36,14 @@ test('an adapter written outside is checked by the kit and shown by the server',
   while (!/token=[\w-]{43}/.test(text)) await once(child.stdout, 'data');
   const address = new URL(text.match(/http:\S+/)[0]);
   const ask = (path, headers = {}) => new Promise((resolve, reject) => request(new URL(path, address), { headers, agent: false }, resolve).on('error', reject).end());
-  const cookie = (await ask(address)).headers['set-cookie'][0].split(';')[0];
-  const stream = await ask('/api/stream', { cookie });
+  const { location, 'set-cookie': [given] } = (await ask(address)).headers;
+  const cookie = given.split(';')[0];
+  const stream = await ask(location.replace('web/', 'api/stream'), { cookie });
   stream.on('error', () => {});
   let told = '';
   for await (const part of stream) if ((told += part).includes('"label":"paint"')) break;
   assert.match(told, /"label":"paint"/);
-  assert.equal((await ask('/', { cookie })).statusCode, 200);
+  assert.equal((await ask(location, { cookie })).statusCode, 200);
 });
 
 test('two adapters of one name are refused', async () => {

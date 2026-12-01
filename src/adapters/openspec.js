@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileInfo, folders, readText } from './lib/files.js';
 import { places } from './lib/places.js';
 import { run } from './lib/run.js';
-import { inTurns, snapshot } from './lib/snapshot.js';
+import { inTurns, orElse, snapshot } from './lib/snapshot.js';
 import { parseTasks } from './lib/tasks.js';
 import { clean, opaque } from './lib/text.js';
 
@@ -30,7 +30,7 @@ export function openspecAdapter({ list = openspecList } = {}) {
   let last = {}; // the last answer of the command, kept until a file changes
 
   async function listed(ctx, names) {
-    const infos = await Promise.all(names.map((name) => fileInfo(join(changesIn(ctx.root), name, 'tasks.md'))));
+    const infos = await Promise.all(names.map((name) => orElse(ctx.signal, () => fileInfo(join(changesIn(ctx.root), name, 'tasks.md')), () => null)));
     const mark = JSON.stringify([ctx.root, names, infos]);
     if (last.mark !== mark) {
       let answer;
@@ -46,13 +46,14 @@ export function openspecAdapter({ list = openspecList } = {}) {
     return last.answer; // null: not installed; undefined: could not be read
   }
 
+  /** The changes of one place, null when they cannot be listed. */
   async function readPlace(ctx, { path, place }) {
-    const names = (await folders(changesIn(path))).filter((name) => name !== 'archive');
-    return inTurns(names, async (name) => {
+    const names = await orElse(ctx.signal, () => folders(changesIn(path)), () => null);
+    return names && inTurns(names.filter((name) => name !== 'archive'), (name) => orElse(ctx.signal, async () => {
       const text = await readText(join(changesIn(path), name, 'tasks.md'));
       const tasks = parseTasks(text ?? '');
       return { name, place, tasks, odd: Boolean(text?.trim()) && !tasks.length };
-    });
+    }, () => ({ name, place, tasks: [], shut: true })));
   }
 
   return {
@@ -60,26 +61,32 @@ export function openspecAdapter({ list = openspecList } = {}) {
     detect: async ({ root }) => (await folders(join(root, 'openspec'))).includes('changes'),
     read: async (ctx) => {
       const all = await places(ctx);
-      const archived = new Set((await folders(join(changesIn(ctx.root), 'archive'))).map((name) => name.replace(/^\d{4}-\d{2}-\d{2}-/, '')));
-      const [here, ...others] = await inTurns(all, (p) => readPlace(ctx, p));
+      let skipped = 0;
+      const unread = () => { skipped += 1; };
+      const old = await orElse(ctx.signal, () => folders(join(changesIn(ctx.root), 'archive')), () => (unread(), []));
+      const archived = new Set(old.map((name) => name.replace(/^\d{4}-\d{2}-\d{2}-/, '')));
+      const read = await inTurns(all, (p) => readPlace(ctx, p));
+      const here = read[0] ?? [];
+      const others = read.slice(1).flatMap((changes) => changes ?? []).filter((c) => !archived.has(c.name));
+      const closed = all.filter((_, i) => read[i] === null).map((p) => ({ id: `closed-${opaque(p.path)}`, title: `The tasks of ${p.place} cannot be read`, done: false }));
+      skipped += closed.length;
       const known = await listed(ctx, here.map((c) => c.name));
-      let skipped = known === undefined ? 1 : 0;
+      if (known === undefined) unread();
 
       const plans = [];
       const tasks = [];
-      const add = (change, extra = []) => {
+      const add = (change) => {
         const planId = `openspec:${/^[A-Za-z0-9][\w-]{0,80}$/.test(change.name) ? change.name : opaque(change.name)}`;
-        plans.push({ id: planId, title: clean(change.name), place: change.place });
-        for (const t of [...change.tasks, ...extra]) tasks.push({ id: `${planId}:${t.id}`, planId, title: clean(t.title) ?? t.id, done: t.done, place: change.place });
-      };
-      for (const change of here) {
-        const told = known?.find((c) => c.name === change.name);
+        // What is not known keeps the plan open.
+        const gaps = change.shut ? [{ id: 'shut', title: 'Its tasks cannot be read', done: false }] : [];
+        const told = change.place === here[0]?.place ? known?.find((c) => c.name === change.name) : null;
         const done = change.tasks.filter((t) => t.done).length;
-        const differs = told && (told.totalTasks !== change.tasks.length || told.completedTasks !== done);
-        if (differs || (change.odd && !told)) skipped += 1;
-        add(change, differs ? [{ id: 'not-read', title: `OpenSpec counts ${told.completedTasks} of ${told.totalTasks} done`, done: false }] : []);
-      }
-      for (const change of others.flat()) if (!archived.has(change.name)) add(change);
+        if (!change.shut && told && (told.totalTasks !== change.tasks.length || told.completedTasks !== done)) gaps.push({ id: 'not-read', title: `OpenSpec counts ${told.completedTasks} of ${told.totalTasks} done`, done: false });
+        if (gaps.length || (change.odd && !told && here.includes(change))) unread();
+        plans.push({ id: planId, title: clean(change.name), place: change.place });
+        for (const t of [...change.tasks, ...gaps, ...closed]) tasks.push({ id: `${planId}:${t.id}`, planId, title: clean(t.title) ?? t.id, done: t.done, place: change.place });
+      };
+      for (const change of [...here, ...others]) add(change);
       return snapshot(self, ctx, skipped, { plans, tasks });
     },
   };

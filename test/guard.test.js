@@ -5,11 +5,11 @@ import { createGuard, newToken } from '../src/server/guard.js';
 const TOKEN = newToken();
 const SESSION = newToken();
 let now = 0;
-const guard = createGuard({ port: 5000, token: TOKEN, session: SESSION, now: () => now });
+const guard = createGuard({ port: 5000, token: TOKEN, session: SESSION, nonce: 'nonce', now: () => now });
 const request = (headers = {}, more = {}) => {
   const all = { host: '127.0.0.1:5000', cookie: `runline-5000=${SESSION}`, ...headers };
   const headersDistinct = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined).map(([k, v]) => [k, [v].flat()]));
-  return { method: 'GET', url: '/', headersDistinct, ...more };
+  return { method: 'GET', url: '/nonce/web/', headersDistinct, ...more };
 };
 const status = (...args) => guard.refusal(request(...args))?.status ?? 'allowed';
 
@@ -65,8 +65,16 @@ test('an address that is not a plain path is refused', () => {
   for (const url of ['http://evil.test/', 'http://127.0.0.1:5000/', '//evil.test/', '*', '']) assert.equal(status({}, { url }), 400, url);
 });
 
-test('the cookie cannot be read by a page nor sent by another site', () => {
-  assert.equal(guard.cookie, `runline-5000=${SESSION}; Path=/; HttpOnly; SameSite=Strict`);
+test('the cookie cannot be read by a page, nor sent by another site, nor to another port', () => {
+  assert.equal(guard.cookie, `runline-5000=${SESSION}; Path=/nonce/; HttpOnly; SameSite=Strict`);
+  const own = createGuard({ port: 5000, token: TOKEN });
+  assert.match(own.base, /^\/[\w-]{43}\/$/);
+  assert.ok(own.cookie.includes(`; Path=${own.base};`) && !own.base.includes(TOKEN));
+  assert.notEqual(own.base, createGuard({ port: 5000, token: TOKEN }).base);
+});
+
+test('nothing is given outside of the own path, even with the cookie', () => {
+  for (const url of ['/', '/web/', '/nonce', '/nonc/web/', '/NONCE/web/', '/other/nonce/']) assert.equal(status({}, { url }), 401, url);
 });
 
 test('each token is new and long', () => {

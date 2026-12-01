@@ -21,7 +21,7 @@ const store = createStore({
   known: NOTHING, link: 'live', beat: 0, width: 0, page: innerWidth,
   filter: { ...NO_FILTER, text: chosen.text, looks: chosen.looks, run: chosen.run }, view: chosen.view,
   agent: chosen.agent, plan: chosen.plan, marks: null, detail: null, logFilter: 'all', expanded: new Set(),
-  hover: null, pick: null, focusNext: null,
+  hover: null, pick: null, focusNext: innerWidth < NARROW && (chosen.agent || chosen.plan) ? { drawer: true } : null,
 }, (fn) => (document.hidden ? setTimeout(fn, 200) : requestAnimationFrame(fn)));
 
 let drawn = {};
@@ -88,7 +88,7 @@ addEventListener('popstate', () => {
 // What the server says.
 const link = connect({
   Source: EventSource, later: (fn) => setTimeout(fn, 5000), onStatus: (l) => store.set({ link: l }),
-  probe: async () => (await get('/api/agents/-')).status,
+  probe: async () => (await get('../api/agents/-')).status,
   onMessage(name, message) {
     const before = store.get().known;
     const known = receive(before, name, message, Date.now());

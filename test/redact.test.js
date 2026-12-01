@@ -7,7 +7,7 @@ const K = (...parts) => parts.join('');
 const RANDOM = K('q7Zp2LmX9vRt', '4KcW8nYb3HsD6fGj');
 
 const secrets = {
-  'provider keys': ['sk' + '_live_' + 'abc123DEF456ghi7', K('sk-', 'ant-api03-aaaa-bbbb1111'), K('gh', 'p_', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'), K('gl', 'pat-', 'abcd1234efgh5678'), K('xo', 'xb-', '123456-abcdef'), K('AK', 'IA', 'ABCDEFGHIJKLMNOP'), K('AI', 'za', 'SyA1234567890abcdefghijklmnopqrstu'), K('np', 'm_', 'abcdefghij0123456789'), K('who', 'whsec_', 'abcdef123456').slice(3)],
+  'provider keys': ['sk' + '_live_' + 'abc123DEF456ghi7', K('sk-', 'ant-api03-aaaa-bbbb1111'), K('gh', 'p_', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'), K('gl', 'pat-', 'abcd1234efgh5678'), K('xo', 'xb-', '123456-abcdef'), K('AK', 'IA', 'ABCDEFGHIJKLMNOP'), K('AI', 'za', 'SyA1234567890abcdefghijklmnopqrstu'), K('np', 'm_', 'abcdefghij0123456789'), K('who', 'whsec_', 'abcdef123456').slice(3), K('re', '_', 'a1B2-c3_D4e5_F6g7-H8i9'), K('re', '_AbCdEfGh_', '1a2b3c4d5e6f7g8h')],
   'web tokens': [K('ey', 'JhbGciOiJIUzI1NiJ9.ey', 'JzdWIiOiIxIn0.c2lnbmF0dXJl')],
   'long random strings': [RANDOM, '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08', K('Zm9vYmFy/QmF6+XF1eDEy', 'MzQ1Njc4OTBhYmNk/ZWY=')],
 };
@@ -32,6 +32,11 @@ const named = [
   'mysql -uroot -phunter2 db', '-phunter2', 'sshpass -p hunter2 ssh x', "sshpass -p 'hunter2' ssh x", 'curl -ume:hunter2 x', '["--password","hunter2"]', "['curl', '-u', 'me:hunter2']", '["--api-key", "hunter2"]', '<password>hunter2</password>', '<db:Password type="x">hunter2</db:Password>',
   '{"name":"API_TOKEN","value":"hunter2"}', '- name: API_TOKEN\n  value: hunter2', '{ key: "db_password", value: "hunter2" }', 'postgres://me:a/hunter2@db/x', 'postgres://me:a@hunter2@db/x', 'postgres://me:hunter2/a@b@db:5432/x',
   'X-Api-Key: hunter2', 'MY_PRIVATE_KEY = hunter2', 'secretKey => "hunter2"', 'PASSPHRASE=hunter2', 'DB_PASSWORD=$\'hunter2\'', 'SMTP_PASS=hunter2', 'TOKEN=two\\ hunter2',
+  'API_TOKEN:              hunter2', 'API_TOKEN              = hunter2', '"token":\n      "hunter2"', 'API_TOKEN="first\nhunter2"', "token: 'first\n\n  hunter2\n'", 'os.environ["API_TOKEN"] = "hunter2"', "process.env['API_TOKEN'] = 'hunter2'", "headers['x-api-key'] = 'hunter2'",
+  "headers.set('x-api-key', 'hunter2')", 'setenv("DB_PASSWORD", "hunter2", 1)', '["authorization", "Basic hunter2"]', '[\\"authorization\\", \\"Basic hunter2\\"]', '{"key":"API_TOKEN","type":"x","value":"hunter2"}', '- name: API_TOKEN\n  type: x\n  value: hunter2', '| API_TOKEN | hunter2 |', ' api_token | hunter2', '| API_TOKEN | two hunter2 | x |',
+  'ENV API_TOKEN hunter2', 'setx API_TOKEN hunter2', 'setenv API_TOKEN hunter2', 'setx API_TOKEN "hunter2"', 'gh secret set API_TOKEN --body hunter2', 'gh secret set X -b "hunter2"', 'machine h login u password hunter2', 'machine h\n  login u\n  password hunter2', 'docker login -u bob -p hunter2', 'docker login r.test -p hunter2 -u bob',
+  'X-Auth: hunter2', '"X-Auth-Email": "hunter2"', 'https://x.test/a?sig=hunter2&b=1', 'https://x.test/a?b=1&signature=hunter2', 'https://x.test/?X-Goog-Signature=hunter2',
+  K('https://hooks.slack', '.com/services/T0/B0/hunter2'),
 ];
 for (const text of named) {
   test(`hides the value in ${text}`, () => {
@@ -57,6 +62,7 @@ const kept = [
   'Run the tests of the tide store', 'node --test "test/*.test.js"', 'src/adapters/claude/transcript.js', '/Users/someone/projects/harbour-guide/packages/core/src/index.ts',
   'merchant-pricing-groups-and-some-long-name', '123e4567-e89b-12d3-a456-426614174000', '2026-12-01T18:19:55.123Z', '24 tests pass, 0 fail', 'git diff a1b2c3d..e4f5a6b',
   'describeEveryScenarioOfTheLifecycle', 'https://example.test/docs/getting-started', 'See the author of this page', 'mkdir -p src/adapters2/lib', 'docker run -p8080:80 x', 'pass: 24, fail: 0', 'bypass: yes', 'http://127.0.0.1:4873/@scope/pkg', '<b>bold</b>', 'primaryKey: id', 'key={row.id}', 'HTTP2ServerPushPromiseFrameHandler', '["--port","4000"]', 'the token was read', 'if (a === b) return key;',
+  're_export_everything_from_here', 'cat a | grep b', '| name | lamp |', 'password reset', 'ENV NODE_VERSION 22', 'https://x.test/?b=1&design=2', 'X-Author: someone', "['lamp', 'pier']", 'gh secret list', 'docker run -p 80:80 x',
 ];
 for (const text of kept) test(`keeps ${text}`, () => assert.equal(redact(text), text));
 
@@ -84,7 +90,7 @@ for (const [name, letters, length, most] of [
 }
 
 test('stays quick on long texts', () => {
-  for (const piece of ['a', 'a-', 'token', 'token=', '"', '-----BEGIN PRIVATE KEY-----', 'A1', 'x:', '\\', ' ', 'pass=[', 'key: |\n ', '<token>', 'a://b:', '"name":"token","value":', 'token="""', '-p1a', 'sk-', 'http://']) {
+  for (const piece of ['a', 'a-', 'token', 'token=', '"', '-----BEGIN PRIVATE KEY-----', 'A1', 'x:', '\\', ' ', 'pass=[', 'key: |\n ', '<token>', 'a://b:', '"name":"token","value":', 'token="""', '-p1a', 'sk-', 'http://', 'token"', '"token",', '|token|', 'token\n', 'token  ', 'token:\n  ', 'login ', 'password ', 'secret set a ', 'key:token', 'x-auth', 're_', 'ENV token ', 'machine a ']) {
     const start = performance.now();
     redact(piece.repeat(Math.ceil(400_000 / piece.length)));
     assert.ok(performance.now() - start < 3000, `${piece} took ${performance.now() - start} ms`);

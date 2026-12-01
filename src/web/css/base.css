@@ -50,5 +50,6 @@ summary::marker { color: var(--soft); }
 .dot, .swatch, .bar { background: var(--fill); box-shadow: inset 0 0 0 1px var(--edge, transparent); }
 .unknown:is(.dot, .swatch, .bar) { box-shadow: none; border: 1px dashed var(--edge); }
 
+#said { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #tip { position: fixed; z-index: 30; max-width: 320px; padding: 8px 11px; border-radius: 4px; background: var(--ink); color: var(--paper); font-size: 12px; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }

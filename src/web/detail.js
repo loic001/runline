@@ -11,7 +11,7 @@ export function createDetail({ get, read, write }) {
   let turn = 0; // answers asked before the last opening are dropped
   let refreshing = null;
 
-  const logOf = (attemptId) => `/api/attempts/${part(attemptId)}/activity`;
+  const logOf = (attemptId) => `../api/attempts/${part(attemptId)}/activity`;
   const change = (mine, more) => {
     if (mine === turn) write({ ...read(), ...more });
     return mine === turn;
@@ -19,7 +19,7 @@ export function createDetail({ get, read, write }) {
 
   async function loadAgent(mine) {
     const { agentId } = read();
-    const { status, body } = await get(`/api/agents/${part(agentId)}`);
+    const { status, body } = await get(`../api/agents/${part(agentId)}`);
     if (mine !== turn) return false;
     if (status !== 200) {
       change(mine, read().agent && status !== 404 ? { failing: true } : { status: failed(status) });
@@ -45,7 +45,7 @@ export function createDetail({ get, read, write }) {
   const ended = (log, entry) => entry.ok !== null && log?.entries.some((e) => e.id === entry.id && e.ok === null);
 
   async function loadEntry(mine, entryId) {
-    const { status, body } = await get(`/api/attempts/${part(read().attemptId)}/entries/${part(entryId)}`);
+    const { status, body } = await get(`../api/attempts/${part(read().attemptId)}/entries/${part(entryId)}`);
     if (mine !== turn || !read().opened[entryId]) return;
     const entry = status === 200 ? { status: 'ok', input: body.input, output: body.output } : { status: failed(status) };
     change(mine, { opened: { ...read().opened, [entryId]: entry } });

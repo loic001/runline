@@ -4,12 +4,14 @@
 import { basename, isAbsolute, relative } from 'node:path';
 import { eachLine, isEnvFile } from '../lib/files.js';
 import { commandTitle } from './command.js';
-import { clean, firstLine, opaque } from '../lib/text.js';
+import { touchesEnv, withoutEnv } from '../lib/env.js';
+import { BEFORE_CUT, clean, colourless, firstLine, opaque } from '../lib/text.js';
 
 const TAIL = 512 * 1024;
 const MOST = 8 * 1024 * 1024;
 const ACTIVITY = 4 * 1024 * 1024;
 const ENTRIES = 300;
+const SHOWN = 20_000; // characters of one entry
 const KNOWN = new Set(['user', 'assistant', 'attachment', 'api-request', 'api-request-blob', 'api-request-shape', 'fork-context-ref', 'system', 'summary', 'progress']);
 
 /** A line as an object; null when it cannot be read. */
@@ -171,34 +173,29 @@ export async function readOpened({ path }, entryId, signal) {
         if (ended(block) && block.tool_use_id === use.id) return opened(use, block);
       } else if (value.type === 'assistant' && block.type === 'tool_use' && block.id && toolId(block.id) === entryId) use = block;
       else if (value.type === 'assistant' && block.type === 'text' && block.text?.trim() && messageId(value, block.text) === entryId) {
-        return { input: null, output: clean(block.text, 20_000) };
+        return { input: null, output: clean(block.text, SHOWN) };
       }
     }
   }
   return use && opened(use, null);
 }
 
-// `.env` after anything but the name of an object of a program, and the globs that find it.
-const PROGRAM = String.raw`(?<!\b(?:process|meta|Deno|Bun|globalThis))`;
-const ENV = new RegExp(String.raw`${PROGRAM}\.env(?:rc)?(?![A-Za-z0-9])|(?<![\w\])])\.e(?:nv?)?[*?[{]|(?:^|\s)\.\*(?=\s|;|$)`, 'im');
-const ENV_HEADING = new RegExp(String.raw`^\W*(?:[\w.-]+\/)*[\w-]*${PROGRAM}\.env[\w.-]*\W*$`, 'im');
-const ENV_LINE = new RegExp(String.raw`^.*(?:^|\/)[\w-]*${PROGRAM}\.env[\w.-]*[:-].*$`, 'gim');
 const PATHS = ['file_path', 'notebook_path', 'path', 'pattern', 'glob'];
 const WRITERS = new Set(['Write', 'Edit', 'NotebookEdit', 'Read', 'Grep', 'Glob', 'Agent', 'Task', 'Skill']);
 
 /** Nothing of an env file leaves: neither what went in nor what came out. */
 function opened({ name, input = {} }, result) {
   const given = name === 'Bash' && typeof input?.command === 'string' ? input.command : JSON.stringify(input ?? {}, null, 2);
-  const paths = PATHS.map((field) => input?.[field]).filter((v) => typeof v === 'string');
-  const touches = paths.some((p) => ENV.test(p) || isEnvFile(p)) || (!WRITERS.has(name) && ENV.test(given));
-  if (!touches) return { input: clean(given, 20_000), output: result && clean(outputOf(result.content), 20_000) };
-  return { input: ['Not shown: it touches an env file.', ...paths.map((p) => clean(p))].join('\n'), output: result && 'Not shown: it touches an env file.' };
+  const named = PATHS.filter((field) => typeof input?.[field] === 'string');
+  // The pattern of a Grep is made of words, not of names.
+  const touched = (field) => isEnvFile(input[field]) || touchesEnv(input[field], { globs: name !== 'Grep' || field !== 'pattern' });
+  const touches = named.some(touched) || (!WRITERS.has(name) && touchesEnv(given));
+  if (!touches) return { input: clean(given, SHOWN), output: result && clean(outputOf(result.content), SHOWN) };
+  return { input: ['Not shown: it touches an env file.', ...named.map((field) => clean(input[field]))].join('\n'), output: result && 'Not shown: it touches an env file.' };
 }
 
 function outputOf(c) {
   const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (typeof b?.text === 'string' ? b.text : `[${b?.type ?? 'unknown'}]`)).join('\n') : '';
-  // a search may answer with lines of an env file, or with its name and then its lines
-  const heading = text.match(ENV_HEADING);
-  const before = heading ? `${text.slice(0, heading.index)}Not shown: what follows the name of an env file.` : text;
-  return before.replace(ENV_LINE, 'Not shown: a line of an env file.');
+  // A search may answer with lines of an env file, or with its name and then its lines.
+  return withoutEnv(colourless(text.slice(0, SHOWN + BEFORE_CUT)));
 }

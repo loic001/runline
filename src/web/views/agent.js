@@ -3,6 +3,7 @@
 import { h } from '../lib/h.js';
 import { attemptLook, isLive, why, word } from '../model/words.js';
 import { span, when } from '../model/time.js';
+import { laterWords } from '../model/stopped.js';
 import { barLink } from './marks.js';
 import { activity } from './activity.js';
 
@@ -25,7 +26,7 @@ export function agentView({ detail, state, board, now, stale, logFilter, expande
     detail.failing ? h('p', { class: 'note bad' }, 'The last reading failed. This is what was known before.') : null,
     attempts.length > 1 ? tries(attempts, attemptId, { now, stale, act }) : null,
     h('p', { class: 'why' }, h('b', { class: `state ${look}` }, word(look)), ` ${why(attempt, stale)}`),
-    facts(attempt, agent, state, { look, now }),
+    facts(attempt, agent, state, { look, now, later: laterWords(board.bars.find((b) => b.id === attemptId) ?? {}) }),
     h('button', { class: 'link', onclick: () => act.showInTimeline() }, 'Show in timeline'),
     needs.map((n) => h('section', { key: n.id, class: 'ask' }, h('h3', null, 'Waits for you'), h('p', null, n.title), n.detail && n.detail !== result?.summary ? h('p', { class: 'long soft' }, n.detail) : null)),
     cutWith(attempt, state, board, act),
@@ -55,7 +56,7 @@ function cutWith(attempt, state, board, act) {
   return others.length ? h('section', null, h('h3', null, 'Cut at the same time as'), h('ul', null, others.map((b) => h('li', { key: b.id }, barLink(b, act))))) : null;
 }
 
-function facts(attempt, agent, state, { look, now }) {
+function facts(attempt, agent, state, { look, now, later }) {
   const run = state.runs.find((r) => r.id === agent.runId);
   const task = state.tasks.find((t) => t.id === agent.taskId);
   const phase = run?.phases.find((p) => p.id === agent.phaseId);
@@ -66,6 +67,7 @@ function facts(attempt, agent, state, { look, now }) {
     attempt.startedAt === null || (end === null && look !== 'running') ? null : ['Time', span((look === 'running' ? now : end) - attempt.startedAt)],
     run ? ['Run', [run.title, phase?.title, run.outcome && run.outcome !== 'completed' ? `the run was ${run.outcome}` : null].filter(Boolean).join(', ')] : null,
     task ? ['Task', task.title] : null,
+    later ? ['Later', later] : null,
   ].filter(Boolean);
   return h('dl', { class: 'facts' }, list.map(([name, value]) => h('div', { key: name }, h('dt', null, name), h('dd', null, value))));
 }

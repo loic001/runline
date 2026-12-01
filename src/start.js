@@ -16,7 +16,7 @@ const here = (folder) => join(import.meta.dirname, folder);
 export async function start({ adapters, root = process.cwd(), title = basename(root), port = null, open = false, print = (text) => process.stdout.write(text) }) {
   const twice = adapters.find((a, i) => adapters.findIndex((b) => b.id === a.id) !== i);
   if (twice) throw new Error(`two adapters are called ${twice.id}`);
-  const files = loadFiles([['/', here('web')], ['/core/', here('core')]]);
+  const files = loadFiles([['/web/', here('web')], ['/core/', here('core')]]);
   const ctx = { root, home: homedir(), now: Date.now };
   const server = await serve({ adapters, ctx, title, files, port: port ?? PORT, anyPort: port === null });
   await print(`${server.address}\nKeep this address to yourself. Ctrl+C to stop.\n`);

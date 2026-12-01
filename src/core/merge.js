@@ -76,8 +76,11 @@ const JOIN = {
     const { place, ...plan } = first;
     return { ...plan, places: unique([first, ...rest].map((p) => p.place)) };
   },
-  tasks: (told) => {
-    const { place, done, ...task } = told[0];
+  tasks: (all, skip) => {
+    const { place, done, ...task } = all[0];
+    // The same number under another title is another task: its tick is not believed, and counted.
+    const told = all.filter((t) => sameWords(t.title, task.title));
+    skip(all.filter((t) => t.done && !told.includes(t)).length);
     const open = told.filter((t) => !t.done).map((t) => t.place);
     const ticked = told.filter((t) => t.done && !open.includes(t.place)).map((t) => t.place);
     return { ...task, done: ticked.length > 0, doneIn: unique(ticked), openIn: unique(open) };
@@ -93,14 +96,16 @@ const JOIN = {
     files: unique([...a.files, ...b.files]),
   }), { ...told[0], evidence: [], files: [], unread: 0 }),
 };
+const sameWords = (a, b) => a.trim().replace(/\s+/g, ' ') === b.trim().replace(/\s+/g, ' ');
 const unique = (list) => [...new Set(list.filter((v) => v !== null))].sort();
 const pick = (best, a, b) => (a === null ? b : b === null ? a : best(a, b));
 
 function joinRepeats(snapshot) {
   for (const kind of KINDS) {
     const groups = Map.groupBy(snapshot[kind], (e) => e.id);
-    if (!JOIN[kind]) snapshot.source.skipped += snapshot[kind].length - groups.size;
-    snapshot[kind] = [...groups.values()].map(JOIN[kind] ?? (([first]) => first));
+    const skip = (count) => { snapshot.source.skipped += count; };
+    const join = JOIN[kind] ?? (([first, ...rest]) => (skip(rest.length), first));
+    snapshot[kind] = [...groups.values()].map((told) => join(told, skip));
   }
   return snapshot;
 }

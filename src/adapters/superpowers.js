@@ -4,7 +4,7 @@ import { realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { folders, readText } from './lib/files.js';
 import { places } from './lib/places.js';
-import { snapshot } from './lib/snapshot.js';
+import { orElse, snapshot } from './lib/snapshot.js';
 import { parseTasks } from './lib/tasks.js';
 import { clean, opaque } from './lib/text.js';
 
@@ -29,7 +29,7 @@ function readLedger(text) {
   return { plan, done, unread };
 }
 
-/** Every task of the plan, or null when the file is not inside the folder or has none. */
+/** The plan: its path, its title and every task; null when the file is not inside the folder or has none. */
 async function readPlan(place, name) {
   if (!name?.endsWith('.md')) return null;
   try {
@@ -39,7 +39,7 @@ async function readPlan(place, name) {
     const text = (await readText(path)) ?? '';
     const headings = [...text.matchAll(/^#{2,4} (Task (\d+(?:\.\d+)*)\b.*)$/gm)].map(([, title, number]) => ({ number, title }));
     const list = headings.length ? headings : parseTasks(text).map((t) => ({ number: t.id, title: t.title }));
-    return list.length ? list : null;
+    return list.length ? { path: inside, title: text.match(/^# (.+)$/m)?.[1] ?? null, list } : null;
   } catch {
     return null;
   }
@@ -51,30 +51,35 @@ export function superpowersAdapter() {
   return {
     ...self,
     detect: async (ctx) => {
-      for (const { path } of await places(ctx)) if ((await folders(sdd(path))).length) return true;
+      for (const { path } of await places(ctx)) if ((await orElse(ctx.signal, () => folders(sdd(path)), () => [path])).length) return true;
       return false;
     },
     read: async (ctx) => {
-      const plans = [];
-      const tasks = [];
+      const out = { plans: [], tasks: [] };
       let skipped = 0;
+      const unread = () => { skipped += 1; };
       for (const { path, place } of await places(ctx)) {
-        for (const name of await folders(sdd(path))) {
-          const text = await readText(join(sdd(path), name, 'progress.md'));
-          if (text === null) continue;
-          const { plan, done, unread } = readLedger(text);
-          const named = await readPlan(path, plan);
-          skipped += unread + (plan && !named ? 1 : 0);
-          const planId = `superpowers:${opaque(name)}`;
-          plans.push({ id: planId, title: clean(name), place });
-          const add = (id, title, isDone) => tasks.push({ id: `${planId}:${id}`, planId, title: clean(title), done: isDone, place });
-          for (const t of named ?? []) add(t.number, t.title, done.get(t.number) ?? false);
-          for (const [number, isDone] of done) if (!named?.some((t) => t.number === number)) add(number, `Task ${number}`, isDone);
-          // The ledger alone does not tell how many tasks there are.
-          if (!named) add('others', 'Other tasks: the plan file cannot be read', false);
+        for (const name of await orElse(ctx.signal, () => folders(sdd(path)), () => (unread(), []))) {
+          const text = await orElse(ctx.signal, () => readText(join(sdd(path), name, 'progress.md')), () => (unread(), undefined));
+          if (text !== null) skipped += addLedger(out, name, place, text, text && (await readPlan(path, readLedger(text).plan)));
         }
       }
-      return snapshot(self, ctx, skipped, { plans, tasks });
+      return snapshot(self, ctx, skipped, out);
     },
   };
+}
+
+/** Adds the plan of one ledger and its tasks; gives how many of its lines were not understood. */
+function addLedger({ plans, tasks }, name, place, text, named) {
+  const { plan, done, unread } = text === undefined ? { plan: null, done: new Map(), unread: 0 } : readLedger(text);
+  // Two worktrees may hold two plans under the same name.
+  const planId = `superpowers:${opaque(name, ...(named ? [named.path, named.title] : [plan]))}`;
+  const add = (id, title, isDone) => tasks.push({ id: `${planId}:${id}`, planId, title: clean(title), done: isDone, place });
+  plans.push({ id: planId, title: clean(name), place });
+  if (text === undefined) add('shut', 'Its ledger cannot be read', false);
+  for (const t of named?.list ?? []) add(t.number, t.title, done.get(t.number) ?? false);
+  for (const [number, isDone] of done) if (!named?.list.some((t) => t.number === number)) add(number, `Task ${number}`, isDone);
+  // The ledger alone does not tell how many tasks there are.
+  if (!named && text !== undefined) add('others', 'Other tasks: the plan file cannot be read', false);
+  return unread + (plan && !named ? 1 : 0);
 }

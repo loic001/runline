@@ -196,6 +196,8 @@ test('the log says something without descriptions, and never arguments', async (
     `cd ${s.root} && npm test -- canary`, 'export A=canary; git -C /x commit -m "canary"', 'node --test test/a.test.js', "cat > src/lamp.js <<'E'\nrm canary\nE",
     'for f in a b; do sed -n 1,5p src/deep/page.css; done', 'S=/tmp/canary\nnpm run build', 'npm run canary', 'cat /etc/canary.json', 'cat ../canary.md', 'grep -rn canary src/lamp.js',
     'cat .env.local', 'echo canary', 'git canary', 'python3 -c "import canary.py"', 'curl https://canary.test/a.js', 'npx eslint src/lamp.js',
+    'while true; do sleep 1; done | tail', 'T=$(mktemp -d); npm test', `cd /a && export A=canary\nT=$(mktemp -d); node src/x.mjs`, 'S="$(date)" npm test', 'cat src/lamp.js; git commit -m canary', 'if [ -f canary ]; then make build; fi',
+    'case $A in canary) npm test;; esac', 'sed -n 1p src/lamp.js; node src/x.mjs', './canary.sh; cat src/lamp.js', 'done', 'until npm test; do sleep 1; done',
   ];
   s.workflow([started('a', 'one', 'Build')], { a: [user(900, 'Go', s.root), says(800, 'I check the lamp. API_TOKEN=canary\ncanary below'), ...commands.map((command, i) => tool(700 - i, 'Bash', { command })), says(20, '\n**Now** the tests\nmore'), tool(10, 'Bash', { command: 'npm test' })] });
   const adapter = claudeAdapter();
@@ -203,7 +205,8 @@ test('the log says something without descriptions, and never arguments', async (
   const list = await adapter.activity(s.here, t.id);
   assert.deepEqual(list.map((e) => e.title), [
     'I check the lamp. API_TOKEN=[hidden]', 'npm test', 'git commit', 'node --test a.test.js', 'cat lamp.js', 'sed page.css', 'npm run build', 'npm run', 'cat', 'cat', 'grep lamp.js',
-    'cat', null, 'git', 'python3', 'curl', 'npx eslint lamp.js', '**Now** the tests', 'npm test',
+    'cat', null, 'git', 'python3', 'curl', 'npx eslint lamp.js',
+    'tail', 'npm test', 'node', 'npm test', 'git commit', 'make build', 'npm test', 'node x.mjs', null, null, 'npm test', '**Now** the tests', 'npm test',
   ]);
   assert.equal(t.doing, '**Now** the tests\nnpm test');
   assert.ok(!JSON.stringify(list).includes('canary'));
@@ -242,4 +245,70 @@ test('nothing of an env file leaves, in or out', async () => {
   assert.match(opened.at(-3).output, /process\.env\.PORT: 1/);
   assert.match(opened.at(-2).output, /shown/);
   assert.match(opened.at(-1).input, /shown/);
+});
+
+test('nobody is at work under a run that ended', async () => {
+  for (const [status, words] of [['completed', 'the run ended without its result'], ['killed', 'the run was killed'], ['failed', 'the run was failed']]) {
+    const s = scene();
+    s.workflow([started('a', 'build', 'Build')], { a: [user(900, 'Go', s.root), tool(30, 'Bash', { command: 'npm test' })] }, { ...END, durationMs: 980_000, status });
+    const [t] = (await s.state()).attempts;
+    assert.deepEqual([t.state, t.cause, t.endedAt], ['cut', words, NOW - 20_000], status);
+  }
+});
+
+test('an agent of a completed run that ended on a result the journal does not hold is only ended', async () => {
+  const s = scene();
+  s.workflow([started('a', 'build', 'Build')], { a: whole(s.root) }, { ...END, status: 'completed' });
+  const [t] = (await s.state()).attempts;
+  assert.deepEqual([t.state, t.reason], ['unknown', 'no-outcome']);
+});
+
+test('under a run that ended, a journal that cannot be read in full says nothing of an end', async () => {
+  const s = scene();
+  s.workflow([started('a', 'build', 'Build'), { type: 'odd' }], { a: [user(900, 'Go', s.root), tool(30, 'Bash', {})] }, { ...END, durationMs: 980_000, status: 'completed' });
+  const [t] = (await s.state()).attempts;
+  assert.deepEqual([t.state, t.reason], ['unknown', 'unread-evidence']);
+});
+
+test('a try that was started again before the run ended keeps its own end', async () => {
+  const s = scene();
+  s.workflow([started('a', 'build', 'Build'), { ...started('b', 'build', 'Build'), key: 'k-a' }, { ...result('b', { status: 'done' }), key: 'k-a' }],
+    { a: [user(900, 'Go', s.root), tool(880, 'Bash', {})], b: whole(s.root, 800) }, { ...END, durationMs: 980_000, status: 'killed' });
+  assert.deepEqual((await s.state()).attempts.map((t) => [t.state, t.reason]), [['cut', 'restarted'], ['done', 'result']]);
+});
+
+// Where an agent works. All are started in another folder, or here.
+const away = '/invented/other';
+const elsewhere = (s, id, values, project = slug(away)) => s.put(`${project}/s7/subagents/agent-${id}.jsonl`, lines(values));
+const labels = async (s) => (await s.state()).attempts.map((t) => t.asked).sort();
+
+test('an agent started elsewhere that works here is shown here', async () => {
+  const s = scene();
+  elsewhere(s, 'a', [user(60, 'writes', away), tool(50, 'Edit', { file_path: join(s.root, 'lamp.js') })]);
+  elsewhere(s, 'b', [user(60, 'goes', away), tool(50, 'Bash', { command: `cd "${s.root}" && npm test` })]);
+  elsewhere(s, 'c', [user(60, 'moves', away), { ...says(50, 'x'), cwd: s.root }, { ...tool(40, 'Bash', { command: 'ls' }), cwd: s.root }]);
+  elsewhere(s, 'd', [user(60, 'reads', away), tool(50, 'Read', { file_path: join(s.root, 'lamp.js') })]);
+  elsewhere(s, 'e', [user(60, 'git', away), tool(50, 'Bash', { command: `git -C ${s.root} status` })]);
+  elsewhere(s, 'f', [user(60, 'looks once', away), tool(50, 'Read', { file_path: join(s.root, 'lamp.js') }), tool(40, 'Edit', { file_path: `${away}/pier.js` })]);
+  elsewhere(s, 'g', [user(60, 'stays', away), tool(50, 'Read', { file_path: `${s.root}-twin/lamp.js` })]);
+  assert.deepEqual(await labels(s), ['git', 'goes', 'moves', 'reads', 'writes']);
+});
+
+test('an agent started here that works elsewhere is not shown here', async () => {
+  const s = scene();
+  const here = (id, values) => elsewhere(s, id, values, slug(s.root));
+  here('a', [user(60, 'away', s.root), tool(50, 'Write', { file_path: `${away}/pier.js` })]);
+  here('b', [user(60, 'notes', s.root), tool(50, 'Write', { file_path: '/tmp/notes.md' })]);
+  here('c', [user(60, 'silent', s.root)]);
+  here('d', [user(60, 'both', s.root), tool(50, 'Write', { file_path: `${away}/pier.js` }), tool(40, 'Write', { file_path: join(s.root, 'lamp.js') })]);
+  here('e', [user(60, 'looks', s.root), tool(50, 'Read', { file_path: `${away}/pier.js` })]);
+  assert.deepEqual(await labels(s), ['both', 'looks', 'notes', 'silent']);
+});
+
+test('where an agent works is found in the last part of a long transcript, and its files are named from there', async () => {
+  const s = scene();
+  const noise = Array.from({ length: 300 }, (_, i) => ({ type: 'user', timestamp: time(500 - i), message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y'.repeat(4000) }] } }));
+  elsewhere(s, 'a', [user(900, 'late', away), ...noise, tool(50, 'Edit', { file_path: join(s.root, 'src/lamp.js') })]);
+  const [t] = (await s.state()).attempts;
+  assert.deepEqual([t.asked, t.files], ['late', ['src/lamp.js']]);
 });

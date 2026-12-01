@@ -28,7 +28,7 @@ export async function serve({ adapters, ctx, title, files, port, anyPort = false
   const server = createServer(async (req, res) => {
     try {
       for (const [name, value] of Object.entries(HEADERS)) res.setHeader(name, value);
-      if (guard.opens(req)) return void res.writeHead(303, { location: '/', 'set-cookie': guard.cookie }).end();
+      if (guard.opens(req)) return void res.writeHead(303, { location: `${guard.base}web/`, 'set-cookie': guard.cookie }).end();
       const refused = guard.refusal(req);
       if (refused) say(res.setHeader('connection', 'close'), refused.status, refused.why);
       else await answer(req, res);
@@ -39,7 +39,7 @@ export async function serve({ adapters, ctx, title, files, port, anyPort = false
   });
 
   async function answer(req, res) {
-    const [path, query] = cut(req.url, '?');
+    const [path, query] = cut(req.url.slice(guard.base.length - 1), '?');
     const file = files.get(path);
     if (file) return void res.writeHead(200, { 'content-type': file.type }).end(file.body);
     if (path === '/api/stream') {

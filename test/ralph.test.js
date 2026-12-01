@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ralphAdapter } from '../src/adapters/ralph.js';
 import { merge } from '../src/core/index.js';
@@ -60,5 +60,15 @@ test('a state file missing one value is counted and shows no loop', async () => 
     writeFileSync(path, readFileSync(path, 'utf8').replace(`${line}\n`, ''));
     const { source, attempts } = await read(other);
     assert.deepEqual([source.skipped, attempts.length], [1, 0], line);
+  }
+});
+
+test('a file that cannot be read is counted and hides no other place', async () => {
+  for (const [i, file] of ['loop/BLOCKED.md', '.claude/ralph-loop.local.md'].entries()) {
+    const other = repository(copy('ralph/good', `shut-${i}`));
+    git(other, ['worktree', 'add', '-q', '-b', 'lane/x', join(top, `shut-${i}-x`)]);
+    chmodSync(join(other, file), 0);
+    const { source, needs, attempts } = await read(other);
+    assert.deepEqual([source.status, source.skipped, needs.length, attempts.length], ['ok', 1, 1, file.startsWith('loop') ? 2 : 1], file);
   }
 });

@@ -9,13 +9,13 @@ import { windowOf } from '../../src/web/model/layout.js';
 
 const MIN = 60_000, NOW = 1_800_000_000_000;
 const state = await demoState(NOW);
-function setup(view = { span: 30 * MIN, end: null }) {
+function setup(view = { span: 30 * MIN, end: null }, { narrow = false } = {}) {
   const store = createStore({ filter: NO_FILTER, view, agent: null, plan: null, marks: null, detail: null }, () => {});
   const done = [];
   const model = () => {
     const board = boardOf(state, { filter: store.get().filter });
     const clock = { now: NOW, first: firstStart(board.bars) };
-    return { board, clock, view: store.get().view, win: windowOf(store.get().view, clock), width: 1000, lanes: [] };
+    return { board, clock, view: store.get().view, win: windowOf(store.get().view, clock), width: 1000, lanes: [], narrow };
   };
   const dom = new Proxy({}, { get: (_, name) => (...args) => { done.push([name, ...args]); } });
   const detail = { open: async (agentId, attemptId) => store.set({ detail: { agentId, attemptId } }), close: () => store.set({ detail: null }) };
@@ -64,4 +64,32 @@ test('what is open can be shown in the timeline', async () => {
   assert.ok(visible().some((b) => b.id === 'demo-agents:contract.1'));
   assert.equal(done.at(-1)[0], 'showBar');
   assert.ok(store.get().detail);
+});
+
+test('on a small screen, showing in the timeline closes the drawer and stays there', async () => {
+  const { act, store, done, visible } = setup(undefined, { narrow: true });
+  await act.select('demo-agents:contract', 'demo-agents:contract.1', {});
+  act.showInTimeline();
+  assert.deepEqual([store.get().agent, store.get().detail, store.get().focusNext], [null, null, { bar: 'demo-agents:contract.1' }]);
+  assert.ok(visible().some((b) => b.id === 'demo-agents:contract.1'));
+  const names = done.map(([name]) => name);
+  assert.ok(names.includes('forget') && names.includes('showBar') && !names.includes('restore'));
+});
+
+test('what a filter hides can be shown in the timeline', async () => {
+  const { act, visible } = setup();
+  act.filter({ text: 'ferry' });
+  await act.select('demo-agents:contract', 'demo-agents:contract.1', {});
+  act.showInTimeline();
+  assert.ok(visible().some((b) => b.id === 'demo-agents:contract.1'));
+});
+
+test('on a small screen the focus goes into the drawer however it is opened', () => {
+  for (const [narrow, focus] of [[true, { drawer: true }], [false, null]]) {
+    const { act, store } = setup(undefined, { narrow });
+    act.select('demo-agents:contract', null, { detail: 1 });
+    assert.deepEqual(store.get().focusNext, focus);
+    act.selectPlan('x', { detail: 1 });
+    assert.deepEqual(store.get().focusNext, focus);
+  }
 });

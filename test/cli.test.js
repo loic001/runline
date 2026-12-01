@@ -76,10 +76,11 @@ test('--demo serves the page at the address it prints, and stops on a signal', a
   const get = (url, headers = {}) => new Promise((resolve, reject) => request(url, { headers, agent: false }, (res) => { res.resume(); resolve(res); }).on('error', reject).end());
   const opened = await get(address);
   const cookie = opened.headers['set-cookie'][0].split(';')[0];
-  const page = await get(new URL(opened.headers.location, address), { cookie });
+  const at = new URL(opened.headers.location, address);
+  const page = await get(at, { cookie });
   assert.deepEqual([page.statusCode, page.headers['content-type']], [200, 'text/html; charset=utf-8']);
-  assert.equal((await get(new URL('/core/index.js', address), { cookie })).statusCode, 200);
-  const stream = await get(new URL('/api/stream', address), { cookie });
+  assert.equal((await get(new URL('../core/index.js', at), { cookie })).statusCode, 200);
+  const stream = await get(new URL('../api/stream', at), { cookie });
   stream.on('error', () => {});
   child.kill('SIGINT');
   assert.deepEqual(await once(child, 'exit'), [0, null]);

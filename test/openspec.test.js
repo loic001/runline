@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openspecAdapter } from '../src/adapters/openspec.js';
 import { merge } from '../src/core/index.js';
@@ -81,3 +81,43 @@ test('a command that fails is an error that is shown', async () => {
   assert.equal(snapshot.source.skipped, 1);
   assert.equal(plan(snapshot, 'tide-tables').total, 3);
 });
+
+/** A worktree of its own for each test. */
+async function worktree(name, change, check) {
+  const other = join(top, name);
+  git(root, ['worktree', 'add', '-q', '-b', `lane/${name}`, other]);
+  try {
+    await change(join(other, 'openspec/changes'));
+    const snapshot = await read();
+    check(snapshot, merge([snapshot], { now: NOW }));
+  } finally {
+    chmodSync(join(other, 'openspec/changes'), 0o755);
+    git(root, ['worktree', 'remove', '--force', other]);
+  }
+}
+
+test('a task renumbered in an old worktree ticks nothing here', () => worktree('renumbered', (at) => {
+  writeFileSync(join(at, 'tide-tables/tasks.md'), '- [x] 1.2 Draw the pier\n');
+}, (snapshot, state) => {
+  const task = state.tasks.find((t) => t.id === 'openspec:tide-tables:1.2');
+  assert.deepEqual([task.title, task.done, state.sources[0].skipped], ['1.2 Store seven days for every port', false, 1]);
+}));
+
+test('a file that cannot be read hides no other plan, and its own never looks complete', () => worktree('shut', (at) => {
+  chmodSync(join(at, 'harbour-map/tasks.md'), 0);
+}, (snapshot) => {
+  assert.deepEqual([snapshot.source.status, snapshot.source.skipped], ['ok', 1]);
+  assert.deepEqual([plan(snapshot, 'harbour-map').done, plan(snapshot, 'harbour-map').total, plan(snapshot, 'tide-tables').total], [2, 3, 3]);
+  assert.ok(snapshot.tasks.some((t) => t.title === 'Its tasks cannot be read' && t.place === 'lane/shut'));
+}));
+
+test('a file that is too large is the same', () => worktree('large', (at) => {
+  writeFileSync(join(at, 'harbour-map/tasks.md'), `- [x] 1.1 a\n${'x'.repeat(2.1 * 1024 * 1024)}`);
+}, (snapshot) => assert.deepEqual([snapshot.source.skipped, plan(snapshot, 'harbour-map').total], [1, 3])));
+
+test('a worktree whose changes cannot be read is counted, and no plan looks complete', () => worktree('closed', (at) => {
+  chmodSync(at, 0);
+}, (snapshot) => {
+  assert.equal(snapshot.source.skipped, 1);
+  for (const p of merge([snapshot], { now: NOW }).plans) assert.ok(p.done < p.total, p.title);
+}));

@@ -130,6 +130,17 @@ test('a task in three worktrees counts once', () => {
   ]);
 });
 
+test('a tick in another place counts for the same title only', () => {
+  const titled = (title, isDone, place) => ({ ...task(1, isDone, place), title });
+  const of = (...tasks) => {
+    const state = go(snap('y', { plans: [plan('main'), plan('w1')], tasks }));
+    return [state.tasks.map((t) => [t.title, t.done, t.doneIn]), state.plans[0].done, state.sources[0].skipped];
+  };
+  assert.deepEqual(of(titled('Check the lamps', false, 'main'), titled('Draw the pier', true, 'w1')), [[['Check the lamps', false, []]], 0, 1]);
+  assert.deepEqual(of(titled('Check the lamps', true, 'main'), titled('Old words', false, 'w1')), [[['Check the lamps', true, ['main']]], 1, 0]);
+  assert.deepEqual(of(titled('Check  the lamps ', false, 'main'), titled('Check the lamps', true, 'w1')), [[['Check  the lamps ', true, ['w1']]], 1, 0]);
+});
+
 test('ticked and open in the same place is open', () => {
   const state = go(snap('y', { plans: [plan('main')], tasks: [task(1, true, 'main'), task(1, false, 'main')] }));
   assert.deepEqual([state.tasks[0].done, state.tasks[0].doneIn, state.tasks[0].openIn], [false, [], ['main']]);

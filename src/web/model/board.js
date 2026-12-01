@@ -2,13 +2,14 @@
 
 import { agentLook, crewWords, isLive, phaseLook } from './words.js';
 import { NO_FILTER, barsOf, countLooks, filterBars, lanesOf, marksOf } from './lanes.js';
+import { stoppedGroups, withLater } from './stopped.js';
 import { span } from './time.js';
 
 const MOST_RUNS = 4;
 const LATE = 90_000; // a source rests one minute at most
 
 export function boardOf(state, { filter = NO_FILTER, stale = false } = {}) {
-  const bars = barsOf(state, stale);
+  const bars = withLater(barsOf(state, stale));
   const shown = filterBars(bars, filter);
   const tries = Map.groupBy(state.attempts, (t) => t.agentId);
   const looks = new Map(state.agents.map((a) => [a.id, agentLook(a, tries.get(a.id) ?? [], stale)]));
@@ -22,8 +23,8 @@ export function boardOf(state, { filter = NO_FILTER, stale = false } = {}) {
     marks: marksOf(state),
     counts: countLooks(counted),
     live, crew: crewOf(live.map((b) => b.look)),
-    stopped: bars.filter(isStopped).sort((a, b) => b.to - a.to),
-    runs: runsOf(state, looks),
+    stopped: stoppedGroups(bars),
+    runs: runsOf(state, looks, stale),
     needs: state.needs.map((n) => ({ ...n, agent: byId.get(n.agentId) ?? null })),
     plans: state.plans,
   };
@@ -31,24 +32,22 @@ export function boardOf(state, { filter = NO_FILTER, stale = false } = {}) {
 
 const crewOf = (looks) => ({ working: looks.filter((l) => l === 'running').length, quiet: looks.filter((l) => l === 'quiet').length });
 
-/** The last attempt of an agent, that did not finish. Not what only the page lost sight of. */
-const isStopped = ({ resumed, attempt: { state, reason } }) => !resumed && (['cut', 'partial', 'blocked'].includes(state) || reason === 'long-silence');
-
-/** Runs with someone at work, else the last one. Only those with steps. */
-function runsOf(state, looks) {
+/** Runs with someone at work, else the last one with steps. */
+function runsOf(state, looks, stale) {
   const agents = Map.groupBy(state.agents, (a) => a.runId);
-  const runs = state.runs.filter((r) => r.phases.length).map((run) => {
+  const runs = state.runs.map((run) => {
     const own = agents.get(run.id) ?? [];
     const phases = run.phases.map((phase) => {
       const inside = own.filter((a) => a.phaseId === phase.id).map((a) => looks.get(a.id));
       return { ...phase, look: phaseLook(phase, inside), note: phaseNote(inside) };
     });
     const at = phases.some((p) => isNow(p.look));
-    for (const p of phases) p.here = at ? isNow(p.look) : p.id === run.phaseId && p.look !== 'ended';
-    return { ...run, phases, live: own.some((a) => isLive(looks.get(a.id))) };
+    for (const p of phases) p.here = run.endedAt === null && (at ? isNow(p.look) : p.id === run.phaseId && p.look !== 'ended');
+    const crew = crewOf(own.map((a) => looks.get(a.id)));
+    return { ...run, phases, crew, live: crew.working + crew.quiet > 0, last: false };
   }).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
-  const live = runs.filter((r) => r.live);
-  return (live.length ? live : runs.slice(0, 1)).slice(0, MOST_RUNS);
+  if ([...looks.values()].some(isLive)) return runs.filter((r) => r.live).slice(0, MOST_RUNS);
+  return runs.filter((r) => r.phases.length).slice(0, 1).map((r) => ({ ...r, last: !stale }));
 }
 
 const isNow = (look) => look === 'active' || look === 'quiet';

@@ -26,3 +26,25 @@ Twenty findings. All were right, and each had a failing test before its fix, but
 | Page thrown away | Moves only from the timeline, `Show in timeline`, scroll restored. | A link to an agent from the address moves the period, as before. |
 | What waits | The question is the title, one need each, two lines of detail at sight. | A partial result with `missing` and no question is not a need: nobody is asked anything. It is in `Stopped, not resumed`. |
 | Marks | Buttons in one tab stop, opened in the drawer, with links. | |
+
+## 2026-12-01, second review
+
+Fifteen findings. All were right. Each has a test that fails on the code before, the timing ones aside: there the old code was timed by hand on 20 KB. Where the fix differs from what was proposed, it is said.
+
+| Finding | Done | Differs |
+| --- | --- | --- |
+| An entry that freezes the server | `adapters/lib/env.js`: the output is cut first, then looked at line by line. Timed on 120 KB of many pieces, and on 8 MB. | |
+| Tasks joined by number | A tick counts for the same title only. A plan of Superpowers is known by its folder, its file and its title. | Only ticks that are not believed are counted. Counting every other title gave hundreds on a real folder with reworded tasks, and they change nothing. |
+| At work under a run that ended | Killed and failed: stopped at the end of the run. Completed: stopped, `the run ended without its result`. | Completed, and the transcript ends on a result: ended, result not stated. A journal with a line not understood may hold the result: unknown. A try started again keeps its own end. |
+| Lines of env files | All the forms given, colours and links of a terminal gone first. A glob counts when it can stand for a name that begins with `.env`. | Not every glob with a dot: `jq '.[0]'` and `sed 's/.*//'` cannot name one. A Grep for `.*word` is made of words. |
+| Cookie sent to other ports | Everything is below a random path, the cookie too. Checked in Chrome with another server. | The page is at `/<path>/web/`, so that its imports are the ones of the folders. The opened address stays `/?token=`. |
+| Redaction | All the forms given. A value on the next line only when it is quoted. | A 20 digit hexadecimal string, UUIDs and the rest of the random ones stay out, in the README: they are mostly ids of commits and objects. |
+| One unreadable file | Caught by place, change and ledger. The plan keeps an open task. | When the changes of a whole place cannot be listed, every plan keeps an open task. |
+| Agents by the folder they start in | `claude/work.js`: files written, `cd` and `git -C`, where commands run; then what is read; then the start. On a real folder, the ten agents that had worked there are shown, and none of them in the folder they started in. | Half of the evidence or more decides. The first reading of a home with a thousand transcripts takes about two seconds instead of one; the next ones as before. The number of agents started elsewhere is not said: they are shown where they work. |
+| Not resumed | `Stopped`, `no later try found in their run`. A later agent of the same name in the run, or of the same task, is told and folded. | `same name ran later`, not `tried again`: a name does not prove it is the same work. An agent beside it is not a later one. Folded as older: 12 hours before the last activity of the board. `Before the last activity of their run` would hide a blocked agent as soon as another one works. |
+| A dead run in the strip | Live runs first, also without steps. Else `Last run, ended 21:00, killed`, without a current step. | |
+| Titles of commands | The most telling command, keywords never, what `$( )` runs left out. | A program whose name cannot be shown keeps its rank: what only reads beside it does not take its place. |
+| Show in timeline, small screen | The drawer closes, the bar is shown and has the focus. | A filter that hides the bar is cleared, on every screen. |
+| Focus, small screen | Always in on opening, back on closing. A live region says what opened on a wide page. | Also when the address opens the drawer. |
+| Words out of the left edge | Before the bar only when it fits; else the side with more room, without the note, then with an ellipsis. | |
+| A run filter nobody sees | A chip with its name, and `Clear the filters` whenever a filter is on. | |
