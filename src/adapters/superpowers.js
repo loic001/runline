@@ -9,23 +9,22 @@ import { parseTasks } from './lib/tasks.js';
 import { clean, opaque } from './lib/text.js';
 
 const FIRST = /^# SDD ledger\s+(?:—|–|-)\s+plan:\s*(\S.*?)\s*$/;
-const COMPLETE = /^complete(?:\s*\(.*|\.?\s*)$/;
+const COMPLETE = /^complete \(commits [0-9a-f]{4,40}\.\.[0-9a-f]{4,40}, (?:review clean|\d+ parked)\)\s*$/;
+const FIX = /^fix round\b/i;
+const NOTE = /^(?:minor \(deferred\):|Ruling:|parked\s)/; // they say nothing of the state
 
-/** Done tasks of a ledger. After a complete line, a fix round opens the task again. */
+/** Done tasks of a ledger: those whose last line is a complete one. */
 function readLedger(text) {
   const lines = text.split(/\r?\n/);
   const plan = lines[0].match(FIRST)?.[1] ?? null;
   const done = new Map();
   let unread = plan ? 0 : 1;
   for (const line of lines) {
-    const [, number, said] = line.match(/^Task (\d+(?:\.\d+)*):\s*(.*)$/) ?? [];
+    const [, number, said] = line.match(/^\s*(?:[-*]\s+)?Task (\d+(?:\.\d+)*):\s*(.*)$/) ?? [];
     if (!number) continue;
-    if (COMPLETE.test(said)) done.set(number, true);
-    else if (/^fix round\b/i.test(said)) done.set(number, false);
-    else if (/^complete/i.test(said)) {
-      done.set(number, false);
-      unread += 1;
-    }
+    if (NOTE.test(said)) continue;
+    done.set(number, COMPLETE.test(said));
+    if (!done.get(number) && !FIX.test(said)) unread += 1;
   }
   return { plan, done, unread };
 }

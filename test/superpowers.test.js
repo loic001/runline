@@ -21,7 +21,7 @@ test('a task is done by a complete line with no fix round after it', async () =>
 });
 
 test('a complete line of another form is counted, not believed', async () => {
-  assert.equal((await read()).source.skipped, 2, 'the odd line, and the plan that cannot be read');
+  assert.equal((await read()).source.skipped, 3, 'the two odd lines, and the plan that cannot be read');
 });
 
 test('a plan outside of the folder is not opened and cannot be all done', async () => {
@@ -33,7 +33,7 @@ test('a plan outside of the folder is not opened and cannot be all done', async 
 test('a link to a plan outside is not followed', async () => {
   const other = copy('superpowers/good', 'linked');
   symlinkSync(join(top, 'lost-plan.md'), join(other, 'docs/link.md'));
-  writeFileSync(join(other, '.superpowers/sdd/lost-plan/progress.md'), '# SDD ledger — plan: docs/link.md\nTask 1: complete (x)\n');
+  writeFileSync(join(other, '.superpowers/sdd/lost-plan/progress.md'), '# SDD ledger — plan: docs/link.md\nTask 1: complete (commits aaaaaaa..bbbbbbb, review clean)\n');
   const { tasks } = await superpowersAdapter().read(ctx(other));
   assert.ok(!tasks.some((t) => t.title.includes('Outside')));
 });
@@ -41,8 +41,44 @@ test('a link to a plan outside is not followed', async () => {
 test('a plan written as a checklist, and a done task the plan does not have', async () => {
   const other = copy('superpowers/good', 'list');
   writeFileSync(join(other, 'docs/lamp-plan.md'), '- [ ] 1.1 Light\n- [ ] 1.2 Turn\n');
-  writeFileSync(join(other, '.superpowers/sdd/lamp-plan/progress.md'), '# SDD ledger — plan: docs/lamp-plan.md\nTask 1.1: complete (x)\nTask 9: complete (x)\n');
+  writeFileSync(join(other, '.superpowers/sdd/lamp-plan/progress.md'), '# SDD ledger — plan: docs/lamp-plan.md\nTask 1.1: complete (commits aaaaaaa..bbbbbbb, review clean)\nTask 9: complete (commits aaaaaaa..bbbbbbb, review clean)\n');
   const { tasks, plans } = await superpowersAdapter().read(ctx(other));
   const lamp = plans.find((p) => p.title === 'lamp-plan').id;
   assert.deepEqual(tasks.filter((t) => t.planId === lamp).map((t) => [t.title, t.done]), [['1.1 Light', true], ['1.2 Turn', false], ['Task 9', true]]);
+});
+
+const CLEAN = 'complete (commits aaaaaaa..bbbbbbb, review clean)';
+async function ledger(name, ...said) {
+  const other = copy('superpowers/good', name);
+  writeFileSync(join(other, '.superpowers/sdd/lamp-plan/progress.md'), ['# SDD ledger — plan: docs/lamp-plan.md', ...said.map((s) => `Task 1: ${s}`), ''].join('\n'));
+  writeFileSync(join(other, '.superpowers/sdd/lost-plan/progress.md'), '# SDD ledger — plan: docs/lamp-plan.md\n');
+  const { tasks, source } = await superpowersAdapter().read(ctx(other));
+  return [tasks.find((t) => t.title.startsWith('Task 1')).done, source.skipped];
+}
+
+test('any later line about a task opens it again, and is counted when its form is not known', async () => {
+  for (const [i, said] of ['reopened, tests fail', 'BLOCKED: x', 'in progress', 'not complete after all', 'review found 2 issues', 'Complete'].entries()) {
+    assert.deepEqual(await ledger(`later-${i}`, CLEAN, said), [false, 1], said);
+  }
+  assert.deepEqual(await ledger('fix', CLEAN, 'fix round 1/5 (0 addressed, 1 open)'), [false, 0]);
+  assert.deepEqual(await ledger('again', CLEAN, 'in progress', CLEAN), [true, 1]);
+});
+
+test('only the two known complete lines are believed', async () => {
+  for (const [i, said] of ['complete', 'complete (x)', 'complete (', 'complete (with 3 failing tests, not reviewed)', 'complete (commits aaaaaaa..bbbbbbb, review not clean)', 'complete (commits aaaaaaa..bbbbbbb, tests: npm test)', 'complete (commits aaaaaaa..bbbbbbb, review clean) except the paint', `${CLEAN.slice(0, -1)}`].entries()) {
+    assert.deepEqual(await ledger(`form-${i}`, said), [false, 1], said);
+  }
+  assert.deepEqual(await ledger('clean', CLEAN), [true, 0]);
+  assert.deepEqual(await ledger('parked', 'complete (commits aaaaaaa..bbbbbbb, 2 parked)'), [true, 0]);
+});
+
+test('notes of the ledger about a complete task leave it complete', async () => {
+  assert.deepEqual(await ledger('notes', CLEAN, 'minor (deferred): a name is long', 'Ruling: the lamp is green — as asked', 'parked — a name — Ruling: it stands'), [true, 0]);
+});
+
+test('a list item is a line of the ledger too', async () => {
+  const other = copy('superpowers/good', 'bullets');
+  writeFileSync(join(other, '.superpowers/sdd/lamp-plan/progress.md'), `# SDD ledger — plan: docs/lamp-plan.md\nTask 1: ${CLEAN}\n- Task 1: reopened\n`);
+  const { tasks } = await superpowersAdapter().read(ctx(other));
+  assert.equal(tasks.find((t) => t.title.startsWith('Task 1: Light')).done, false);
 });
