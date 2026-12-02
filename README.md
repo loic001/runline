@@ -14,6 +14,7 @@ runline --demo   with invented data
 runline --json   the state, printed once
 runline --read-only   no answers from the page, nothing written
 runline --hosts machines.json   the machines to show, see below
+runline --projects runline.projects.json   several projects
 ```
 
 The terminal prints an address with a token. Keep it to yourself: it opens the page as long as the command runs. The browser is opened with another address, which works once and for 20 seconds, because other users of the machine can read the arguments of a process. The page is below a random path, so the browser does not send its cookie to other ports of 127.0.0.1.
@@ -24,7 +25,7 @@ The terminal prints an address with a token. Keep it to yourself: it opens the p
 | --- | --- |
 | Claude Code | `~/.claude/projects`, the last 7 days, only agents that work in this folder or its worktrees, wherever they were started |
 | Git | commits, worktrees, number of changed files |
-| OpenSpec | `openspec/changes`, in every worktree |
+| OpenSpec | `openspec/changes`, in every worktree; when each box was ticked, from the history; `loop/lanes/*.md` for starts and blocks |
 | Superpowers | `.superpowers/sdd` |
 | Ralph loop | `.claude/ralph-loop.local.md`, `loop/` |
 | Your notes | `runline.needs.md`: each open list item waits for you; `runline.answers.md`: what you answered |
@@ -68,6 +69,29 @@ At the top of the page, a card per machine: its state, processor and memory used
 | unreachable | the last question got no answer: since when is said, the last state stays greyed, its agents are not said at work. Asked again twice as late each time, every 5 minutes at most |
 
 Memory available is `MemAvailable` on Linux and the free percentage of `memory_pressure` on macOS. Processes are counted from `ps`; no command line is kept. Plans are the same wherever they are read: a task ticked on any machine counts once, and says where. The log of an agent of another machine stays there: open runline there to read it.
+
+## Projects
+
+Without anything more, runline reads the folder it runs in. To see several projects in one page, write `runline.projects.json` in that folder, or give a file with `--projects`:
+
+```json
+{
+  "stores": "all",
+  "projects": [
+    { "id": "crm", "code": ["~/projects/crm-app"] },
+    { "id": "runline", "path": "~/projects/runline" }
+  ],
+  "people": ["JB"]
+}
+```
+
+A project is an OpenSpec store, as `openspec store list --json` gives them (`"stores": "all"`, or a list of names), or a folder with `openspec/` (`path`). `code` adds the folders where its code lives: a store may hold the plans while the code is in other repositories. Every folder of a project is read by every source, and all that comes out carries the project. Without the `openspec` command, its registry file is read instead. A store that is not found is said in the terminal; the others are read.
+
+On the page, a row of buttons at the top: `All projects`, then each, with what is at work and what is open. Every view shows the chosen one, and the address keeps it (`#p=crm`), so a link opens the same project. Only the needs of `runline.needs.md` in the folder runline runs in can be answered. A folder belongs to one project: listed again in another, it is left out there and the page says so, so its agents are not shown twice. With other machines, copy the same `runline.projects.json` into the root of each (its `path` and `stores` read there): what they send then carries the project, and their agents count in its time to finish.
+
+## When the work ends
+
+Each plan says `2/5 · finishes around 18:40 (P90 21:10) · based on 23 tasks · medium`, and above the plans one line per project and one for all. Measured, never guessed: a finished task lasts from the first sign of the agent asked `Task 2.3 of <change>` to the commit that ticked its box. Tasks that wait for a person (named in their title, or blocked in their lane file) are listed apart and never in the estimate. A thousand draws of the measured durations on the agents at work now give P50 and P90. Under 3 durations: `not enough finished tasks yet`. The whole method: `docs/estimates.md`.
 
 ## States
 

@@ -11,6 +11,7 @@ export const HELP = `runline: see where your coding agents are.
     --hosts <file>     the machines to show (by default runline.hosts.json here, if any)
     --root <folder>    read this folder instead of the current one
     --json --metrics   print what a hub reads of this machine: its load and its sources
+    --projects <file>  the projects to read (by default runline.projects.json here)
     --help, --version
 
 It reads, and answers on this machine only. It writes one file,
@@ -30,14 +31,15 @@ export function readArgs(args) {
       hosts: { type: 'string' },
       root: { type: 'string' },
       metrics: { type: 'boolean', default: false },
+      projects: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', default: false },
     },
   });
-  const { 'no-open': closed, 'read-only': readOnly, port, hosts = null, root = null, ...flags } = values;
+  const { 'no-open': closed, 'read-only': readOnly, port, hosts = null, root = null, projects = null, ...flags } = values;
   if (flags.metrics && !flags.json) throw new Error('--metrics goes with --json');
-  if (hosts === '' || root === '') throw new Error(`${hosts === '' ? '--hosts' : '--root'} needs a path`);
-  return { ...flags, open: !closed, port: port === undefined ? null : readPort(port), readOnly, hosts, root };
+  for (const [name, value] of [['--hosts', hosts], ['--root', root], ['--projects', projects]]) if (value === '') throw new Error(`${name} needs a path`);
+  return { ...flags, open: !closed, port: port === undefined ? null : readPort(port), readOnly, hosts, root, projects };
 }
 
 function readPort(text) {

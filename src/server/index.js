@@ -23,11 +23,11 @@ const HEADERS = {
  * Gives `{ address, invite, port, close }`. `address` holds the token; `invite()` gives one that works once.
  * `readOnly`: no answer can be written, and the page shows no form.
  */
-export async function serve({ adapters, ctx, title, files, port, anyPort = false, beat, readOnly = false, ...pace }) {
+export async function serve({ adapters, ctx, title, files, port, anyPort = false, beat, readOnly = false, projects = null, ...pace }) {
   const board = createBoard(adapters, ctx, pace); // pace may carry `fleet`, the machines
   const answers = readOnly ? null : createAnswers({ root: ctx.root, now: ctx.now });
   const detail = createDetail(board, adapters, ctx);
-  const stream = createStream(board, { now: ctx.now, title, beat });
+  const stream = createStream(board, { now: ctx.now, title, projects, beat });
   const token = newToken();
   let guard;
 

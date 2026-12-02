@@ -15,11 +15,12 @@ const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const env = (home) => ({ PATH: process.env.PATH, HOME: home, USERPROFILE: home });
 
 test('options', () => {
-  const plain = { demo: false, json: false, metrics: false, open: true, port: null, readOnly: false, hosts: null, root: null, help: false, version: false };
+  const plain = { demo: false, json: false, metrics: false, open: true, port: null, readOnly: false, hosts: null, root: null, projects: null, help: false, version: false };
   assert.deepEqual(readArgs([]), plain);
   assert.deepEqual(readArgs(['--demo', '--port', '5000', '--no-open']), { ...plain, demo: true, port: 5000, open: false });
   assert.deepEqual(readArgs(['--json', '--port=0']), { ...plain, json: true, port: 0 });
   assert.deepEqual(readArgs(['--read-only']), { ...plain, readOnly: true });
+  assert.deepEqual(readArgs(['--projects', 'runline.projects.json']), { ...plain, projects: 'runline.projects.json' });
   assert.deepEqual([readArgs(['--help']).help, readArgs(['-h']).help, readArgs(['--version']).version], [true, true, true]);
 });
 
@@ -77,6 +78,19 @@ test('machines: options, and what a hub reads of this one', (t) => {
   for (const key of ['hostname', 'cores', 'load', 'ram', 'disk', 'uptime', 'readAt']) assert.ok(answer.metrics[key] !== null && answer.metrics[key] !== undefined, key);
   assert.deepEqual(answer.snapshots.find((x) => x.source.id === 'needs').needs.map((n) => n.title), ['Choose a colour']);
   assert.equal(got.stdout.trim().split('\n').length, 1);
+});
+
+test('machines and projects: --projects with --hosts, and a hub reads the projects of the other machine', (t) => {
+  assert.deepEqual(readArgs(['--hosts', 'h.json', '--projects', 'p.json']), { ...readArgs([]), hosts: 'h.json', projects: 'p.json' });
+  assert.throws(() => readArgs(['--projects=']), /--projects needs a path/);
+  const { folder, home } = workplace(t);
+  const root = folder('work');
+  writeFileSync(join(root, 'runline.needs.md'), '- [ ] Choose a colour\n');
+  writeFileSync(join(root, 'runline.projects.json'), '{"projects":[{"id":"harbour","path":"."}]}');
+  const got = spawnSync(process.execPath, [BIN, '--json', '--metrics', '--root', root], { cwd: home, env: env(home), encoding: 'utf8', timeout: 20_000 });
+  assert.deepEqual([got.status, got.stderr], [0, '']);
+  const needs = JSON.parse(got.stdout).snapshots.find((x) => x.source.id === 'needs');
+  assert.deepEqual([needs.source.project, needs.needs.map((n) => [n.title, n.project])], ['harbour', [['Choose a colour', 'harbour']]]);
 });
 
 test('a hosts file that cannot be read stops runline with its reason, before any server', (t) => {

@@ -5,6 +5,7 @@ import { readSource } from '../adapter.js';
 import * as data from './data.js';
 import { createFleet } from '../hosts/fleet.js';
 import { joinMachines } from '../hosts/join.js';
+import { withProject } from '../projects/adapters.js';
 
 const MINUTE = 60_000;
 const ENTRY_EVERY = 3 * MINUTE;
@@ -61,9 +62,12 @@ export function demoAdapters(start) {
   const P = 'demo-plans';
   const readPlans = () => ({
     plans: data.plans.map(([id, title]) => ({ id: `${P}:${id}`, title })),
-    tasks: data.plans.flatMap(([plan, , tasks]) => tasks.flatMap(([id, title, doneIn, openIn]) => [
+    tasks: data.plans.flatMap(([plan, , tasks]) => tasks.flatMap(([id, title, doneIn, openIn, more = {}]) => [
       ...doneIn.map((place) => [place, true]), ...openIn.map((place) => [place, false]),
-    ].map(([place, done]) => ({ id: `${P}:${plan}:${id}`, planId: `${P}:${plan}`, title, done, place })))),
+    ].map(([place, done]) => ({
+      id: `${P}:${plan}:${id}`, planId: `${P}:${plan}`, title, done, place,
+      ...(done && more.ticked && { tickedAt: at(more.ticked) }), ...(more.began && { laneAt: at(more.began) }), ...(more.blocked && { blocked: more.blocked }),
+    })))),
   });
 
   const readEvents = () => ({
@@ -78,6 +82,11 @@ export function demoAdapters(start) {
     adapter('demo-notes', 'Notes', () => { throw new Error('the notes file is not readable'); }),
   ];
 }
+
+/** The demo as two projects: the agents and plans in harbour, the commits in ferry. */
+export const DEMO_PROJECTS = { list: [{ id: 'harbour', label: 'harbour' }, { id: 'ferry', label: 'ferry' }], people: [] };
+const demoProjectOf = (adapterId) => ({ 'demo-git': 'ferry', 'demo-notes': null })[adapterId] ?? 'harbour';
+export const demoProjectAdapters = (start) => demoAdapters(start).map((a) => withProject(a, demoProjectOf(a.id)));
 
 function evidence(end, at) {
   if (typeof end === 'object') return { kind: 'stopped', at, cause: end.stopped };
@@ -110,9 +119,10 @@ export async function demoState(start, now = start) {
 /**
  * Invented machines for the demo: this one (the agents above), forge over ssh with
  * agents of its own and a task ticked there, and a VPS that does not answer.
- * The real fleet runs, with a fake reading and a fake ssh.
+ * The real fleet runs, with a fake reading and a fake ssh. `projects`: forge tells
+ * the project of what it sends, as a runline reading runline.projects.json there does.
  */
-export function demoFleet(start, now = Date.now) {
+export function demoFleet(start, now = Date.now, { projects = false } = {}) {
   const hosts = [
     { name: 'mac', local: true },
     { name: 'forge', local: false, ssh: 'demo@forge', root: '/srv/harbour', runline: '/srv/runline/bin/runline.js', node: 'node', every: 15 },
@@ -148,11 +158,16 @@ export function demoFleet(start, now = Date.now) {
     },
     { schema: SCHEMA, source: { id: 'demo-plans', label: 'Plans', status: 'ok', readAt: now }, plans: [{ id: 'demo-plans:tide-tables', title: 'Tide tables', place: 'main' }], tasks: [{ id: 'demo-plans:tide-tables:1.3', planId: 'demo-plans:tide-tables', title: 'Tide curve', done: true, place: 'main' }] },
   ];
+  const stamp = (snapshot) => {
+    const project = demoProjectOf(snapshot.source.id);
+    if (!projects || !project) return snapshot;
+    return Object.fromEntries(Object.entries(snapshot).map(([k, v]) => [k, k === 'source' ? { ...v, project } : Array.isArray(v) ? v.map((e) => ({ ...e, project })) : v]));
+  };
   const ask = async (host, { now }) => {
     const t = now();
     if (host.name !== 'forge') throw new Error('ssh failed: connect to host vps-1 port 22: Operation timed out');
     const load = wave(t, 30_000, 3, 9);
-    return { sentAt: t, gotAt: t, snapshots: forge(t), metrics: metrics(t, { hostname: 'forge', os: 'Linux 6.8.0', cores: 16, load, cpu: load / 17, ram: 64, free: wave(t, 45_000, 30, 44), disk: 2000, claude: 3, tests: 6 }) };
+    return { sentAt: t, gotAt: t, snapshots: forge(t).map(stamp), metrics: metrics(t, { hostname: 'forge', os: 'Linux 6.8.0', cores: 16, load, cpu: load / 17, ram: 64, free: wave(t, 45_000, 30, 44), disk: 2000, claude: 3, tests: 6 }) };
   };
   return createFleet({ hosts, root: '/', read, ask, now, localEvery: 2000 });
 }

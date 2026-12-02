@@ -82,13 +82,21 @@ const JOIN = {
     return { ...plan, places: unique([first, ...rest].map((p) => p.place)) };
   },
   tasks: (all, skip) => {
-    const { place, done, ...task } = all[0];
+    const { place, done, tickedAt, laneAt, blocked, ...task } = all[0];
     // The same number under another title is another task: its tick is not believed, and counted.
     const told = all.filter((t) => sameWords(t.title, task.title));
     skip(all.filter((t) => t.done && !told.includes(t)).length);
     const open = told.filter((t) => !t.done).map((t) => t.place);
     const ticked = told.filter((t) => t.done && !open.includes(t.place)).map((t) => t.place);
-    return { ...task, done: ticked.length > 0, doneIn: unique(ticked), openIn: unique(open) };
+    // For the estimates: the first tick of a place where it is done, the first start, a block.
+    const first = (list) => (list.length ? Math.min(...list) : undefined);
+    const timing = {
+      tickedAt: first(told.filter((t) => t.done && ticked.includes(t.place)).map((t) => t.tickedAt).filter(Number.isFinite)),
+      laneAt: first(told.map((t) => t.laneAt).filter(Number.isFinite)),
+      blocked: told.find((t) => t.blocked)?.blocked,
+    };
+    const known = Object.fromEntries(Object.entries(timing).filter(([, v]) => v !== undefined));
+    return { ...task, ...known, done: ticked.length > 0, doneIn: unique(ticked), openIn: unique(open) };
   },
   attempts: (told) => told.reduce((a, b) => ({
     ...a,

@@ -22,6 +22,8 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 - Whatever the schema refuses is counted in `source.skipped` and takes the green away from what it belonged to.
 - A run carries its `outcome`: `completed`, `killed`, `failed`, or null when it is not known. A phase is done when the run ended as `completed` and all its agents are done. Without that, a phase whose agents are all done is `idle`, shown as "done so far". A later phase that began says nothing: steps loop.
 - A task ticked in one worktree under the same title is done and counts once; `doneIn` and `openIn` say where. A tick under another title is not believed, and counted in `skipped`.
+- A task may carry `tickedAt` (the commit that ticked it), `laneAt` (a start written in a lane file) and `blocked` (why its lane file says it is blocked). Joined across worktrees: the first tick of a place where it is done, the first start, the first block. They are left out when not known, and feed the estimates (`docs/estimates.md`, `forecast(state)` of `src/core/eta.js`).
+- Every entry and every source may carry `project`, a name of 1 to 24 lower case letters, digits and dashes. It is left out when runline reads one folder: that state is the same as before projects.
 
 ## Adapter
 
@@ -44,9 +46,9 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 
 | Adapter | Reads | Says |
 | --- | --- | --- |
-| openspec | `openspec/changes/*/tasks.md` of every worktree, and `openspec list --json` when installed and a file changed | Plans and tasks. When the two counts differ, the plan keeps an open task that says so. |
+| openspec | `openspec/changes/*/tasks.md` of every worktree, and `openspec list --json` when installed and a file changed; `git log --branches -p -U0 -- openspec/changes` when a head moved; `loop/lanes/*.md` of every worktree | Plans and tasks. When the two counts differ, the plan keeps an open task that says so. `tickedAt`, `laneAt`, `blocked` on tasks. |
 | git | the last 40 commits of all branches, the status of the 20 worktrees with the last commits | Events `commit` and `worktree`. |
-| claude | `~/.claude/projects` of the last 7 days: workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. An agent is of this folder when it works in it or in one of its worktrees (`claude/work.js`: files written, folders gone to, then where it was started). Under a run that ended nobody is at work: who has no end there is cut, or unknown when a line of the journal is not understood. The name Claude gives to a folder is shared by several, so it counts only when no agent of the group tells where it works. A run that lost agents this way has no outcome. |
+| claude | `~/.claude/projects` of the last 7 days (an agent asked `Task 2.3 of <change>` gets `taskId` `openspec:<change>:2.3`): workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. An agent is of this folder when it works in it or in one of its worktrees (`claude/work.js`: files written, folders gone to, then where it was started). Under a run that ended nobody is at work: who has no end there is cut, or unknown when a line of the journal is not understood. The name Claude gives to a folder is shared by several, so it counts only when no agent of the group tells where it works. A run that lost agents this way has no outcome. |
 | superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. A plan is known by its folder, its file and its title. A task is done when its last line is one of the two complete lines of the tool. |
 | ralph | `.claude/ralph-loop.local.md`, `loop/BLOCKED.md`, `loop/PROGRESS.md` | One agent per loop, needs, activity. |
 | needs | `runline.needs.md`, and `runline.answers.md` beside it | Needs: each list item not ticked, or a heading with a text. Lines `? A \| B \| C` below it give its `choices`. `rank` is its place in the file. `question` is a hash of the title, the detail and the choices as shown, and of the place of the need among the needs that say exactly the same and of their number. `answer` is `{ text, at }`, the last block of its `question` in `runline.answers.md`, or null: an answer never passes to another question that took its id. A block that misses a field is counted in `skipped`. |
@@ -65,7 +67,7 @@ Check yours with `runline/testing` and load it with `start()` from `runline/star
 
 - `runline.hosts.json` in the root, or `--hosts <file>`: a list of `{ name, local }` or `{ name, ssh, root, runline, node?, every? }` (`config.js`). Unknown fields are refused. Without a file: this machine alone, named by its hostname.
 - Another machine is read with `ssh -o BatchMode=yes -o ConnectTimeout=8 -- <ssh> <node> <runline> --json --metrics --root <root>`, spawned with an argument list (`ssh.js`). Cut after 25 s and 64 MB. A failure gives words for the page: the first line of what ssh or runline wrote there, redacted.
-- `runline --json --metrics [--root <folder>]` prints one line: `{ schema, kind: 'machine', now, metrics, snapshots }`, the snapshots of its adapters as read, redacted. It never reads a hosts file.
+- `runline --json --metrics [--root <folder>]` prints one line: `{ schema, kind: 'machine', now, metrics, snapshots }`, the snapshots of its adapters as read, redacted. It never reads a hosts file. It reads `runline.projects.json` of its root as the page does, so what it sends carries its project, and ids and `taskId` are those of the hub when the project has the same id there.
 - Metrics (`readMetrics` takes any input and keeps what is valid): `hostname`, `os`, `cores`, `load` (1, 5, 15 min), `cpu` (0 to 1, between two readings), `ram { total, available, pressure }` (`normal`, `warn`, `critical`: macOS level, Linux PSI some avg10 at 5 and 20), `swap { total, used }`, `disk { total, available }` of the root's volume, `processes { claude, tests }`, `uptime` in seconds, `readAt`.
 - `machineLook({ reachable, metrics })` gives `{ look, why }`: `saturated` and `busy` from `LIMITS`, `ok`, `unreachable`, or `reading` before the first answer. `nextMachine(machines)` gives `{ name, why }`: among machines that answer and are not saturated, the most `headroom` (the scarcer of `1 - loadPerCore / 1.5` and `(ramFree - 0.10) / 0.90`), then more free cores, then the name; `name: null` when none.
 - The fleet (`fleet.js`) reads this machine every 5 s and the others every `every` s, only while a page is open; after a failure twice as late each time, 5 minutes at most. It keeps the last 60 samples `{ readAt, cpu, ram, load }` of each.
@@ -73,9 +75,15 @@ Check yours with `runline/testing` and load it with `start()` from `runline/star
 - The state carries `machines`: `{ id, name, rank, local, ssh, look, why, reachable, downSince, error, failures, lastReadAt, nextAt, skew, metrics, history }`, in the order of the file (`rank`). `diff` and `patch` treat it as the other lists.
 - `/api/attempts/:id/activity` of an agent of another machine gives `{ available: false, machine }`.
 
+## Projects
+
+`src/projects/`. `readProjects` reads `runline.projects.json` (or `--projects`), `listStores` asks `openspec store list --json` (`execFile`, its arguments, 10 s, no telemetry) and else reads `stores/registry.yaml` of the command. `projectSources` makes one set of adapters per folder of each project, and joins what one kind of adapter gives in all the folders of a project into one source `<adapter>-<project>`: its ids begin with it (`openspec-crm:maps:1.2`), links between adapters too (`taskId`), every entry and the source carry `project`. Runs, agents, attempts, needs and events told by two folders are kept once. A folder that cannot be read is counted in `skipped`; when none can, the source is in error. `activity` and `entry` go to the folder that knows the attempt, with its own id. The needs of the folder runline runs in stay the source `needs`, so that answers work as before.
+
+The page filters every list by `project` (`src/web/model/projects.js`); an attempt and an interruption follow their agent.
+
 ## The server
 
-`runline [--demo] [--port n] [--no-open] [--json] [--read-only] [--hosts file] [--root folder]`. 127.0.0.1 only, port 4180, or any free one when it is taken and `--port` is not given. `serve()` in `src/server/index.js`.
+`runline [--demo] [--port n] [--no-open] [--json] [--read-only] [--hosts file] [--projects file] [--root folder]`. 127.0.0.1 only, port 4180, or any free one when it is taken and `--port` is not given. `serve()` in `src/server/index.js`.
 
 The address in the terminal, `/?token=...`, gives a cookie and goes to `/`. The browser is opened with another one, `/?once=...`, which works once and for 20 seconds, because arguments of a process can be read by other users. The cookie is a third value. Every other request needs the cookie, the exact host `127.0.0.1:port`, no foreign `Origin` or `Sec-Fetch-Site`, GET, no body. Refusals: 400, 401, 403, 405 in plain text. The one exception is `POST /api/answer`, below.
 
@@ -125,7 +133,7 @@ The last block of a question is its answer; older ones stay. A block without `qu
 
 Events of the stream:
 
-- `state`: `{ schema, rev, pending, title, state }` (`title`: the name of the folder), first, and again after each reconnection. `pending`: ids of the sources not read yet.
+- `state`: `{ schema, rev, pending, title, projects?, state }` (`title`: the name of the folder), first, and again after each reconnection. `pending`: ids of the sources not read yet. `projects`: `{ list: [{ id, label }], people }` when several projects are read.
 - `change`: `{ schema, rev, pending, change }`, for `patch(state, change)`. `rev` goes up by one.
 - `beat`: `{ schema, now }`, every 10 seconds. Without any event for 25 seconds, say that the reading stopped.
 
@@ -142,7 +150,7 @@ The policy of the page (CSP): own files only, no inline script or style, no `sty
 - An empty list is stated as a fact only when every source was read.
 - `Stopped, not resumed`: agents whose last attempt is cut, partial, blocked, or silent for more than an hour. An earlier cut is drawn paler.
 - Only what opens from the timeline moves the page. Counts in the legend are of the period, then of all.
-- The address keeps `agent`, `attempt`, `plan`, `machine` (open in the drawer), `q`, `show`, `run`, `only` (the machine filter), `span`, `end` after `#`.
 - Machines: a strip of cards when the state has machines, chips and the machine filter only when there are several. Agents of two machines never share a lane. The name of a machine finds its agents in the search when there are several.
+- The address keeps `p` (the project), `agent`, `attempt`, `plan`, `machine` (open in the drawer), `q`, `show`, `run`, `only` (the machine filter), `span`, `end` after `#`.
 - A need of `runline.needs.md` has a form when the page got a token: a radio per choice, `In my words` with a field (or the field alone without choices), Apply. Writing in the field picks `In my words`. Enter in the field applies. Esc in it leaves it. A live line says `Saving…`, `Saved in runline.answers.md: …` or `Not saved: <why>`. `answered: <text> at <time>` shows the newest of the file and of what this page just sent for the same question. When the stream is late or lost, the form stays with what is written in it and the focus; its line says `Not connected, your answer is kept.` and Apply still tries. Needs of agents have no form: their answer would reach nobody. Needs without a time keep the order of their file.
 - `test/web/page.test.js` drives a real Chrome (`CHROME_PATH`, or the usual places) and is skipped without one.

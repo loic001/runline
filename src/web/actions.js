@@ -89,6 +89,15 @@ export function createActions({ store, detail, model, dom }) {
     /** A click made with the keyboard moves the focus into the drawer. */
     select: (agentId, attemptId, event, { show = false } = {}) => open(agentId, attemptId, { event, show }),
     selectPlan: (planId, event) => openOther({ plan: planId }, event),
+    /** Every view shows one project, or all of them (null). What is open elsewhere closes. */
+    project(project) {
+      const { plan, agent } = store.get();
+      const { state } = store.get().known;
+      const outside = (list, id) => project && id && list?.find((x) => x.id === id)?.project !== project;
+      if (outside(state?.plans, plan) || outside(state?.agents, agent)) act.close();
+      set({ project, filter: { ...store.get().filter, run: null } });
+      return true;
+    },
     selectMarks: (marks, event) => openOther({ marks }, event),
     openMachine: (name, event) => openOther({ machine: name }, event),
     /** All machines, then each one in turn. */

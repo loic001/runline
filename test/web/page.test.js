@@ -6,7 +6,8 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { needsAdapter } from '../../src/adapters/needs.js';
-import { demoAdapters, demoFleet } from '../../src/demo/index.js';
+import { DEMO_PROJECTS, demoAdapters, demoFleet, demoProjectAdapters } from '../../src/demo/index.js';
+import { withProject } from '../../src/projects/adapters.js';
 import { loadFiles } from '../../src/server/files.js';
 import { serve } from '../../src/server/index.js';
 import { chrome, chromePath } from './chrome.js';
@@ -21,8 +22,8 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   t.after(() => browser.close());
   const opened = []; // also closed when a step fails
   t.afterEach(async () => { for (const done of opened.splice(0)) await done(); });
-  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', root = '/', readOnly = false, fleet = null, before = null, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
-    const server = await serve({ adapters, ctx: { root, home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500, readOnly, fleet });
+  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', root = '/', readOnly = false, fleet = null, projects = null, before = null, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
+    const server = await serve({ adapters, ctx: { root, home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500, readOnly, fleet, projects });
     const page = await browser.page(options);
     opened.push(async () => { await page.close(); await server.close(); });
     if (before) await page.on('Page.addScriptToEvaluateOnNewDocument', { source: before });
@@ -365,6 +366,51 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     await page.until("!document.body.classList.contains('stale')");
     assert.equal(await page.run("document.querySelector('.answer-words') === field && document.activeElement === field && field.value"), 'Blue, later');
     assert.equal(await page.run("document.querySelector('input[value=\"own\"]').checked"), true);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('projects: a switcher reached by keyboard filters every view, the address keeps it, plans tell their finish', async () => {
+    const adapters = demoAdapters(Date.now()).map((a) => withProject(a, a.id === 'demo-git' ? 'ferry' : a.id === 'demo-notes' ? null : 'harbour'));
+    const projects = { list: [{ id: 'harbour', label: 'harbour' }, { id: 'ferry', label: 'ferry' }], people: [] };
+    const { page } = await open({}, { adapters, projects });
+    const pressed = "[...document.querySelectorAll('.project')].map((b) => b.getAttribute('aria-pressed') + ' ' + b.querySelector('b').textContent).join(', ')";
+    assert.equal(await page.run(pressed), 'true All projects, false harbour, false ferry');
+    assert.match(await page.run("document.querySelector('.project').innerText"), /at work · \d+ open/);
+    assert.match(await page.run("document.querySelector('.plans').innerText"), /Tide tables\s+2\/5\s+finishes around \d\d:\d\d \(P90 \d\d:\d\d\) · based on 5 tasks · low\s+1 waits for a person/);
+    assert.match(await page.run("document.querySelector('.finish').innerText"), /All projects[\s\S]*harbour/);
+    await page.run("document.querySelectorAll('.project')[2].focus()");
+    await page.key('Enter');
+    await page.until("location.hash.includes('p=ferry') && document.querySelectorAll('.bar').length === 0");
+    assert.equal(await page.run(pressed), 'false All projects, false harbour, true ferry');
+    assert.equal(await page.run("document.querySelector('.plans')"), null);
+    await page.run('location.reload()');
+    await page.until("document.readyState === 'complete' && document.querySelectorAll('.project').length === 3 && document.querySelectorAll('.project')[2].getAttribute('aria-pressed') === 'true'");
+    await page.run("document.querySelectorAll('.project')[1].focus()");
+    await page.key(' ');
+    await page.until("location.hash.includes('p=harbour') && document.querySelectorAll('.bar').length > 10");
+    await page.click('.how summary');
+    assert.match(await page.until("document.querySelector('.how[open]')?.innerText"), /95th percentile/);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('machines and projects together: cards and switcher, the address keeps project, filter and open machine', async () => {
+    const ready = "document.querySelectorAll('.card').length === 3 && !document.querySelector('.card.reading') && document.querySelectorAll('.project').length === 3 && document.querySelectorAll('.bar').length > 10";
+    const { page } = await open({}, { adapters: demoProjectAdapters(Date.now()), projects: DEMO_PROJECTS, fleet: demoFleet(Date.now(), Date.now, { projects: true }), ready });
+    assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'forge')"));
+    await page.run("document.querySelectorAll('.project')[1].focus()");
+    await page.key('Enter');
+    await page.until("location.hash.includes('p=harbour')");
+    // forge tells its project: its agents stay in harbour, and count in its finish.
+    assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'forge')"));
+    assert.match(await page.run("document.querySelector('.finish').innerText"), /harbour/);
+    await page.run('document.activeElement.blur()');
+    await page.key('m');
+    await page.key('m');
+    await page.until("location.hash.includes('only=forge') && location.hash.includes('p=harbour') && document.querySelectorAll('.bar').length === 3");
+    await clickOn(page, "document.querySelectorAll('.card-open')[1]");
+    await page.until("location.hash.includes('machine=forge')");
+    await page.run('location.reload()');
+    await page.until("document.readyState === 'complete' && document.querySelectorAll('.project')[1]?.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('.card.only').length === 1 && document.getElementById('drawer-title')?.textContent === 'forge'");
     assert.deepEqual(page.problems, []);
   });
 

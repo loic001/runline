@@ -4,11 +4,13 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileInfo, folders, readText } from './lib/files.js';
+import { fileInfo, files, folders, readText } from './lib/files.js';
+import { parseLane } from './lib/lanes.js';
 import { places } from './lib/places.js';
 import { run } from './lib/run.js';
 import { inTurns, orElse, snapshot } from './lib/snapshot.js';
 import { parseTasks } from './lib/tasks.js';
+import { readTicks, tickKey } from './lib/ticks.js';
 import { clean, opaque } from './lib/text.js';
 
 /** The command unpacks files in a data folder: it gets one that is thrown away. */
@@ -24,10 +26,59 @@ async function openspecList({ root, signal }) {
 const isCount = (v) => Number.isInteger(v) && v >= 0;
 const isListed = (c) => typeof c?.name === 'string' && isCount(c.completedTasks) && isCount(c.totalTasks);
 
-export function openspecAdapter({ list = openspecList } = {}) {
+/** The lane files of one place, `loop/lanes/*.md`; what cannot be read is left. */
+async function laneTexts(ctx, path) {
+  const folder = join(path, 'loop', 'lanes');
+  const names = await orElse(ctx.signal, () => files(folder), () => []);
+  return inTurns(names.filter((name) => name.endsWith('.md')), (name) => orElse(ctx.signal, () => readText(join(folder, name), 512 * 1024), () => null));
+}
+
+/** `{ starts, blocked }` of every lane file, each by `change\0id`. A line whose change cannot be told is left. */
+function lanesOf(texts, changes) {
+  const names = [...new Set(changes.map((c) => c.name))];
+  const ids = Map.groupBy(changes.flatMap((c) => c.tasks.map((t) => [c.name, t.id])), ([, id]) => id);
+  const starts = new Map();
+  const blocked = new Map();
+  for (const text of texts.filter(Boolean)) {
+    const said = parseLane(text, names);
+    const keyOf = ({ change, id }) => {
+      const owners = [...new Set((ids.get(id) ?? []).map(([name]) => name))];
+      const name = change ?? (owners.length === 1 ? owners[0] : null);
+      return name && `${name}\0${id}`;
+    };
+    for (const s of said.starts) {
+      const key = keyOf(s);
+      if (key && !(starts.get(key) <= s.at)) starts.set(key, s.at);
+    }
+    for (const b of said.blocked) {
+      const key = keyOf(b);
+      if (key && !blocked.has(key)) blocked.set(key, b.text);
+    }
+  }
+  return { starts, blocked };
+}
+
+export function openspecAdapter({ list = openspecList, ticks = readTicks } = {}) {
   const self = { id: 'openspec', label: 'OpenSpec' };
   const changesIn = (path) => join(path, 'openspec', 'changes');
   let last = {}; // the last answer of the command, kept until a file changes
+  let ticked = {}; // the ticks of the history, kept until a head moves
+
+  async function tickTimes(ctx, all) {
+    const mark = JSON.stringify([ctx.root, all.map((p) => p.head ?? null)]);
+    if (!all.some((p) => p.head)) return null; // not a repository
+    if (ticked.mark !== mark) {
+      let answer = null;
+      try {
+        answer = await ticks(ctx);
+      } catch {
+        ctx.signal?.throwIfAborted();
+        answer = undefined;
+      }
+      ticked = { mark, answer };
+    }
+    return ticked.answer; // null: no history; undefined: it could not be read
+  }
 
   async function listed(ctx, names) {
     const infos = await Promise.all(names.map((name) => orElse(ctx.signal, () => fileInfo(join(changesIn(ctx.root), name, 'tasks.md')), () => null)));
@@ -72,6 +123,10 @@ export function openspecAdapter({ list = openspecList } = {}) {
       skipped += closed.length;
       const known = await listed(ctx, here.map((c) => c.name));
       if (known === undefined) unread();
+      const history = await tickTimes(ctx, all);
+      if (history === undefined) unread();
+      skipped += history?.skipped ?? 0;
+      const lanes = lanesOf((await inTurns(all, (p) => laneTexts(ctx, p.path))).flat(), [...here, ...others]);
 
       const plans = [];
       const tasks = [];
@@ -84,7 +139,16 @@ export function openspecAdapter({ list = openspecList } = {}) {
         if (!change.shut && told && (told.totalTasks !== change.tasks.length || told.completedTasks !== done)) gaps.push({ id: 'not-read', title: `OpenSpec counts ${told.completedTasks} of ${told.totalTasks} done`, done: false });
         if (gaps.length || (change.odd && !told && here.includes(change))) unread();
         plans.push({ id: planId, title: clean(change.name), place: change.place });
-        for (const t of [...change.tasks, ...gaps, ...closed]) tasks.push({ id: `${planId}:${t.id}`, planId, title: clean(t.title) ?? t.id, done: t.done, place: change.place });
+        for (const t of [...change.tasks, ...gaps, ...closed]) {
+          const task = { id: `${planId}:${t.id}`, planId, title: clean(t.title) ?? t.id, done: t.done, place: change.place };
+          const tickedAt = t.done ? history?.ticks.get(tickKey(change.name, t.title)) : undefined;
+          const laneAt = lanes.starts.get(`${change.name}\0${t.id}`);
+          const blocked = lanes.blocked.get(`${change.name}\0${t.id}`);
+          if (tickedAt !== undefined) task.tickedAt = tickedAt;
+          if (laneAt !== undefined) task.laneAt = laneAt;
+          if (blocked) task.blocked = clean(blocked, 200) ?? 'blocked';
+          tasks.push(task);
+        }
       };
       for (const change of [...here, ...others]) add(change);
       return snapshot(self, ctx, skipped, { plans, tasks });

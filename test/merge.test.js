@@ -262,3 +262,15 @@ test('one attempt told twice keeps the latest sign, whatever the order, and all 
     assert.equal(go(snap('x', { agents: [agent('a')], attempts: [{ ...attempts[0], unread: 1 }, attempts[1]] })).agents[0].state, 'unknown');
   }
 });
+
+test('a task told by several worktrees keeps its first tick where it is done, its first start, a block; and its project', () => {
+  const plan = { id: 'y:p', title: 'P', project: 'crm' };
+  const task = (place, done, more) => ({ id: 'y:p:1', planId: 'y:p', title: '1 Draw', done, place, project: 'crm', ...more });
+  const state = go(snap('y', { plans: [plan], tasks: [task('a', true, { tickedAt: ago(5), laneAt: ago(40) }), task('b', true, { tickedAt: ago(9) }), task('c', false, { laneAt: ago(50), blocked: 'no key' })] }));
+  const [t] = state.tasks;
+  assert.deepEqual([t.tickedAt, t.laneAt, t.blocked, t.project, state.plans[0].project], [ago(9), ago(50), 'no key', 'crm', 'crm']);
+  // Not known: left out, as before projects.
+  const plain = go(snap('y', { plans: [{ id: 'y:p', title: 'P' }], tasks: [{ id: 'y:p:1', planId: 'y:p', title: 'T', done: false }] }));
+  assert.deepEqual(Object.keys(plain.tasks[0]).sort(), ['doneIn', 'done', 'id', 'openIn', 'planId', 'title'].sort());
+  assert.equal('project' in plain.plans[0], false);
+});

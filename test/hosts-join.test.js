@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { merge } from '../src/core/index.js';
+import { forecast } from '../src/core/eta.js';
 import { joinMachines } from '../src/hosts/join.js';
 
 const NOW = 1_800_000_000_000;
@@ -91,4 +92,18 @@ test('the snapshots of here are not changed in place', () => {
   joinMachines({ local: { name: 'mac', snapshots: local }, remotes: [forge()], now: NOW });
   assert.equal(local[0].plans[0].place, 'main');
   assert.equal(local[0].source.machine, undefined);
+});
+
+test('machines and projects: entries keep both, and the time to finish counts the agents of every machine', () => {
+  const inProject = (snapshot) => Object.fromEntries(Object.entries(snapshot).map(([k, v]) => [k, k === 'source' ? { ...v, project: 'pay' } : Array.isArray(v) ? v.map((e) => ({ ...e, project: 'pay' })) : v]));
+  const local = { name: 'mac', snapshots: [inProject(claude('mac agent')), inProject(openspec([false, false]))] };
+  const remote = { name: 'forge', snapshots: [inProject({ ...claude('forge agent'), agents: [{ id: 'claude:a1', label: 'forge agent', runId: 'claude:run1', taskId: 'openspec:pay:1.2' }] })], reachable: true, error: null };
+  const s = merge(joinMachines({ local, remotes: [remote], now: NOW }), { now: NOW });
+  assert.deepEqual(s.agents.map((a) => [a.id, a.project, s.sources.find((x) => a.id.startsWith(`${x.id}:`)).machine]).sort(), [
+    ['claude:a1', 'pay', 'mac'],
+    ['forge--claude:a1', 'pay', 'forge'],
+  ]);
+  const est = forecast(s, { now: NOW });
+  // One task at work on each machine: two lanes, for the plan, its project and all.
+  assert.deepEqual([est.plans.get('openspec:pay').lanes, est.projects.get('pay').lanes, est.all.lanes], [2, 2, 2]);
 });
