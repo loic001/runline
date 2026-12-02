@@ -176,3 +176,104 @@ test('what init writes names nothing real: only the folder, this machine, and th
   assert.deepEqual(all(/people: \[.*\]/g), ['people: [Ada, Linus]']);
   assert.deepEqual(all(/\/(?:srv|home|Users|opt)\/[\w./-]+/g), ['/srv/atlas']);
 });
+
+// Names that YAML reads as something else than the words they are.
+const HOSTILE = ['n', 'y', 'on', 'no', 'yes', 'off', 'null', 'true', 'false', '42', '2026', '0015', '0', '1e5', '0x1f', '0b101', '0o17', '2026-12-02', '1-2', '007-bond', 'nan', 'inf', 'a-b', 'x'];
+
+test('whatever the names found, what init writes is read back with the same values, and passes check', async (t) => {
+  const { folder } = workplace(t);
+  let rounds = 0;
+  for (const name of [...HOSTILE, '@scope/yes', '@on/off', 'Null', 'YES', '~', '-n', '1.0', '.5', '[x]', '{a: 1}', '"quoted"', "it's", 'a # b', 'a: b', '*star', '&and', '!bang', '%pct', '@at', '`tick`', '? q', '- dash', 'tab\tname', '  spaced  ']) {
+    const root = folder(`case-${rounds}`);
+    rounds += 1;
+    const changes = HOSTILE.filter((_, i) => (i + rounds) % 3 !== 0);
+    for (const change of [...changes, 'Not A Change', 'under_score']) {
+      mkdirSync(join(root, 'openspec/changes', change), { recursive: true });
+      writeFileSync(join(root, 'openspec/changes', change, 'tasks.md'), '- [ ] 1.1 Do it\n');
+    }
+    const spaces = ['@scope/pkg', 'packages/yes', 'packages/0015', 'packages/null', 'on', '42', '1e5', 'apps/2026-12-02', 'n', '-dash', 'with space'];
+    for (const space of spaces) {
+      mkdirSync(join(root, space), { recursive: true });
+      writeFileSync(join(root, space, 'package.json'), '{ "scripts": { "test": "node --test" } }');
+    }
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name, workspaces: spaces, scripts: { test: 'node --test' } }));
+    const machines = HOSTILE.filter((word) => /^[a-z][a-z0-9-]*$/.test(word)).slice(0, 12).map((word, i) => ({ name: word, ssh: ['10', '1e5', '0x1F', 'null', 'true', 'yes', '0b1', '2026-12-02', '1.5', '0015', 'dev@[fd7a:115c::1]', 'n'][i], root: ['/', '/srv/atlas', '/0015', '/null'][i % 4], runline: '/opt/runline.js', ...(i % 2 && { node: '/opt/node' }) }));
+    writeFileSync(join(root, 'runline.hosts.json'), JSON.stringify(machines));
+
+    const got = await init(root);
+    assert.deepEqual([got.code, got.err], [0, ''], name);
+    const work = readWork(text(root, 'work.yaml'));
+    assert.deepEqual(work.problems, [], `${name}\n${text(root, 'work.yaml')}`);
+    assert.match(work.work.project, /^[a-z][a-z0-9-]{0,23}$/);
+    assert.ok(got.out.includes(`project ${work.work.project},`));
+    assert.deepEqual(work.work.run.map((item) => item.change), [...changes].sort(), name);
+    assert.deepEqual(plain(work.work.tests.folders), Object.fromEntries(spaces.filter((space) => !/^-| /.test(space)).map((space) => [space, `npm test -w ${space}`])), name);
+    const fleet = readFleet(text(root, 'fleet.yaml'));
+    assert.deepEqual(fleet.problems, [], `${name}\n${text(root, 'fleet.yaml')}`);
+    assert.deepEqual(fleet.fleet.machines.map((m) => ({ name: m.name, ssh: m.ssh, root: m.root, runline: m.runline, ...(m.node !== 'node' && { node: m.node }) })), machines, name);
+    assert.equal((await run('check', root)).code, 0, `${name}: check accepts what init wrote`);
+  }
+  assert.ok(rounds > 40);
+  // the name of the folder, when there is no package.json
+  for (const name of ['yes', 'null', '42', 'on', 'n']) {
+    const root = folder(`named/${name}`);
+    await init(root);
+    assert.match(readWork(text(root, 'work.yaml')).problems.map((p) => p.key).join(), /^tests\.full$/, `${name}: all but the test command is read`);
+    assert.deepEqual(readFleet(text(root, 'fleet.yaml')).problems, []);
+  }
+});
+
+test('a word is written plainly only when it is read back as itself', async () => {
+  const { yamlWord, parseYaml } = await import('../../src/work/core/index.js');
+  assert.deepEqual(['atlas', 'npm test', 'integ/main', '/srv/atlas', 'dev@10.0.0.11', 'packages/db'].map((word) => yamlWord(word)), ['atlas', 'npm test', 'integ/main', '/srv/atlas', 'dev@10.0.0.11', 'packages/db']);
+  assert.deepEqual(['yes', '42', 'null', '@scope/pkg', '0015', 'a # b', '', ' a', 'a: b', '2026-12-02'].map((word) => yamlWord(word)), ['"yes"', '"42"', '"null"', '"@scope/pkg"', '"0015"', '"a # b"', '""', '" a"', '"a: b"', '"2026-12-02"']);
+  for (const word of [...HOSTILE, 'a"b\\c', "it's", 'x\ty', 'é—ü', '[a]', '{a}', 'a, b', '- a', '? a', '#a', '<<', 'true', '~', 'a:', ':a', '"', "'"]) {
+    const asValue = parseYaml(`k: ${yamlWord(word)}\n`);
+    assert.deepEqual([asValue.problems, asValue.root.entries[0].value.value], [[], word], word);
+    const asKey = parseYaml(`${yamlWord(word, { key: true })}: 1\n`);
+    assert.deepEqual([asKey.problems, asKey.root.entries[0].key], [[], word], `${word} as a key`);
+    const inList = parseYaml(`  - ${yamlWord(word)}\n`);
+    assert.deepEqual([inList.problems, inList.root.items[0].value], [[], word], `${word} in a list`);
+  }
+});
+
+test('the fleet file says in its first line that it holds addresses', async (t) => {
+  const root = workplace(t).folder('plain');
+  await init(root);
+  assert.equal(text(root, 'fleet.yaml').split('\n')[0], '# This file holds the addresses of your machines: keep it out of a repository that others read.');
+});
+
+test('init writes nowhere but in a folder .runline of a folder that is there', async (t) => {
+  const { copy, folder, top } = workplace(t);
+  // --root that does not exist: refused, nothing created
+  const missing = join(top, 'not/there');
+  const none = await init(top, '--root', missing);
+  assert.deepEqual([none.code, none.out], [2, '']);
+  assert.equal(none.err, '--root is not a folder that exists: nothing was created.\nTry runline work init --help\n');
+  assert.equal(existsSync(join(top, 'not')), false);
+  // .runline is a link: not written through
+  const linked = copy('config/init-folder', 'linked');
+  const outside = folder('outside');
+  symlinkSync(outside, join(linked, '.runline'));
+  const through = await init(linked);
+  assert.deepEqual([through.code, through.out], [1, '']);
+  assert.equal(through.err, '.runline is a link: init does not write through a link. Nothing was written.\n');
+  assert.deepEqual(readdirSync(outside), []);
+  // .runline is a file
+  const filed = copy('config/init-folder', 'filed');
+  writeFileSync(join(filed, '.runline'), 'mine\n');
+  const file = await init(filed);
+  assert.deepEqual([file.code, file.out], [1, '']);
+  assert.equal(file.err, '.runline is a file, and init writes its two files in a folder of that name: move it away. Nothing was written.\n');
+  assert.equal(readFileSync(join(filed, '.runline'), 'utf8'), 'mine\n');
+  // an old machines file of the wrong shape: a plain sentence
+  for (const [old, why] of [['{"machines":5}', 'it must be a list of machines'], ['null', 'it must be a list of machines'], ['7', 'it must be a list of machines'], ['[5]', 'machine 1 is not an object'], ['[]', 'it lists no machine'], ['{"machines":{"alpha":{}}}', 'it must be a list of machines']]) {
+    const shaped = copy('config/init-folder', `shaped-${old.length}-${why.length}`);
+    writeFileSync(join(shaped, 'runline.hosts.json'), old);
+    const got = await init(shaped);
+    assert.equal(got.code, 1, old);
+    assert.match(got.err, new RegExp(`^\\.runline/fleet\\.yaml is not written: runline\\.hosts\\.json cannot be converted \\(${why}`), old);
+    assert.doesNotMatch(got.err, /TypeError|is not a function|\n\s+at /, old);
+    assert.deepEqual(readdirSync(join(shaped, '.runline')), ['work.yaml']);
+  }
+});

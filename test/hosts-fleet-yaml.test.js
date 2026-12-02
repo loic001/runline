@@ -143,22 +143,47 @@ test('a machine without a path to runline is asked with the runline command of t
   assert.deepEqual(sshCommand({ ssh: 'dev@10.0.0.11', root: '/srv/atlas', runline: '/opt/runline.js' })[1].slice(5), ['dev@10.0.0.11', 'node', '/opt/runline.js', '--json', '--metrics', '--root', '/srv/atlas']);
 });
 
-test('a refused fleet.yaml stops runline with every problem; runline.hosts.json beside it is not read instead', async () => {
+test('a refused or empty fleet.yaml does not stop the board: this machine alone, every problem said, the old file never read in its place', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'runline-fleet-'));
   mkdirSync(join(dir, '.runline'));
   writeFileSync(join(dir, FLEET_FILE), fixture('no-many-at-once').text);
   writeFileSync(join(dir, HOSTS_FILE), JSON.stringify(OLD));
-  await assert.rejects(loadHosts({ root: dir, hostname: 'box' }), (error) => {
-    const lines = error.message.split('\n');
-    assert.equal(lines.length, 6);
-    assert.match(lines[0], /fleet\.yaml is refused, 5 problems:$/);
-    assert.equal(lines[4], `${join(dir, FLEET_FILE)}:9  machines.alpha.slot: runline does not know this key, did you mean slots?`);
-    assert.ok(!error.message.includes('4f9a8b'));
-    return true;
-  });
+  const refused = await loadHosts({ root: dir, hostname: 'box' });
+  assert.deepEqual(refused.hosts, [{ name: 'box', local: true }], 'not the machines of the old file');
+  assert.deepEqual([refused.file, refused.fleet, refused.old], [join(dir, FLEET_FILE), undefined, undefined]);
+  const lines = refused.problems.split('\n');
+  assert.equal(lines.length, 8, 'the file, its five problems, a blank line, what stops');
+  assert.match(lines[0], /fleet\.yaml is refused, 5 problems:$/);
+  assert.equal(lines[4], `${join(dir, FLEET_FILE)}:9  machines.alpha.slot: runline does not know this key, did you mean slots?`);
+  assert.equal(lines[7], 'The page shows this machine alone. No work is placed, and `runline work` stops, until the file is read. runline.hosts.json beside it is not read in its place.');
+  assert.ok(!SECRET_PARTS.some((part) => refused.problems.includes(part)));
+  // empty, or not a file that can be read: the same
+  writeFileSync(join(dir, FLEET_FILE), '');
+  const empty = await loadHosts({ root: dir, hostname: 'box' });
+  assert.deepEqual(empty.hosts, [{ name: 'box', local: true }]);
+  assert.match(empty.problems, /fleet\.yaml is refused, 1 problem:\n.*fleet\.yaml:1 {2}the file is empty/);
+  writeFileSync(join(dir, FLEET_FILE), `version: 1\n${'# x\n'.repeat(70_000)}machines: { laptop: { local: true } }\n`);
+  const long = await loadHosts({ root: dir, hostname: 'box' });
+  assert.deepEqual(long.hosts, [{ name: 'box', local: true }]);
+  assert.match(long.problems, /fleet\.yaml is longer than 256 KB: it is not read\n/);
   // a good one wins over the old file
   writeFileSync(join(dir, FLEET_FILE), fixture('ok-smallest').text);
-  assert.deepEqual((await loadHosts({ root: dir, hostname: 'box' })).hosts, [{ name: 'laptop', local: true }]);
+  const good = await loadHosts({ root: dir, hostname: 'box' });
+  assert.deepEqual([good.hosts, good.problems], [[{ name: 'laptop', local: true }], undefined]);
+});
+
+test('machines named as this one and `here`: said in words, in both files', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'runline-fleet-'));
+  mkdirSync(join(dir, '.runline'));
+  writeFileSync(join(dir, FLEET_FILE), 'version: 1\nmachines:\n  box: { ssh: a, root: /srv }\n  here: { ssh: b, root: /srv }\n');
+  const got = await loadHosts({ root: dir, hostname: 'box' });
+  assert.deepEqual(got.hosts, [{ name: 'box', local: true }]);
+  assert.match(got.problems, /machines are named box, as this machine, and here: no name is left for this machine\. Write local: true on the one that is this machine, or rename one\./);
+  assert.equal((await loadHosts({ root: dir, hostname: 'other' })).hosts.length, 3);
+  const old = [{ name: 'box', ssh: 'a', root: '/srv', runline: '/r.js' }, { name: 'here', ssh: 'b', root: '/srv', runline: '/r.js' }];
+  assert.throws(() => readHosts(old, 'box'), /machines are named box, as this machine, and here: no name is left for this machine/);
+  assert.deepEqual(readHosts(old, 'other').map((h) => h.name), ['other', 'box', 'here']);
+  assert.deepEqual(readHosts([old[0]], 'box').map((h) => h.name), ['here', 'box'], 'as before');
 });
 
 test('runline.hosts.json alone is read exactly as before, and said to be the old format', async () => {
@@ -173,21 +198,26 @@ test('runline.hosts.json alone is read exactly as before, and said to be the old
   assert.match(OLD_FORMAT, /runline\.hosts\.json is the old format/);
   assert.match(OLD_FORMAT, /no work is placed from it/);
   assert.match(OLD_FORMAT, /runline work init/);
-  // given by --hosts: the same
-  assert.equal((await loadHosts({ root: tmpdir(), file: join(dir, HOSTS_FILE), hostname: 'box' })).old, OLD_FORMAT);
+  // given by --hosts: the file given is named, and init, which converts another file, is not proposed
+  writeFileSync(join(dir, 'other.json'), JSON.stringify(OLD));
+  const given = await loadHosts({ root: dir, file: join(dir, 'other.json'), hostname: 'box' });
+  assert.equal(given.old, `${join(dir, 'other.json')} is in the old format of the machines file: it is still read, and no work is placed from it.`);
+  assert.doesNotMatch(given.old, /runline\.hosts\.json|init/);
+  writeFileSync(join(dir, 'long.json'), `[${' '.repeat(300_000)}]`);
+  await assert.rejects(loadHosts({ root: dir, file: join(dir, 'long.json'), hostname: 'box' }), /long\.json is longer than 256 KB/);
   // no file at all: this machine alone, and nothing is old
   assert.deepEqual(await loadHosts({ root: mkdtempSync(join(tmpdir(), 'runline-fleet-')), hostname: 'box' }), { hosts: [{ name: 'box', local: true }], file: null });
 });
 
 // The board, started for real in a folder: what the terminal says of its machines file.
-async function board(t, files) {
+async function board(t, files, args = []) {
   const { spawn } = await import('node:child_process');
   const { workplace } = await import('./places.js');
   const { folder, home } = workplace(t);
   const root = folder('work');
   mkdirSync(join(root, '.runline'));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
-  const child = spawn(process.execPath, [join(import.meta.dirname, '../bin/runline.js'), '--no-open', '--port', '0'], { cwd: root, env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [join(import.meta.dirname, '../bin/runline.js'), '--no-open', '--port', '0', ...args], { cwd: root, env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill('SIGKILL'));
   let out = '';
   let err = '';
@@ -210,7 +240,10 @@ test('the board starts on runline.hosts.json as before, and the terminal says it
 test('the board starts on .runline/fleet.yaml and says nothing; a refused one stops it with its problems', async (t) => {
   const good = await board(t, { [FLEET_FILE]: fixture('ok-smallest').text });
   assert.deepEqual([good.started, good.err], [true, '']);
-  const bad = await board(t, { [FLEET_FILE]: fixture('no-key-misspelled-machine').text });
-  assert.deepEqual([bad.started, bad.code], [false, 2]);
-  assert.match(bad.err, /fleet\.yaml is refused, 1 problem:\n.*fleet\.yaml:5 {2}machines\.laptop\.slot: runline does not know this key, did you mean slots\?\n$/);
+  const bad = await board(t, { [FLEET_FILE]: fixture('no-key-misspelled-machine').text, [HOSTS_FILE]: '[{ "name": "laptop", "local": true }]' });
+  assert.equal(bad.started, true, 'a refused fleet does not stop the board');
+  assert.match(bad.err, /fleet\.yaml is refused, 1 problem:\n.*fleet\.yaml:5 {2}machines\.laptop\.slot: runline does not know this key, did you mean slots\?\n\nThe page shows this machine alone\. No work is placed, and `runline work` stops, until the file is read\. runline\.hosts\.json beside it is not read in its place\.\n$/);
+  const other = await board(t, { 'other.json': '[{ "name": "laptop", "local": true }]' }, ['--hosts', 'other.json']);
+  assert.equal(other.started, true);
+  assert.equal(other.err, 'other.json is in the old format of the machines file: it is still read, and no work is placed from it.\n');
 });

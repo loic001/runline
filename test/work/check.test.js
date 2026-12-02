@@ -1,12 +1,14 @@
 // `runline work check`: reads both files, prints every problem or what was read. Starts nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { workMain } from '../../src/work/cli.js';
 import { workplace } from '../places.js';
-import { fixtures } from './fixtures.js';
+import { describeFleet, describePlan, describeWork, readWork } from '../../src/work/core/index.js';
+import { readFleet } from '../../src/hosts/config.js';
+import { SECRET_PARTS, fixtures } from './fixtures.js';
 
 const BIN = join(import.meta.dirname, '../../bin/runline.js');
 const WORK = Object.fromEntries(fixtures('work').map((f) => [f.name.replace('.yaml', ''), f.text]));
@@ -101,7 +103,7 @@ test('every problem of both files is printed at once, with file, line, key and n
 
 10 problems: 5 in .runline/work.yaml, 5 in .runline/fleet.yaml. Nothing was started.
 `);
-  assert.ok(!/4f9a8b|sk-live/.test(got.err), 'no secret is printed');
+  assert.ok(!SECRET_PARTS.some((part) => got.err.includes(part)), 'no secret is printed');
 });
 
 test('one file refused: the other is still told, and it ends with 1', async (t) => {
@@ -140,7 +142,7 @@ test('it reads the folder given by --root, and refuses what it does not know', a
   assert.match((await check(root, '--help')).out, /runline work check/);
 });
 
-test('it starts nothing and writes nothing: the folder is as it was, and its code can only read', async (t) => {
+test('it starts no work and writes nothing: the folder is as it was, and all it runs is two questions to git', async (t) => {
   const root = place(t, { work: WORK['ok-whole'], fleet: FLEET['ok-whole'], hosts: '[]' });
   const before = everything(root);
   await check(root);
@@ -151,11 +153,69 @@ test('it starts nothing and writes nothing: the folder is as it was, and its cod
   assert.notDeepEqual(before, changed);
   // What check loads: the readers, and from Node only what reads files and arguments.
   const src = join(import.meta.dirname, '../../src');
-  const imports = (file) => [...readFileSync(join(src, file), 'utf8').matchAll(/from '([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(imports('work/check.js').filter((name) => name.startsWith('node:')).sort(), ['node:fs/promises', 'node:path', 'node:util']);
-  for (const file of readdirSync(join(src, 'work/core'))) assert.deepEqual(imports(`work/core/${file}`).filter((name) => !name.startsWith('./')), [], `work/core/${file} is pure`);
+  const source = (file) => readFileSync(join(src, file), 'utf8');
+  const imports = (file) => [...source(file).matchAll(/from '([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(imports('work/check.js').filter((name) => name.startsWith('node:')).sort(), ['node:path', 'node:util']);
+  assert.deepEqual(imports('hosts/read.js'), ['node:fs/promises']);
   assert.deepEqual(imports('hosts/config.js').filter((name) => name.startsWith('node:')).sort(), ['node:fs/promises', 'node:path']);
-  assert.doesNotMatch(readFileSync(join(src, 'work/check.js'), 'utf8'), /writeFile|mkdir|spawn|exec|unlink|rename|createServer|fetch\(/);
+  assert.doesNotMatch(source('work/check.js') + source('hosts/read.js'), /writeFile|mkdir|spawn|exec|unlink|rename|createServer|fetch\(/);
+  // The one program it starts is git, asked two things that write nothing.
+  assert.deepEqual([...source('work/check.js').matchAll(/\bgit\(root, (\[[^\]]*\])/g)].map((m) => m[1]), ["['ls-files', '--error-unmatch', '--', FLEET_FILE]", "['remote']"]);
+});
+
+test('a fleet file tracked by git in a repository that has a remote: a warning, not an error', async (t) => {
+  const root = place(t, { work: WORK['ok-smallest'], fleet: FLEET['ok-whole'] });
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=Ada', '-c', 'user.email=ada@atlas.example', ...args], { stdio: 'pipe' });
+  const WARNING = /\nNote: \.runline\/fleet\.yaml is tracked by git, and this repository has a remote: the addresses of your machines go wherever it is pushed\.\n\nBoth files are valid\. Nothing was started\.\n$/;
+  git('init', '-q');
+  git('add', '.runline/work.yaml');
+  git('remote', 'add', 'origin', 'git@git.atlas.example:atlas/atlas.git');
+  let got = await check(root);
+  assert.equal(got.code, 0);
+  assert.doesNotMatch(got.out, /Note:/, 'not tracked');
+  git('add', '.runline/fleet.yaml');
+  got = await check(root);
+  assert.deepEqual([got.code, got.err], [0, '']);
+  assert.match(got.out, WARNING);
+  git('remote', 'remove', 'origin');
+  assert.doesNotMatch((await check(root)).out, /Note:/, 'tracked, and no remote: it goes nowhere');
+  // refused, it is still said
+  git('remote', 'add', 'origin', 'git@git.atlas.example:atlas/atlas.git');
+  writeFileSync(join(root, '.runline/fleet.yaml'), FLEET['no-key-misspelled-machine']);
+  got = await check(root);
+  assert.equal(got.code, 1);
+  assert.match(got.err, /\nNote: \.runline\/fleet\.yaml is tracked by git, and this repository has a remote/);
+});
+
+test('protect written empty is read, and check says in words that .runline/ is then not protected', async (t) => {
+  const got = await check(place(t, { work: WORK['ok-protect-none'], fleet: FLEET['ok-smallest'] }));
+  assert.equal(got.code, 0);
+  assert.match(got.out, /  guard {6}protects nothing: \.runline\/ is not protected, an agent can change this file and the rules it is given\n/);
+  const other = `${WORK['ok-smallest']}guard: { protect: [openspec/config.yaml] }\n`;
+  assert.match((await check(place(t, { work: other, fleet: FLEET['ok-smallest'] }))).out, /  guard {6}protects openspec\/config\.yaml\n {13}\.runline\/ is not protected, an agent can change this file and the rules it is given\n/);
+  for (const written of ['.runline/', '.runline', './.runline/']) {
+    assert.doesNotMatch((await check(place(t, { work: `${WORK['ok-smallest']}guard: { protect: [${written}] }\n`, fleet: FLEET['ok-smallest'] }))).out, /not protected/, written);
+  }
+});
+
+test('a file longer than 256 KB is not read, and what is printed never holds a control character', async (t) => {
+  const long = await check(place(t, { work: `${WORK['ok-smallest']}${'# x\n'.repeat(70_000)}`, fleet: FLEET['ok-smallest'] }));
+  assert.equal(long.code, 1);
+  assert.match(long.err, /^\.runline\/work\.yaml is longer than 256 KB: it is not read\n/);
+  // the readers refuse control characters; the words of the report are cleaned all the same
+  const work = readWork(WORK['ok-whole']).work;
+  const fleet = readFleet(FLEET['ok-whole']).fleet;
+  const bell = '\x1b[2J\x07\u2028\x9b';
+  work.project = `atlas${bell}`;
+  work.people = [`Ada${bell}`];
+  work.tests.full = `npm test${bell}`;
+  work.run[0].change = `billing${bell}`;
+  fleet.coordinator = `alpha${bell}`;
+  fleet.machines[0].name = `alpha${bell}`;
+  fleet.machines[0].ssh = `dev@10.0.0.11${bell}`;
+  const said = [...describeWork(work, [{ key: `k${bell}`, value: `v${bell}` }], '.runline/work.yaml'), ...describeFleet(fleet, [], '.runline/fleet.yaml'), ...describePlan(work, fleet)].join('\n');
+  assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/);
+  assert.match(said, /Project atlas\?\[2J\?\?\?;/);
 });
 
 test('from the terminal', (t) => {

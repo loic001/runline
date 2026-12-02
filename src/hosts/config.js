@@ -2,14 +2,18 @@
 // machine alone. What is written there ends up in an ssh command, which the other
 // machine reads with its shell: only plain names and paths are taken.
 
-import { readFile } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readCapped, unreadable } from './read.js';
 import { UNITS, formatProblem, nearest, open } from '../work/core/index.js';
 
 export const HOSTS_FILE = 'runline.hosts.json';
 export const FLEET_FILE = '.runline/fleet.yaml';
 /** Said wherever the old file is read. */
 export const OLD_FORMAT = `${HOSTS_FILE} is the old format of the machines file: it is still read, and no work is placed from it. \`runline work init\` converts it to ${FLEET_FILE}.`;
+/** Said of an old file given by --hosts: init converts runline.hosts.json, not this one. */
+const oldGiven = (file) => `${file} is in the old format of the machines file: it is still read, and no work is placed from it.`;
+const STOPPED = 'The page shows this machine alone. No work is placed, and `runline work` stops, until the file is read.';
 export const SEPARATOR = '--'; // between a machine and the source of an id: forge--claude:x
 const MOST = 32;
 const EVERY = 15; // seconds between two readings of another machine
@@ -44,11 +48,13 @@ export function readHosts(raw, hostname) {
   return withHere(hosts, hostname);
 }
 
-/** The machine where runline runs is always in the list. */
+/** The machine where runline runs is always in the list. Throws with words when no name is left for it. */
 function withHere(hosts, hostname) {
   if (hosts.some((h) => h.local)) return hosts;
   const here = aloneHosts(hostname)[0];
-  return [{ ...here, name: hosts.some((h) => h.name === here.name) ? 'here' : here.name }, ...hosts];
+  const taken = (name) => hosts.some((h) => h.name === name);
+  if (taken(here.name) && taken('here')) throw new Error(`machines are named ${here.name}, as this machine, and here: no name is left for this machine. Write local: true on the one that is this machine, or rename one.`);
+  return [{ ...here, name: taken(here.name) ? 'here' : here.name }, ...hosts];
 }
 
 function readHost(entry, i) {
@@ -226,29 +232,41 @@ export function fleetHosts(fleet, hostname) {
  * `file`: given by --hosts, which must then exist. Else .runline/fleet.yaml in `root`, else
  * runline.hosts.json there, the old format, if any.
  * Gives `{ hosts, file }`; `file` is null for this machine alone. With `fleet` when fleet.yaml
- * was read, with `old`, words for the person, when the old file was.
+ * was read; with `old`, words for the person, when an old file was; with `problems`, words
+ * too, when fleet.yaml is there and refused: the page then shows this machine alone, and
+ * the old file is never read in its place.
  */
 export async function loadHosts({ root, file = null, hostname }) {
   if (!file) {
     const fleetPath = join(root, FLEET_FILE);
     let yaml = null;
+    let why = null;
     try {
-      yaml = await readFile(fleetPath, 'utf8');
+      yaml = await readCapped(fleetPath);
     } catch (error) {
-      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw new Error(`${FLEET_FILE} cannot be read (${error.code ?? 'unknown error'})`);
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') why = [unreadable(fleetPath, error)];
     }
     if (yaml !== null) {
       const { fleet, problems } = readFleet(yaml, { file: fleetPath });
-      if (!fleet) throw new Error(`${fleetPath} is refused, ${problems.length} problem${problems.length === 1 ? '' : 's'}:\n${problems.map(formatProblem).join('\n')}`);
-      return { hosts: fleetHosts(fleet, hostname), file: fleetPath, fleet };
+      try {
+        if (fleet) return { hosts: fleetHosts(fleet, hostname), file: fleetPath, fleet };
+        why = [`${fleetPath} is refused, ${problems.length} problem${problems.length === 1 ? '' : 's'}:`, ...problems.map(formatProblem)];
+      } catch (error) {
+        why = [`${fleetPath}: ${error.message}`];
+      }
+    }
+    if (why) {
+      const beside = await access(join(root, HOSTS_FILE)).then(() => ` ${HOSTS_FILE} beside it is not read in its place.`, () => '');
+      return { hosts: aloneHosts(hostname), file: fleetPath, problems: [...why, '', `${STOPPED}${beside}`].join('\n') };
     }
   }
   const path = file ?? join(root, HOSTS_FILE);
   let text;
   try {
-    text = await readFile(path, 'utf8');
+    text = await readCapped(path);
   } catch (error) {
     if (!file && error.code === 'ENOENT') return { hosts: aloneHosts(hostname), file: null };
+    if (error.code === 'TOO_LONG') throw new Error(unreadable(path, error));
     throw new Error(`${file ? '--hosts' : HOSTS_FILE} cannot be read (${error.code ?? 'unknown error'})`);
   }
   let raw;
@@ -258,7 +276,7 @@ export async function loadHosts({ root, file = null, hostname }) {
     throw new Error(`${path} is not JSON`);
   }
   try {
-    return { hosts: readHosts(raw, hostname), file: path, old: OLD_FORMAT };
+    return { hosts: readHosts(raw, hostname), file: path, old: file ? oldGiven(file) : OLD_FORMAT };
   } catch (error) {
     throw new Error(`${path}: ${error.message}`);
   }

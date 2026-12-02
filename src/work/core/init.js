@@ -2,6 +2,8 @@
 // what it is for, what was found written for real, the rest as an example in comments.
 // The examples are the invented project and fleet of docs/work.md.
 
+import { parseYaml } from './yaml.js';
+
 /** A name runline takes for a project, from the name of a package or of a folder. */
 export function projectName(name) {
   const plain = String(name).replace(/^@[^/]*\//, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 24).replace(/-+$/, '');
@@ -10,6 +12,32 @@ export function projectName(name) {
 
 const lines = (...parts) => `${parts.flat().join('\n')}\n`;
 
+/**
+ * A word as it is written in one of the files: plainly when the reader reads it back as
+ * the same word, else in double quotes. `yes`, `42`, `null`, `0015`, `@scope/pkg` are quoted.
+ * A key is written plainly only when it would also be read as itself in the place of a value.
+ */
+export function yamlWord(text, { key = false } = {}) {
+  const word = String(text);
+  const one = (yaml, pick) => {
+    const got = parseYaml(yaml);
+    return got.problems.length ? undefined : pick(got.root);
+  };
+  const scalar = (node) => (node?.kind === 'scalar' && !node.quoted ? node.value : undefined);
+  const asItself = word !== '' && !/[\r\n]/.test(word)
+    && one(`- ${word}\n`, (root) => (root?.kind === 'list' && root.items.length === 1 ? scalar(root.items[0]) : undefined)) === word
+    && one(`k: ${word}\n`, (root) => (root?.kind === 'map' && root.entries.length === 1 ? scalar(root.entries[0].value) : undefined)) === word
+    && (!key || one(`${word}: 1\n`, (root) => (root?.kind === 'map' && root.entries.length === 1 && root.entries[0].value.value === 1 ? root.entries[0].key : undefined)) === word);
+  if (asItself) return word;
+  const escaped = word.replace(/[\\"]/g, '\\$&').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => {
+    const code = c.charCodeAt(0);
+    return c === '\n' ? '\\n' : c === '\t' ? '\\t' : code < 256 ? `\\x${code.toString(16).padStart(2, '0')}` : `\\u${code.toString(16).padStart(4, '0')}`;
+  });
+  return `"${escaped}"`;
+}
+const w = yamlWord;
+const k = (text) => yamlWord(text, { key: true });
+
 /** `changes`: names in order. `full`: the command of the whole suite, or null. `folders`: `[[folder, command]]`. */
 export function workYaml({ project, changes, full, folders }) {
   return lines(
@@ -17,22 +45,22 @@ export function workYaml({ project, changes, full, folders }) {
     '# Read strictly: `runline work check` tells every problem with its line.',
     '# No secret goes here: name the environment variable or the file that holds it.',
     'version: 1',
-    `project: ${project}`,
+    `project: ${w(project)}`,
     'integration: integ/main        # finished work is merged into this branch',
     '',
     '# What to build, in order (run). Each name is a folder of openspec/changes.',
     '# A task of one change can wait for a task of another:',
     '#   - change: search',
     '#     waits: { "4.2": billing 2.4 }   # search 4.2 starts after billing 2.4',
-    changes.length ? ['run:', ...changes.map((change) => `  - ${change}`)] : 'run: []',
+    changes.length ? ['run:', ...changes.map((change) => `  - ${w(change)}`)] : 'run: []',
     '',
     '# Who answers (people). A task that names one of them waits for a person.',
     '# people: [Ada, Linus]',
     '',
     '# How the work is checked (tests). full is the whole suite; folders, the suite of one folder.',
     'tests:',
-    full ? `  full: ${full}` : '  full:                         # the command of the whole suite, as npm test',
-    folders.length ? ['  folders:', ...folders.map(([folder, command]) => `    ${folder}: ${command}`)] : ['  # folders:', '  #   packages/db: npm test -w db'],
+    full ? `  full: ${w(full)}` : '  full:                         # the command of the whole suite, as npm test',
+    folders.length ? ['  folders:', ...folders.map(([folder, command]) => `    ${k(folder)}: ${w(command)}`)] : ['  # folders:', '  #   packages/db: npm test -w db'],
     '',
     '# Who touches what (owners, numbered), so two agents never work in the same folders.',
     '# By change, then by group of tasks, the folders that group may change:',
@@ -60,13 +88,14 @@ export function workYaml({ project, changes, full, folders }) {
 /** `machines`: `[{ name, local, ssh, root, runline, node }]`, as the page reads them. */
 export function fleetYaml({ machines }) {
   return lines(
+    '# This file holds the addresses of your machines: keep it out of a repository that others read.',
     '# .runline/fleet.yaml: where work may run. It names machines and never a project,',
     '# so one fleet serves many. Read strictly: `runline work check` tells every problem.',
     '# No secret goes here: accounts are labels, each login stays on its machine.',
     'version: 1',
     '',
     '# The machine that holds the queue (coordinator). Without one, no work is placed.',
-    `# coordinator: ${machines[0].name}`,
+    `# coordinator: ${w(machines[0].name)}`,
     '',
     '# The accounts of the agents (accounts), as labels: subscription, or api-key with what it may spend.',
     '# accounts:',
@@ -83,12 +112,12 @@ export function fleetYaml({ machines }) {
     '#     limits: { load: 28, freeMemory: 16GB, freeDisk: 20% }   # beyond them it takes nothing',
     '#     only: [on-power, awake]     # when it may work',
     'machines:',
-    machines.flatMap((machine) => (machine.local ? [`  ${machine.name}:`, '    local: true'] : [
-      `  ${machine.name}:`,
-      `    ssh: ${/^[A-Za-z0-9]/.test(machine.ssh) && !machine.ssh.includes('[') ? machine.ssh : JSON.stringify(machine.ssh)}`,
-      `    root: ${machine.root}`,
-      ...(machine.runline ? [`    runline: ${machine.runline}`] : []),
-      ...(machine.runline && machine.node && machine.node !== 'node' ? [`    node: ${machine.node}`] : []),
+    machines.flatMap((machine) => (machine.local ? [`  ${k(machine.name)}:`, '    local: true'] : [
+      `  ${k(machine.name)}:`,
+      `    ssh: ${w(machine.ssh)}`,
+      `    root: ${w(machine.root)}`,
+      ...(machine.runline ? [`    runline: ${w(machine.runline)}`] : []),
+      ...(machine.runline && machine.node && machine.node !== 'node' ? [`    node: ${w(machine.node)}`] : []),
     ])),
   );
 }

@@ -49,8 +49,29 @@ test('an unknown subcommand is refused with the nearest one', async () => {
   assert.match((await told(['--nothing'])).err, /--nothing/);
 });
 
-test('the board is as before: its options do not reach runline work, and work is not an option of it', () => {
-  const got = run('--nothing');
-  assert.equal(got.status, 2);
-  assert.match(got.stderr, /--nothing/);
+test('work is a command only as the first word, and the two halves do not take each other\'s options', () => {
+  // the board refuses the word anywhere else, and starts nothing
+  for (const args of [['--no-open', 'work'], ['--json', 'work', 'check'], ['--demo', 'work']]) {
+    const got = run(...args);
+    assert.deepEqual([got.status, got.stdout], [2, ''], args.join(' '));
+    assert.match(got.stderr, /work/);
+  }
+  // runline work refuses the options of the board, and no board starts
+  for (const args of [['work', '--json'], ['work', '--demo'], ['work', '--port', '0'], ['work', 'check', '--json'], ['work', 'check', '--port', '0'], ['work', 'init', '--demo'], ['work', 'check', 'extra']]) {
+    const got = run(...args);
+    assert.deepEqual([got.status, got.stdout], [2, ''], args.join(' '));
+    assert.doesNotMatch(got.stderr, /http:|token=/);
+  }
+});
+
+test('the help of the board is what it was, with one line more for runline work', async () => {
+  const { HELP } = await import('../../src/cli/args.js');
+  const lines = HELP.split('\n');
+  const added = lines.filter((line) => /runline work/.test(line));
+  assert.deepEqual(added, ['  runline work         run the tasks of a project on your machines: runline work --help']);
+  const before = lines.filter((line) => !added.includes(line)).join('\n').replace('--help, --version\n\n\n', '--help, --version\n\n');
+  for (const option of ['--demo', '--port <number>', '--no-open', '--json', '--read-only', '--hosts <file>', '--root <folder>', '--json --metrics', '--projects <file>', '--help, --version']) assert.ok(before.includes(`    ${option}`) || before.includes(option), option);
+  assert.match(before, /^runline: see where your coding agents are\.\n\n {2}runline {14}read this folder and open the timeline\n/);
+  assert.match(before, /It reads, and answers on this machine only\. It writes one file,\nrunline\.answers\.md next to runline\.needs\.md, only when you press Apply\.\n$/);
+  assert.equal(run('--help').stdout, HELP);
 });

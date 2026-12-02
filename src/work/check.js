@@ -1,10 +1,11 @@
 // `runline work check`: reads .runline/work.yaml and .runline/fleet.yaml of a folder,
 // prints every problem of both, or what was read and what would be done. It only reads.
 
-import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { git } from '../adapters/lib/run.js';
 import { FLEET_FILE, HOSTS_FILE, OLD_FORMAT, readFleet } from '../hosts/config.js';
+import { readCapped, unreadable } from '../hosts/read.js';
 import { WORK_FILE, describeFleet, describePlan, describeProblems, describeWork, formatProblem, readWork } from './core/index.js';
 
 export const CHECK_HELP = `runline work check: read ${WORK_FILE} and ${FLEET_FILE}, start nothing.
@@ -17,28 +18,40 @@ or what was read, the defaults applied and what would be done. It ends with 0 on
 both files are valid.
 `;
 
-const LONGEST = 1024 * 1024;
-
 /** `{ text }`, or `{ missing: true }`, or `{ problem }` with words for the person. */
 async function textOf(root, file) {
   try {
-    const text = await readFile(join(root, file), 'utf8');
-    return text.length > LONGEST ? { problem: `${file} is too long to be a config file` } : { text };
+    return { text: await readCapped(join(root, file)) };
   } catch (error) {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return { missing: true };
-    return { problem: `${file} cannot be read (${error.code ?? 'unknown error'})` };
+    return { problem: unreadable(file, error) };
   }
 }
+
+/**
+ * True when git tracks the fleet file in a repository that has a remote: the addresses of
+ * the machines then go wherever it is pushed. Two questions that write nothing; without
+ * git, or outside a repository, false.
+ */
+async function fleetGoesOut(root) {
+  try {
+    await git(root, ['ls-files', '--error-unmatch', '--', FLEET_FILE]);
+    return (await git(root, ['remote'])).trim() !== '';
+  } catch {
+    return false;
+  }
+}
+const GOES_OUT = `Note: ${FLEET_FILE} is tracked by git, and this repository has a remote: the addresses of your machines go wherever it is pushed.`;
 
 /** Reads both files of `root`. Gives, for each, `{ value, defaults, problems }`, the problems as lines. */
 export async function readBoth(root) {
   const [work, fleet, old] = await Promise.all([textOf(root, WORK_FILE), textOf(root, FLEET_FILE), textOf(root, HOSTS_FILE)]);
   const absent = (file, more) => `${file} does not exist: ${more ?? '`runline work init` writes it'}`;
   const one = (found, file, read, more) => {
-    if (found.missing) return { value: null, defaults: [], problems: [absent(file, more)] };
-    if (found.problem) return { value: null, defaults: [], problems: [found.problem] };
+    if (found.missing) return { value: null, defaults: [], problems: [absent(file, more)], found: false };
+    if (found.problem) return { value: null, defaults: [], problems: [found.problem], found: true };
     const { work: w, fleet: f, defaults, problems } = read(found.text);
-    return { value: w ?? f ?? null, defaults, problems: problems.map(formatProblem) };
+    return { value: w ?? f ?? null, defaults, problems: problems.map(formatProblem), found: true };
   };
   return {
     work: one(work, WORK_FILE, readWork),
@@ -60,15 +73,17 @@ export async function check(args, { print, complain, cwd }) {
     await print(CHECK_HELP);
     return 0;
   }
-  const { work, fleet } = await readBoth(resolve(cwd, options.root ?? '.'));
+  const root = resolve(cwd, options.root ?? '.');
+  const { work, fleet } = await readBoth(root);
+  const note = fleet.found && (await fleetGoesOut(root)) ? [GOES_OUT] : [];
   const said = [
     ...(work.value ? [describeWork(work.value, work.defaults, WORK_FILE)] : []),
     ...(fleet.value ? [describeFleet(fleet.value, fleet.defaults, FLEET_FILE)] : []),
   ];
   const problems = [...work.problems, ...fleet.problems];
-  if (!problems.length) said.push(describePlan(work.value, fleet.value), ['Both files are valid. Nothing was started.']);
+  if (!problems.length) said.push(describePlan(work.value, fleet.value), ...(note.length ? [note] : []), ['Both files are valid. Nothing was started.']);
   if (said.length) await print(`${said.map((lines) => lines.join('\n')).join('\n\n')}\n`);
   if (!problems.length) return 0;
-  await complain(`${problems.join('\n')}\n\n${describeProblems(work.problems.length, fleet.problems.length, WORK_FILE, FLEET_FILE)}\n`);
+  await complain(`${problems.join('\n')}\n\n${[...note, describeProblems(work.problems.length, fleet.problems.length, WORK_FILE, FLEET_FILE)].join('\n\n')}\n`);
   return 1;
 }

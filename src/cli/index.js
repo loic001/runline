@@ -51,8 +51,9 @@ export async function main(args, { print, complain, onStop }) {
   try {
     const loaded = options.demo ? null : await loadHosts({ root: ctx.root, file: options.hosts, hostname: hostname() });
     fleet = loaded ? createFleet({ hosts: loaded.hosts, root: ctx.root }) : demoFleet(Date.now(), Date.now, { projects: true });
-    // runline.hosts.json is still read; the terminal says what replaces it.
+    // An old machines file is still read, and a refused fleet.yaml leaves this machine alone on the page: the terminal says which.
     if (loaded?.old) await complain(`${loaded.old}\n`);
+    if (loaded?.problems) await complain(`${loaded.problems}\n`);
   } catch (error) {
     await complain(`${error.message}\n`);
     return 2;

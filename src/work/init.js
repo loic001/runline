@@ -2,10 +2,11 @@
 // folder holds: its OpenSpec changes, its test scripts, an old runline.hosts.json.
 // It never writes over a file: each is created only when nothing has its name.
 
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { FLEET_FILE, HOSTS_FILE, aloneHosts, readHosts } from '../hosts/config.js';
+import { readCapped } from '../hosts/read.js';
 import { WORK_FILE, WORK_SHAPES, fleetYaml, projectName, workYaml } from './core/index.js';
 
 export const INIT_HELP = `runline work init: write ${WORK_FILE} and ${FLEET_FILE}, every section commented.
@@ -53,8 +54,9 @@ async function findWork(root) {
 async function findFleet(root, hostname) {
   let text;
   try {
-    text = await readFile(join(root, HOSTS_FILE), 'utf8');
+    text = await readCapped(join(root, HOSTS_FILE));
   } catch (error) {
+    if (error.code === 'TOO_LONG') throw new Error('it is longer than 256 KB');
     if (error.code !== 'ENOENT') throw new Error(`it cannot be read (${error.code ?? 'unknown error'})`);
     const [here] = aloneHosts(hostname);
     return { machines: [here], said: `this machine alone, ${here.name}.`, notes: ['It has no slots: it is shown, and given no work until you write coordinator, accounts and slots.'] };
@@ -65,9 +67,11 @@ async function findFleet(root, hostname) {
   } catch {
     throw new Error('it is not JSON');
   }
-  const listed = (Array.isArray(raw) ? raw : raw?.machines ?? []).map((entry) => entry?.name);
-  // readHosts adds this machine when none is local: the page does that again, it is not written.
-  const machines = readHosts(raw, hostname).filter((machine) => listed.includes(machine.name));
+  // readHosts says in words what is wrong with the file, whatever its shape. It adds this
+  // machine when none is local: the page does that again, it is not written.
+  const read = readHosts(raw, hostname);
+  const listed = (Array.isArray(raw) ? raw : raw.machines).map((entry) => entry.name);
+  const machines = read.filter((machine) => listed.includes(machine.name));
   return {
     machines,
     said: `${many(machines.length, 'machine')} converted from ${HOSTS_FILE} (${machines.map((machine) => machine.name).join(', ')}).`,
@@ -106,6 +110,17 @@ export async function init(args, { print, complain, cwd, hostname }) {
     return 0;
   }
   const root = resolve(cwd, options.root ?? '.');
+  if (!(await stat(root).then((found) => found.isDirectory(), () => false))) {
+    await complain(`${options.root === undefined ? 'This folder' : '--root'} is not a folder that exists: nothing was created.\nTry runline work init --help\n`);
+    return 2;
+  }
+  // The two files go in a real folder .runline of this folder: never through a link, never over a file.
+  const folder = await lstat(join(root, '.runline')).catch(() => null);
+  if (folder && !folder.isDirectory()) {
+    await complain(folder.isSymbolicLink() ? '.runline is a link: init does not write through a link. Nothing was written.\n'
+      : '.runline is a file, and init writes its two files in a folder of that name: move it away. Nothing was written.\n');
+    return 1;
+  }
   const there = (file) => `${file} is already there: not written, nothing in it was changed.`;
   const out = [];
   let wrote = 0;
