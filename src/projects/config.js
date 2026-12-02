@@ -100,10 +100,17 @@ export async function readProjects({ root, file = null, home = homedir(), stores
   const storeOf = new Map(known.map((s) => [s.id, s.root]));
 
   const projects = new Map();
+  const owner = new Map(); // folder -> the project it was given to first
+  // A folder read by two projects would show each of its agents twice: the first keeps it.
   const add = (id, folders) => {
     const project = projects.get(id) ?? { id, label: id, folders: [] };
-    for (const f of folders) if (!project.folders.includes(f)) project.folders.push(f);
-    projects.set(id, project);
+    for (const f of folders.map((folder) => resolve(folder))) {
+      const first = owner.get(f) ?? id;
+      if (first !== id) problems.push(`${f} is already in ${first}: left out of ${id}`);
+      else if (!project.folders.includes(f)) project.folders.push(f);
+      owner.set(f, first);
+    }
+    if (project.folders.length) projects.set(id, project);
   };
   for (const name of wanted === 'all' ? [...storeOf.keys()] : wanted ?? []) {
     if (storeOf.has(name)) add(slug(name), [storeOf.get(name)]);

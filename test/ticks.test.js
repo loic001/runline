@@ -104,3 +104,29 @@ test('the openspec adapter gives each task its tick, its lane start and its bloc
   assert.equal(byId.get('1.3').tickedAt, undefined);
   assert.equal(snapshot.source.skipped, 0);
 });
+
+test('the same tick committed again later keeps its first time', async () => {
+  const log = [
+    '\x00aaa\x001', '', '--- a/openspec/changes/maps/tasks.md', '+++ b/openspec/changes/maps/tasks.md', '-- [ ] 1.1 Do it', '+- [x] 1.1 Do it',
+    '\x00bbb\x005', '', '--- a/openspec/changes/maps/tasks.md', '+++ b/openspec/changes/maps/tasks.md', '-- [ ] 1.1 Do it', '+- [x] 1.1 Do it',
+  ].join('\n');
+  assert.equal(parseTicks(log).ticks.get(tickKey('maps', '1.1 Do it')), 1000);
+
+  // A lane branch ticks at 10:00; main gets the same line in its own commit at 12:00.
+  const root = folder('two-branches');
+  const file = join(root, 'openspec/changes/maps/tasks.md');
+  mkdirSync(join(root, 'openspec/changes/maps'), { recursive: true });
+  const commit = (box, date) => {
+    writeFileSync(file, `- [${box}] 1.1 Draw the coast\n`);
+    git(root, ['add', '-A']);
+    git(root, ['commit', '-q', '-m', `box ${box}`], date);
+  };
+  git(root, ['init', '-q', '-b', 'main']);
+  commit(' ', '2027-01-15T08:00:00Z');
+  git(root, ['checkout', '-q', '-b', 'lane/coast']);
+  commit('x', '2027-01-15T10:00:00Z');
+  git(root, ['checkout', '-q', 'main']);
+  commit('x', '2027-01-15T12:00:00Z');
+  const { ticks } = await readTicks({ root });
+  assert.equal(ticks.get(tickKey('maps', '1.1 Draw the coast')), at('2027-01-15T10:00:00Z'));
+});

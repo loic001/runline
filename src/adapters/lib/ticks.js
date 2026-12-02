@@ -13,6 +13,8 @@ export const tickKey = (change, title) => `${change}\n${title.trim().replace(/\s
 /**
  * `{ ticks: Map(key -> ms), skipped }` from the text of `git log --format=%x00%H%x00%at -p -U0`,
  * oldest commit first. A tick taken back later is forgotten; ticked again, it takes the new time.
+ * The same tick added again without being taken back (another branch, a squash merge) keeps
+ * its first time: the later commit only carries it.
  */
 export function parseTicks(text) {
   const ticks = new Map();
@@ -22,7 +24,7 @@ export function parseTicks(text) {
   const close = () => {
     if (!commit) return;
     for (const key of commit.removed) if (!commit.added.has(key)) ticks.delete(key);
-    for (const key of commit.added) if (!commit.removed.has(key) || !ticks.has(key)) ticks.set(key, commit.at);
+    for (const key of commit.added) if (!ticks.has(key)) ticks.set(key, commit.at);
     commit = null;
   };
   for (const line of text.split('\n')) {

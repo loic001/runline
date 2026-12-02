@@ -69,6 +69,20 @@ test('runline.projects.json: stores, their code, plain folders, people', async (
   await assert.rejects(readProjects({ root, file: 'missing.json', stores }), /cannot be read/);
 });
 
+test('a folder belongs to one project only: the second that names it is told', async () => {
+  const root = folder('config-shared');
+  const stores = async () => ({ stores: [{ id: 'acme', root: '/plans/acme' }, { id: 'platform', root: '/plans/platform' }], from: 'openspec store list' });
+  writeFileSync(join(root, 'runline.projects.json'), JSON.stringify({
+    projects: [{ id: 'acme', code: ['/code/mono'] }, { id: 'platform', code: ['/code/mono/', '/code/infra'] }, { id: 'again', path: '/plans/acme' }],
+  }));
+  const got = await readProjects({ root, stores });
+  assert.deepEqual(got.projects, [
+    { id: 'acme', label: 'acme', folders: ['/plans/acme', '/code/mono'] },
+    { id: 'platform', label: 'platform', folders: ['/plans/platform', '/code/infra'] },
+  ]);
+  assert.deepEqual(got.problems, ['/code/mono is already in acme: left out of platform', '/plans/acme is already in acme: left out of again']);
+});
+
 /** A fake adapter: one agent per folder, and one agent seen from both folders. */
 const fake = () => {
   const read = async (ctx) => {

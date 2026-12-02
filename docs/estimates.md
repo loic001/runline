@@ -7,9 +7,9 @@ Loïc, 2026-12-02: a time to finish, reliable and honest, per change, per projec
 A **duration** is the time a finished task took:
 
 - **start**: the first sign of an agent that took the task: the start of its transcript. An agent takes a task when it was asked `Task 2.3 of buyer-trust-score` (what the lane runners write; `src/adapters/claude/task.js`). Without such an agent, the time a lane file gives (below). Signs after the tick do not count: they are fixes of a review.
-- **end**: the commit that ticked its box: the author time of the commit that added its `- [x]` line to `tasks.md`. One `git log --branches -p -U0 -- openspec/changes` gives it for every task at once, which is what `git log -S'- [x] <id>'` gives task by task (`src/adapters/lib/ticks.js`). A tick taken back is forgotten, a tick given again takes the new time. A task is known by its change and its words, not by its number alone.
+- **end**: the commit that ticked its box: the author time of the commit that added its `- [x]` line to `tasks.md`. One `git log --branches -p -U0 -- openspec/changes` gives it for every task at once, which is what `git log -S'- [x] <id>'` gives task by task (`src/adapters/lib/ticks.js`). A tick taken back is forgotten, a tick given again after that takes the new time. The same tick added again without being taken back (on another branch, by a squash merge) keeps its first time: the later commit only carries it. A task is known by its change and its words, not by its number alone.
 
-Only tasks with both ends, the start before the end, are kept. A box ticked and not committed has no end yet. Agents are read for the last 7 days, so older tasks have no start. Changes that are archived are not read.
+Only tasks with both ends, the start before the end, are kept. A finished task that waited for a person (below) is left out too: its time is the person's, and one such task of three days would make the P90 of ten-minute tasks; the estimate says how many were left out. A box ticked and not committed has no end yet. Agents are read for the last 7 days, so older tasks have no start. Changes that are archived are not read.
 
 From **20 durations** on, those above the **95th percentile** are dropped, and the page says how many.
 
@@ -18,7 +18,7 @@ From **20 durations** on, those above the **95th percentile** are dropped, and t
 Open tasks, less:
 
 - tasks that **wait for a person**: their title names a person (`a person`, `someone`, `by hand`, Loïc, or a name in `people` of `runline.projects.json`), a decision, a signature, an approval, a go; or their lane file says they are blocked. They are listed apart, `waits for a person`, with the reason, and never enter the estimate. The page says how many there are: it is what limits the estimate most.
-- lines that say a part of the plan cannot be read (`Its tasks cannot be read`, `OpenSpec counts 3 of 4`). They are neither work nor done, and the estimate says so.
+- lines that say a part of the plan cannot be read (`Its tasks cannot be read`, `OpenSpec counts 3 of 4`). They are neither work nor done, and the estimate says so. With nothing else left, the plan says `done as far as can be read`, or `its tasks cannot be read` when none can: never `all done`.
 
 Words, not meaning: `the decision table` is taken as a decision. What is found is shown, so it can be seen.
 
@@ -40,7 +40,7 @@ A date alone (`(2026-12-01)`) is not a start. A line without its change belongs 
 ## The pace now
 
 - **throughput**: tasks ticked per hour over the last 6 hours, the last hour weighing 6, the one before 5, down to 1. Shown, not used by the estimate.
-- **agents at work now**: those with a sign in the last 5 minutes. For a plan, those on one of its tasks; for a project, those of the project.
+- **agents at work now**: those with a sign in the last 5 minutes, counted as tasks at work: for a plan, a project or all, the distinct tasks of it that a running agent took. Two agents on one task (a retry, a reviewer) are one lane; an agent on no task (a chat, a review) is none, and the project and all say how many were left out. So a project never finishes before the one plan it holds.
 
 ## The estimate
 

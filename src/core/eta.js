@@ -40,15 +40,16 @@ export const isGap = (task) => /:(?:shut|not-read|closed-[0-9a-f]{16})$/.test(ta
 /**
  * Durations of finished tasks: `{ taskId, planId, project, ms }`. The start is the first
  * sign of an agent of the task (or a time its lane file gives), the end its tick.
- * A task without both ends, or with an end before its start, says nothing.
+ * A task without both ends, or with an end before its start, says nothing. Nor does a task
+ * that waited for a person (`waitsFor`): its time is the person's, not an agent's.
  */
-export function durationsOf({ tasks, agents }) {
+export function durationsOf({ tasks, agents }, people = []) {
   const starts = new Map();
   for (const a of agents) if (a.taskId && a.startedAt !== null && a.startedAt !== undefined) {
     starts.set(a.taskId, [...(starts.get(a.taskId) ?? []), a.startedAt]);
   }
   return tasks.flatMap((t) => {
-    if (!t.done || !Number.isFinite(t.tickedAt)) return [];
+    if (!t.done || !Number.isFinite(t.tickedAt) || waitsFor(t, people)) return [];
     const before = [...(starts.get(t.id) ?? []), ...(Number.isFinite(t.laneAt) ? [t.laneAt] : [])].filter((at) => at < t.tickedAt);
     if (!before.length) return [];
     return [{ taskId: t.id, planId: t.planId, project: t.project ?? null, ms: t.tickedAt - Math.min(...before) }];
@@ -127,9 +128,10 @@ export const confidence = (n) => (n < 10 ? 'low' : n < 30 ? 'medium' : 'high');
 
 /**
  * One estimate. `tasks`: those of the plan, the project or all. `pools`: durations of
- * the change, of the project, of all, in that order of preference. `lanes`: agents at work now.
+ * the change, of the project, of all, in that order of preference. `lanes`: tasks at work now.
+ * `idle`: agents at work on no task, left out of the lanes.
  */
-export function estimate({ tasks, pools, lanes, now, people = [], ticks = tasks.map((t) => t.tickedAt), runs, seed }) {
+export function estimate({ tasks, pools, lanes, idle = 0, now, people = [], ticks = tasks.map((t) => t.tickedAt), runs, seed }) {
   const gaps = tasks.filter(isGap);
   const real = tasks.filter((t) => !isGap(t));
   const done = real.filter((t) => t.done).length;
@@ -144,8 +146,14 @@ export function estimate({ tasks, pools, lanes, now, people = [], ticks = tasks.
   const limits = [];
   if (waiting.length) limits.push(`${waiting.length} ${waiting.length === 1 ? 'task waits' : 'tasks wait'} for a person, not counted`);
   if (gaps.length) limits.push('a part of the tasks cannot be read');
+  const waited = real.filter((t) => t.done && waitsFor(t, people)).length;
+  if (waited) limits.push(`${waited} finished ${waited === 1 ? 'task' : 'tasks'} waited for a person: ${waited === 1 ? 'its duration is' : 'their durations are'} left out`);
+  if (idle) limits.push(`${idle} ${idle === 1 ? 'agent' : 'agents'} at work on no task, not counted`);
 
-  if (!remaining) return { ...base, eta: null, says: waiting.length ? 'nothing left for agents' : 'all done', limits };
+  if (!remaining) {
+    const says = waiting.length ? 'nothing left for agents' : !gaps.length ? 'all done' : real.length ? 'done as far as can be read' : 'its tasks cannot be read';
+    return { ...base, eta: null, says, limits };
+  }
   const chosen = pools.find((p) => p.durations.length >= ETA.own) ?? pools.findLast((p) => p.durations.length >= ETA.least);
   if (!chosen) return { ...base, eta: null, says: 'not enough finished tasks yet', limits };
 
@@ -164,8 +172,16 @@ export function estimate({ tasks, pools, lanes, now, people = [], ticks = tasks.
  * `people`: names of persons a task may wait for.
  */
 export function forecast(state, { now = state.now, people = [], runs, seed } = {}) {
-  const durations = durationsOf(state);
+  const durations = durationsOf(state, people);
   const running = state.agents.filter((a) => a.state === 'running');
+  // A lane is a task at work: several agents on one task (a retry, a reviewer) are one,
+  // an agent on no task (a chat, a review) is none. The same for a plan, a project and all.
+  const at = (scope) => {
+    const ids = new Set(scope.map((t) => t.id));
+    const on = running.filter((a) => a.taskId && ids.has(a.taskId));
+    return { lanes: new Set(on.map((a) => a.taskId)).size, on };
+  };
+  const idleOf = (agents) => agents.filter((a) => !a.taskId).length;
   const projectOf = (x) => x.project ?? null;
   const tasksOf = Map.groupBy(state.tasks, (t) => t.planId);
   const names = [...new Set([...state.plans, ...state.agents].map(projectOf).filter((p) => p !== null))];
@@ -175,15 +191,13 @@ export function forecast(state, { now = state.now, people = [], runs, seed } = {
 
   const plans = new Map(state.plans.map((plan) => {
     const tasks = tasksOf.get(plan.id) ?? [];
-    const ids = new Set(tasks.map((t) => t.id));
     const own = { name: 'this plan', durations: durations.filter((d) => d.planId === plan.id).map((d) => d.ms) };
-    const lanes = running.filter((a) => ids.has(a.taskId)).length;
-    return [plan.id, estimate({ tasks, pools: [own, ofProject(projectOf(plan)), all], lanes, ...options })];
+    return [plan.id, estimate({ tasks, pools: [own, ofProject(projectOf(plan)), all], lanes: at(tasks).lanes, ...options })];
   }));
   const projects = new Map(names.map((project) => {
     const tasks = state.tasks.filter((t) => projectOf(t) === project);
-    const lanes = running.filter((a) => projectOf(a) === project).length;
-    return [project, estimate({ tasks, pools: [ofProject(project), all], lanes, ...options })];
+    const idle = idleOf(running.filter((a) => projectOf(a) === project));
+    return [project, estimate({ tasks, pools: [ofProject(project), all], lanes: at(tasks).lanes, idle, ...options })];
   }));
-  return { plans, projects, all: estimate({ tasks: state.tasks, pools: [all], lanes: running.length, ...options }) };
+  return { plans, projects, all: estimate({ tasks: state.tasks, pools: [all], lanes: at(state.tasks).lanes, idle: idleOf(running), ...options }) };
 }

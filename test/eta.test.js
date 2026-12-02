@@ -158,9 +158,51 @@ test('forecast: per plan, per project and for all, on the agents at work now', (
   const b = got.plans.get('openspec-crm:b');
   assert.deepEqual([b.eta.pool, b.eta.p50 / MIN], ['its project', 20]);
   const ops = got.projects.get('ops');
-  assert.deepEqual([ops.eta.pool, ops.remaining, ops.waiting.length, ops.lanes], ['all projects', 1, 1, 1]);
-  assert.deepEqual([got.all.remaining, got.all.lanes, got.all.eta.basedOn, got.all.pace.ticked], [4, 2, 8, 8]);
+  // The agent of ops is on no task: not a lane, and said.
+  assert.deepEqual([ops.eta.pool, ops.remaining, ops.waiting.length, ops.lanes], ['all projects', 1, 1, 0]);
+  assert.ok(ops.limits.includes('1 agent at work on no task, not counted'));
+  assert.deepEqual([got.all.remaining, got.all.lanes, got.all.eta.basedOn, got.all.pace.ticked], [4, 1, 8, 8]);
   // The same state gives the same answer.
   assert.deepEqual(forecast({ now: NOW, tasks, agents, plans }).all.eta, got.all.eta);
   assert.equal(ETA.runs, 1000);
+});
+
+test('a finished task that waited for a person is not a duration, and is said', () => {
+  const tasks = [
+    ...['1', '2', '3'].map((id) => task(id, { done: true, tickedAt: NOW - HOUR + 10 * MIN, laneAt: NOW - HOUR })),
+    task('4', { title: '4 Loïc signs off the copy', done: true, tickedAt: NOW, laneAt: NOW - 72 * HOUR }),
+    task('5', { done: true, tickedAt: NOW, laneAt: NOW - 72 * HOUR, blocked: 'waits for the bank' }),
+    task('6'),
+  ];
+  assert.deepEqual(durationsOf({ tasks, agents: [] }).map((d) => d.ms / MIN), [10, 10, 10]);
+  const got = forecast({ now: NOW, tasks, agents: [], plans: [{ id: 'openspec:p', title: 'p' }] }).plans.get('openspec:p');
+  assert.deepEqual([got.eta.p50 / MIN, got.eta.p90 / MIN], [10, 10]);
+  assert.ok(got.limits.includes('2 finished tasks waited for a person: their durations are left out'), got.limits.join(' | '));
+});
+
+test('a plan whose tasks cannot be read is never all done', () => {
+  const shut = estimate({ tasks: [task('shut', { title: 'Its tasks cannot be read' })], pools: [pool('this plan', [10, 10, 10])], lanes: 0, now: NOW });
+  assert.equal(shut.says, 'its tasks cannot be read');
+  const part = estimate({ tasks: [task('1', { done: true }), task('not-read')], pools: [pool('this plan', [10, 10, 10])], lanes: 0, now: NOW });
+  assert.equal(part.says, 'done as far as can be read');
+  assert.equal(estimate({ tasks: [task('1', { done: true })], pools: [], lanes: 0, now: NOW }).says, 'all done');
+});
+
+test('agents at work: one lane per task at work, the same way for a plan, its project and all', () => {
+  const tasks = [
+    ...Array.from({ length: 3 }, (_, i) => task(`d${i}`, { done: true, tickedAt: NOW - HOUR, laneAt: NOW - HOUR - 30 * MIN, project: 'crm' })),
+    ...['1', '2', '3', '4'].map((id) => task(id, { project: 'crm' })),
+  ];
+  const agents = [
+    { id: 'a', taskId: 'openspec:p:1', startedAt: NOW - MIN, state: 'running', project: 'crm' },
+    { id: 'b', taskId: 'openspec:p:1', startedAt: NOW - MIN, state: 'running', project: 'crm' }, // a reviewer of the same task
+    ...['c', 'd', 'e'].map((id) => ({ id, taskId: null, startedAt: NOW - MIN, state: 'running', project: 'crm' })),
+  ];
+  const got = forecast({ now: NOW, tasks, agents, plans: [{ id: 'openspec:p', title: 'p', project: 'crm' }] });
+  const plan = got.plans.get('openspec:p');
+  const project = got.projects.get('crm');
+  assert.deepEqual([plan.lanes, project.lanes, got.all.lanes], [1, 1, 1]);
+  assert.equal(project.eta.p50, plan.eta.p50);
+  assert.ok(project.limits.includes('3 agents at work on no task, not counted'), project.limits.join(' | '));
+  assert.ok(!plan.limits.some((l) => l.includes('on no task')));
 });

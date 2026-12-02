@@ -54,7 +54,7 @@ Without anything more, runline reads the folder it runs in. To see several proje
 
 A project is an OpenSpec store, as `openspec store list --json` gives them (`"stores": "all"`, or a list of names), or a folder with `openspec/` (`path`). `code` adds the folders where its code lives: a store may hold the plans while the code is in other repositories. Every folder of a project is read by every source, and all that comes out carries the project. Without the `openspec` command, its registry file is read instead. A store that is not found is said in the terminal; the others are read.
 
-On the page, a row of buttons at the top: `All projects`, then each, with what is at work and what is open. Every view shows the chosen one, and the address keeps it (`#p=crm`), so a link opens the same project. Only the needs of `runline.needs.md` in the folder runline runs in can be answered.
+On the page, a row of buttons at the top: `All projects`, then each, with what is at work and what is open. Every view shows the chosen one, and the address keeps it (`#p=crm`), so a link opens the same project. Only the needs of `runline.needs.md` in the folder runline runs in can be answered. A folder belongs to one project: listed again in another, it is left out there and the page says so, so its agents are not shown twice.
 
 ## When the work ends
 
