@@ -14,6 +14,8 @@ export const HELP = `runline: see where your coding agents are.
     --projects <file>  the projects to read (by default runline.projects.json here)
     --help, --version
 
+  runline work         run the tasks of a project on your machines: runline work --help
+
 It reads, and answers on this machine only. It writes one file,
 runline.answers.md next to runline.needs.md, only when you press Apply.
 `;
