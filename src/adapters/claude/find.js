@@ -22,8 +22,21 @@ export async function findGroups(ctx, since, onFault) {
       return [];
     }
   };
-  const sessions = (await inTurns(await folders(top), (project) => orFault(project, async () => (await folders(join(top, project))).map((session) => ({ project, session }))), 8)).flat();
-  return (await inTurns(sessions, (s) => orFault(s.project, () => groupsOf(top, s, since, ctx.signal)), 8)).flat();
+  const projects = await folders(top);
+  const sessions = (await inTurns(projects, (project) => orFault(project, async () => (await folders(join(top, project))).map((session) => ({ project, session }))), 8)).flat();
+  const nested = (await inTurns(sessions, (s) => orFault(s.project, () => groupsOf(top, s, since, ctx.signal)), 8)).flat();
+  const alone = (await inTurns(projects, (project) => orFault(project, () => sessionsAlone(top, project, since)), 8)).flat();
+  return [...nested, ...alone];
+}
+
+/** Sessions run on their own (claude -p, a lane runner): each is one agent of its own group. */
+async function sessionsAlone(top, project, since) {
+  const folder = join(top, project);
+  const names = (await files(folder)).map((name) => name.match(/^([0-9a-f-]{36})\.jsonl$/)).filter(Boolean);
+  const found = await inTurns(names, async ([name, id]) => ({ id, info: await fileInfo(join(folder, name)) }));
+  return found
+    .filter((s) => s.info && s.info.mtimeMs >= since)
+    .map((s) => ({ project, session: s.id, alone: true, agents: [{ agentId: s.id, info: s.info, meta: join(folder, `${s.id}.meta.json`) }] }));
 }
 
 async function groupsOf(top, { project, session }, since, signal) {

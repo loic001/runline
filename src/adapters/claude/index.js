@@ -144,15 +144,26 @@ export function claudeAdapter() {
 
   async function readSession(ctx, group, out) {
     const runId = `claude:${opaque(group.project, group.session)}`;
-    out.runs.push({ id: runId, title: `Session ${clean(group.session.slice(0, 8)) ?? ''}`.trim() });
+    const first = group.alone ? await readTranscript(group.agents[0], ctx.signal) : null;
+    const folder = first?.cwd ? clean(first.cwd.split('/').filter(Boolean).pop()) : null;
+    out.runs.push({ id: runId, title: group.alone && folder ? folder : `Session ${clean(group.session.slice(0, 8)) ?? ''}`.trim() });
     for (const agent of group.agents) {
-      const transcript = await readTranscript(agent, ctx.signal);
+      const transcript = group.alone ? first : await readTranscript(agent, ctx.signal);
       const agentId = `claude:${opaque(runId, agent.agentId)}`;
-      out.agents.push({ id: agentId, label: (await description(agent)) ?? 'Agent', runId });
+      const label = group.alone ? aloneLabel(folder, transcript?.asked) : (await description(agent)) ?? 'Agent';
+      out.agents.push({ id: agentId, label, runId });
       const end = transcript.end ?? null;
       const evidence = !end ? [] : [end.kind === 'stopped' ? end : { kind: 'result', at: end.at, summary: end.text }];
       add(out, { id: `${agentId}.1`, agentId, evidence }, transcript, agent);
     }
+  }
+
+  /** A lane session: its folder and what it was asked, in a few words. */
+  function aloneLabel(folder, asked) {
+    const text = typeof asked === 'string' ? asked : '';
+    const task = text.match(/\bTask (\S+) of ([\w-]+)/);
+    const what = task ? `${task[1]}` : /Full run of/.test(text) ? 'full run' : /Read only review/.test(text) ? 'review' : /\.review\.md/.test(text) ? 'fix' : null;
+    return clean([folder, what].filter(Boolean).join(' ')) ?? 'Session';
   }
 
   function add(out, attempt, transcript, agent) {
