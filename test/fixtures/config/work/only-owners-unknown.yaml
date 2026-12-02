@@ -4,5 +4,5 @@ integration: integ/main
 run: [billing, search]
 tests: { full: npm test }
 owners:
-  serach:   #! owners.serach | is not a change that run lists, did you mean search?
+  serach:   #! owners.serach | is not a change that run lists
     "2": [packages/db]

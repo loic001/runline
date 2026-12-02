@@ -1,0 +1,10 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, search]
+tests: { full: npm test }
+owners:
+  billing:
+    "1": [./packages/db, packages/api/]
+    "2": [packages/db/]
+guard: { protect: [] }

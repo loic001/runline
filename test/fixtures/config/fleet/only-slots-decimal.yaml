@@ -1,0 +1,4 @@
+version: 1
+accounts: { main: subscription }
+machines:
+  laptop: { local: true, account: main, slots: 4.0 }   #! machines.laptop.slots | written without a decimal point

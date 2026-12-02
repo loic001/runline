@@ -1,0 +1,5 @@
+version: 1
+project: atlas
+integration: integ/   #! integration | takes the name of a branch
+run: [billing]
+tests: { full: npm test }

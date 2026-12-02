@@ -37,6 +37,8 @@ export function validate(schema, value) {
         case 'const': if (!same(v, arg)) fail('is not the one value allowed'); break;
         case 'enum': if (!arg.some((one) => same(v, one))) fail('is none of the values allowed'); break;
         case 'pattern': if (typeof v === 'string' && !new RegExp(arg, 'u').test(v)) fail('does not match its pattern'); break;
+        case 'maxLength': if (typeof v === 'string' && v.length > arg) fail(`is longer than ${arg}`); break;
+        case 'minLength': if (typeof v === 'string' && v.length < arg) fail(`is shorter than ${arg}`); break;
         case 'minimum': if (typeof v === 'number' && v < arg) fail(`is under ${arg}`); break;
         case 'maximum': if (typeof v === 'number' && v > arg) fail(`is over ${arg}`); break;
         case 'exclusiveMinimum': if (typeof v === 'number' && v <= arg) fail(`is not over ${arg}`); break;

@@ -2,11 +2,15 @@
 // for a key that is not known, the nearest known one. All of them are gathered, none
 // stops the reading, and none ever carries a value: a value may be a secret.
 
-import { SECRET_MESSAGE, looksSecret, shown } from './secret.js';
+import { SECRET_MESSAGE, hasControl, looksSecret, printable, shown } from './secret.js';
 import { UNITS } from './units.js';
 import { nearest } from './words.js';
 import { parseYaml } from './yaml.js';
 
+/** The longest value, and the longest key a person names, that are looked at. */
+export const MAX_WORDS = 512;
+export const MAX_KEY = 128;
+const WHOLE = 'takes a whole number written without a decimal point';
 const SAID = '(a key)'; // in place of a key that has the shape of a secret
 const what = (node) => (node.kind === 'map' ? 'a map' : node.kind === 'list' ? 'a list'
   : node.value === null ? 'nothing' : typeof node.value === 'string' ? 'words' : typeof node.value === 'number' ? 'a number' : 'true or false');
@@ -14,7 +18,7 @@ const what = (node) => (node.kind === 'map' ? 'a map' : node.kind === 'list' ? '
 export const under = (key, name) => (key ? `${key}.${name}` : name);
 
 /** One line for the terminal: `file:line  key: message`. */
-export const formatProblem = ({ file, line, key, message }) => `${file}:${line}  ${key ? `${key}: ` : ''}${message}`;
+export const formatProblem = ({ file, line, key, message }) => printable(`${file}:${line}  ${key ? `${key}: ` : ''}${message}`);
 
 /**
  * Opens a file whose first key is `version: 1`.
@@ -34,11 +38,17 @@ export function open(text, file, spec) {
   };
   const unread = (node) => !node || node.kind === 'bad';
 
-  /** Words that match, or undefined after saying why not. */
-  function words(node, key, pattern, takes) {
+  /** What is wrong with a text before its own shape is looked at, or null. Its length first: no pattern runs on a long one. */
+  const refusal = (text, most, command) => (text.length > most ? `is longer than ${most} characters`
+    : hasControl(text) ? 'holds a control character'
+      : looksSecret(text, { command }) ? SECRET_MESSAGE : null);
+
+  /** Words that match, or undefined after saying why not. A `command` is checked for known key formats only. */
+  function words(node, key, pattern, takes, { command = false } = {}) {
     if (unread(node)) return undefined;
     if (node.kind !== 'scalar' || typeof node.value !== 'string') return void wrong(node, key, takes);
-    if (looksSecret(node.value)) return void say(node.line, key, SECRET_MESSAGE);
+    const why = refusal(node.value, MAX_WORDS, command);
+    if (why) return void say(node.line, key, why);
     if (!pattern.test(node.value)) return void say(node.line, key, `takes ${takes}`);
     return node.value;
   }
@@ -47,7 +57,8 @@ export function open(text, file, spec) {
   function oneOf(node, key, known, takes) {
     if (unread(node)) return undefined;
     if (node.kind !== 'scalar' || typeof node.value !== 'string') return void wrong(node, key, takes);
-    if (looksSecret(node.value)) return void say(node.line, key, SECRET_MESSAGE);
+    const why = refusal(node.value, MAX_WORDS, false);
+    if (why) return void say(node.line, key, why);
     if (known.includes(node.value)) return node.value;
     const near = nearest(node.value, known);
     return void say(node.line, key, `takes ${takes}${near ? `, did you mean ${near}?` : ''}`, near);
@@ -66,18 +77,20 @@ export function open(text, file, spec) {
   function number(node, key, { least, most, whole = true }, takes) {
     if (unread(node)) return undefined;
     if (node.kind !== 'scalar' || typeof node.value !== 'number') {
-      if (node.kind === 'scalar' && looksSecret(node.value)) return void say(node.line, key, SECRET_MESSAGE);
-      return void wrong(node, key, takes);
+      const why = node.kind === 'scalar' && typeof node.value === 'string' ? refusal(node.value, MAX_WORDS, false) : null;
+      return void (why ? say(node.line, key, why) : wrong(node, key, takes));
     }
     if ((whole && !Number.isInteger(node.value)) || node.value < least || node.value > most) return void say(node.line, key, `takes ${takes}`);
+    // 3.0 is 3 for one reader and a decimal for another
+    if (whole && node.decimal) return void say(node.line, key, `${WHOLE}: ${takes}`);
     return node.value;
   }
 
   function truth(node, key, takes) {
     if (unread(node)) return undefined;
     if (node.kind !== 'scalar' || typeof node.value !== 'boolean') {
-      if (node.kind === 'scalar' && looksSecret(node.value)) return void say(node.line, key, SECRET_MESSAGE);
-      return void wrong(node, key, takes);
+      const why = node.kind === 'scalar' && typeof node.value === 'string' ? refusal(node.value, MAX_WORDS, false) : null;
+      return void (why ? say(node.line, key, why) : wrong(node, key, takes));
     }
     return node.value;
   }
@@ -89,6 +102,7 @@ export function open(text, file, spec) {
   function map(node, key, line, { known, required = [], elsewhere = {}, takes = 'a map' }) {
     if (unread(node)) return null;
     if (node.kind !== 'map') return void wrong(node, key, `${takes} (\`key: value\` lines)`) ?? null;
+    const byKey = new Map(node.entries.map((entry) => [entry.key, entry]));
     for (const entry of node.entries) {
       if (known.includes(entry.key)) continue;
       const name = shown(entry.key) ?? SAID;
@@ -96,7 +110,7 @@ export function open(text, file, spec) {
       say(entry.line, under(key, name), Object.hasOwn(elsewhere, entry.key) ? elsewhere[entry.key]
         : `runline does not know this key${near ? `, did you mean ${near}?` : `: here it reads ${known.join(', ')}`}`, near);
     }
-    const find = (name) => node.entries.find((entry) => entry.key === name);
+    const find = (name) => byKey.get(name);
     // What is missing can only be told of a file read whole.
     if (yaml.complete) for (const name of required) if (!find(name)) say(line, under(key, name), typeof required === 'object' && !Array.isArray(required) ? required[name] : 'is missing');
     return { get: (name) => find(name)?.value, line: (name) => find(name)?.line ?? line, has: (name) => Boolean(find(name)) };
@@ -107,8 +121,9 @@ export function open(text, file, spec) {
     if (unread(node)) return null;
     if (node.kind !== 'map') return void wrong(node, key, `${takes} (\`key: value\` lines)`) ?? null;
     return node.entries.filter((entry) => {
-      if (looksSecret(entry.key)) say(entry.line, under(key, SAID), SECRET_MESSAGE);
-      else if (!pattern.test(entry.key)) say(entry.line, under(key, shown(entry.key)), `is not ${isNot}`);
+      const why = refusal(entry.key, MAX_KEY, false);
+      if (why) say(entry.line, under(key, SAID), why);
+      else if (!pattern.test(entry.key)) say(entry.line, under(key, shown(entry.key) ?? SAID), `is not ${isNot}`);
       else return true;
       return false;
     });
@@ -135,7 +150,10 @@ export function open(text, file, spec) {
   };
 
   const root = yaml.root;
-  if (root === null) say(1, null, `the file is empty: it begins with version: 1`);
+  if (root === null) {
+    // empty, unless the reader of YAML already said why it read nothing
+    if (yaml.complete) say(1, null, 'the file is empty: it begins with version: 1');
+  }
   else if (root.kind === 'bad') ; // already said
   else if (root.kind !== 'map') say(root.line, null, `the file takes \`key: value\` lines, beginning with version: 1, not ${what(root)}`);
   else {
@@ -149,6 +167,7 @@ export function open(text, file, spec) {
         say(version.line, 'version', 'runline reads version 1 of this file, not the version written here');
         return { ...tools, done, top: null };
       }
+      if (version.value.decimal) say(version.line, 'version', `${WHOLE}: version: 1`);
       if (root.entries[0] !== version) say(version.line, 'version', 'comes first: the file begins with version: 1');
     }
     return { ...tools, done, top: map(root, '', root.line, spec) };

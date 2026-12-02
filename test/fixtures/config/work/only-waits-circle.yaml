@@ -1,0 +1,11 @@
+version: 1
+project: atlas
+integration: integ/main
+run:
+  - change: billing
+    waits: { "2": search 3 }   #! run[1].waits.2 | is in a circle of waits
+  - change: search
+    waits: { "1": billing 4 }   #! run[2].waits.1 | is in a circle of waits
+  - change: reports
+    waits: { "1": billing 1 }
+tests: { full: npm test }

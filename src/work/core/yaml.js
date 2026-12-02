@@ -6,10 +6,19 @@
 
 import { shown } from './secret.js';
 
+/** The longest file that is read. */
+export const MAX_FILE = 256 * 1024;
+const MAX_LINE = 1024;
 const DEEP = 20;
 const NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 // What some readers of YAML take for a number, a time or a truth, and others for words.
-const ODD_NUMBER = /^[-+]?(?:\.?[0-9][0-9_]*(?:\.[0-9_]*)?(?:e[-+]?[0-9]+)?|0x[0-9a-f_]+|0o[0-7_]+|\.(?:inf|nan)|[0-9]+(?::[0-9]+)+)$/i;
+const ODD_NUMBER = /^[-+]?(?:\.?[0-9][0-9_]*(?:\.[0-9_]*)?(?:e[-+]?[0-9]+)?|0x[0-9a-f_]+|0o[0-7_]+|0b[01_]+|\.(?:inf|nan)|[0-9]+(?::[0-9]+)+(?:\.[0-9_]*)?)$/i;
+const DATE = /^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[Tt ][0-9:.+Zz -]*)?$/;
+// Characters that begin something else than words: a key or a value that begins with one is quoted.
+const MARKS = '?,[]{}&*!|>%@`';
+const NO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const LINE_BREAK = /\r(?!\n)|[\x85\u2028\u2029]/;
+const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/;
 const ODD_WORD = /^(?:y|n|yes|no|on|off|true|false|null)$/i;
 const BLOCK_TEXT = /^[|>][-+0-9]{0,2}$/;
 
@@ -25,6 +34,13 @@ const REFUSED = {
   colon: 'a colon followed by a space inside a value: quote the value',
   truth: 'write true or false, or quote the word',
   number: 'a number written this way is not read: write it plainly, or quote it',
+  date: 'a date written this way is not read: quote it',
+  begin: 'a value cannot begin with this character: quote it',
+  key: 'a key cannot begin with this character: quote it',
+  bracket: 'a bracket or a brace inside words on one line: quote the words',
+  escape: 'an escape that is not read: \\\\, \\", \\n, \\t, \\xNN and \\uNNNN are',
+  noKey: 'a key cannot be named __proto__, constructor or prototype',
+  noValue: 'a key without a value: write `key: value`',
   quote: 'a quoted text that does not end on its line',
   list: 'a list begins on its own line, or is written [a, b]',
   empty: 'an empty item between two commas',
@@ -56,8 +72,17 @@ function quoted(s, p) {
       else return { value, end: i + 1 };
     } else if (c === '\\') {
       const next = s[(i += 1)];
+      if (next === undefined) refuse(REFUSED.quote);
+      const digits = { x: 2, u: 4 }[next];
+      if (digits) {
+        const code = s.slice(i + 1, i + 1 + digits);
+        if (!new RegExp(`^[0-9a-fA-F]{${digits}}$`).test(code)) refuse(REFUSED.escape);
+        value += String.fromCharCode(Number.parseInt(code, 16));
+        i += digits;
+        continue;
+      }
       const known = { '\\': '\\', '"': '"', n: '\n', t: '\t', '/': '/' }[next];
-      if (known === undefined) refuse(next === undefined ? REFUSED.quote : `the escape \\${/[\x21-\x7e]/.test(next) ? next : '?'} is not read: \\\\, \\", \\n and \\t are`);
+      if (known === undefined) refuse(REFUSED.escape);
       value += known;
     } else if (c === '"') return { value, end: i + 1 };
     else value += c;
@@ -101,7 +126,7 @@ function plain(text) {
   if (BLOCK_TEXT.test(text)) refuse(REFUSED.text);
   if (isItem(text)) refuse(REFUSED.list);
   if (text === '?' || text.startsWith('? ')) refuse(REFUSED.ask);
-  if ('@`%|>[]{},'.includes(c)) refuse(`a value cannot begin with ${c}: quote it`);
+  if (MARKS.includes(c)) refuse(REFUSED.begin);
   if (/:(?: |$)/.test(text)) refuse(REFUSED.colon);
   if (text === 'true') return true;
   if (text === 'false') return false;
@@ -109,6 +134,7 @@ function plain(text) {
   if (ODD_WORD.test(text)) refuse(REFUSED.truth);
   if (NUMBER.test(text)) return Number(text);
   if (ODD_NUMBER.test(text)) refuse(REFUSED.number);
+  if (DATE.test(text)) refuse(REFUSED.date);
   return text;
 }
 
@@ -128,19 +154,39 @@ export function parseYaml(text) {
     problem(line, message, key);
   };
 
+  const source = String(text).replace(/^\uFEFF/, '');
+  const unread = (line, message) => ({ root: null, problems: [{ line, key: null, message }], complete: false });
+  if (source.length > MAX_FILE) return unread(1, 'the file is longer than 256 KB: it is not read');
+  // Some readers end a line there and others do not: what the file says cannot be told.
+  const odd = LINE_BREAK.exec(source);
+  if (odd) return unread(source.slice(0, odd.index).split('\n').length, 'a line break that is not a line feed (a lone carriage return, U+0085, U+2028 or U+2029): the file is not read');
+
   const L = [];
   let begun = false;
-  const all = String(text).replace(/^\uFEFF/, '').split(/\r?\n/);
+  let marked = false;
+  const all = source.split(/\r?\n/);
   for (let n = 1; n <= all.length; n += 1) {
-    const whole = all[n - 1].trimEnd();
+    if (all[n - 1].length > MAX_LINE) {
+      drop(n, `a line longer than ${MAX_LINE} characters is not read`);
+      continue;
+    }
+    const whole = all[n - 1].replace(/[ \t]+$/, '');
     const lead = /^[ \t]*/.exec(whole)[0];
     const content = whole.slice(lead.length);
-    if (content === '' || content[0] === '#') continue;
+    if (content === '') continue;
+    if (CONTROL.test(content)) {
+      drop(n, 'a control character: the line is not read');
+      continue;
+    }
+    if (content[0] === '#') continue;
     if (lead.includes('\t')) drop(n, 'a tab: indent with spaces');
     else if (content.replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '').includes('\t')) drop(n, 'a tab: write spaces');
     else if (!lead && /^(?:---|\.\.\.)(?: |$)/.test(content)) {
-      if (!begun && content.startsWith('---') && ended(content, spaces(content, 3))) continue;
-      if (!begun && content.startsWith('---')) {
+      if (!begun && !marked && content.startsWith('---') && ended(content, spaces(content, 3))) {
+        marked = true;
+        continue;
+      }
+      if (!begun && !marked && content.startsWith('---')) {
         drop(n, 'a document begins on the line below ---, not on it');
         continue;
       }
@@ -159,10 +205,20 @@ export function parseYaml(text) {
   const skipDeeper = (indent) => {
     while (i < L.length && L[i].indent > indent) i += 1;
   };
+  const lines = new WeakMap(); // by map, the line of each of its keys: a key is looked up, never searched
+  const mapAt = (line) => {
+    const node = { kind: 'map', line, entries: [] };
+    lines.set(node.entries, new Map());
+    return node;
+  };
   const add = (node, key, line, value) => {
-    const first = node.entries.find((entry) => entry.key === key);
-    if (first) problem(line, `written twice, first on line ${first.line}`, key);
-    else node.entries.push({ key, line, value });
+    const known = lines.get(node.entries);
+    if (NO_KEYS.has(key)) drop(line, REFUSED.noKey);
+    else if (known.has(key)) problem(line, `written twice, first on line ${known.get(key)}`, key);
+    else {
+      known.set(key, line);
+      node.entries.push({ key, line, value });
+    }
   };
 
   /** `{ node, end }` of the value that begins at `p`, on one line. */
@@ -175,10 +231,14 @@ export function parseYaml(text) {
       return { node: scalar(n, read.value, true), end: read.end };
     }
     let end = p;
-    while (end < s.length && !ended(s, end) && !(flow && ',]}'.includes(s[end]))) end += 1;
+    while (end < s.length && !ended(s, end) && !(flow && ',]}'.includes(s[end]))) {
+      if (flow && end > p && (s[end] === '[' || s[end] === '{')) refuse(REFUSED.bracket);
+      end += 1;
+    }
     const words = s.slice(p, end).trimEnd();
     if (words === '') refuse(REFUSED.empty);
-    return { node: scalar(n, plain(words)), end };
+    const read = plain(words);
+    return { node: { ...scalar(n, read), ...(typeof read === 'number' && words.includes('.') && { decimal: true }) }, end };
   }
 
   function flowList(s, start, n, depth) {
@@ -200,7 +260,7 @@ export function parseYaml(text) {
   }
 
   function flowMap(s, start, n, depth) {
-    const node = { kind: 'map', line: n, entries: [] };
+    const node = mapAt(n);
     const open = () => refuse('a map on one line that does not close: } is missing');
     let p = spaces(s, start + 1);
     if (s[p] === '}') return { node, end: p + 1 };
@@ -209,7 +269,8 @@ export function parseYaml(text) {
       if (s[p] === ',' || s[p] === '}') refuse(REFUSED.empty);
       let key;
       let colon;
-      if (s[p] === '"' || s[p] === "'") {
+      const bare = s[p] !== '"' && s[p] !== "'";
+      if (!bare) {
         const read = quoted(s, p);
         key = read.value;
         colon = spaces(s, read.end);
@@ -217,12 +278,15 @@ export function parseYaml(text) {
       } else {
         colon = colonAt(s, p, true);
         key = s.slice(p, colon < 0 ? s.length : colon).split(/[,}\]]| #/)[0].trim();
+        if (key === '?' || key.startsWith('? ')) refuse(REFUSED.ask);
+        if (key === '<<' && colon >= 0) refuse(REFUSED.merge);
+        if (key !== '' && MARKS.includes(key[0])) refuse(REFUSED.key);
+        if (/[[{]/.test(key)) refuse(REFUSED.bracket);
       }
-      const name = shown(key);
       if (colon < 0 && key.includes(':')) refuse('a space is missing after a colon');
-      if (colon < 0) refuse(ended(s, spaces(s, p + key.length)) && !/[,}]/.test(s.slice(p)) ? 'a map on one line that does not close: } is missing' : `${name ?? 'a key'} has no value: write \`${name ?? 'key'}: value\``);
-      if (key === '<<') refuse(REFUSED.merge);
-      if (key === '') refuse(REFUSED.line);
+      if (colon < 0) refuse(ended(s, spaces(s, p + key.length)) && !/[,}]/.test(s.slice(p)) ? 'a map on one line that does not close: } is missing' : REFUSED.noValue);
+      if (key === '' && bare) refuse(REFUSED.line);
+      if (NO_KEYS.has(key)) refuse(REFUSED.noKey);
       p = spaces(s, colon + 1);
       let item = { node: scalar(n, null), end: p };
       if (!ended(s, p) && s[p] !== ',' && s[p] !== '}') item = value(s, p, n, true, depth + 1);
@@ -282,7 +346,7 @@ export function parseYaml(text) {
   const LESS = 'indented less than the lines above it, more than their parent';
 
   function map(indent, depth) {
-    const node = { kind: 'map', line: L[i].n, entries: [] };
+    const node = mapAt(L[i].n);
     while (i < L.length && L[i].indent >= indent) {
       const { n, text: words, indent: at } = L[i];
       i += 1;
@@ -290,8 +354,9 @@ export function parseYaml(text) {
       if (at > indent) drop(n, LESS);
       else if (isItem(words)) drop(n, 'a list item among the keys of a map');
       else if (!split || split.key === '') drop(n, words === '?' || words.startsWith('? ') ? REFUSED.ask : REFUSED.line);
+      else if (split.plain && (split.key === '?' || split.key.startsWith('? '))) drop(n, REFUSED.ask);
       else if (split.plain && split.key === '<<') drop(n, REFUSED.merge, '<<');
-      else if (split.plain && '&*!|>@`%?'.includes(split.key[0])) drop(n, REFUSED.line);
+      else if (split.plain && MARKS.includes(split.key[0])) drop(n, REFUSED.key);
       else {
         add(node, split.key, n, valueAfter(split.rest, n, split.key, indent, depth, true));
         continue;
@@ -349,7 +414,11 @@ export function parseYaml(text) {
 /** The plain value of a node. Throws on a value that was not read. */
 export function toPlain(node) {
   if (node === null) return null;
-  if (node.kind === 'map') return Object.fromEntries(node.entries.map((entry) => [entry.key, toPlain(entry.value)]));
+  if (node.kind === 'map') {
+    const plain = Object.create(null);
+    for (const entry of node.entries) plain[entry.key] = toPlain(entry.value);
+    return plain;
+  }
   if (node.kind === 'list') return node.items.map(toPlain);
   if (node.kind === 'scalar') return node.value;
   throw new Error(`line ${node.line}: a value that was not read`);

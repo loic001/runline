@@ -4,7 +4,6 @@
 // Only version, project, integration, run and tests.full are required.
 
 import { open } from './shape.js';
-import { nearest } from './words.js';
 
 export const WORK_FILE = '.runline/work.yaml';
 
@@ -12,11 +11,12 @@ const SECTIONS = ['version', 'project', 'integration', 'run', 'people', 'tests',
 const IN_FLEET = 'machines go in .runline/fleet.yaml, which serves every project: the file of a project names none';
 const ELSEWHERE = Object.fromEntries(['machines', 'machine', 'coordinator', 'accounts', 'account', 'fleet', 'hosts', 'ssh', 'slots', 'limits'].map((key) => [key, IN_FLEET]));
 
-const INSIDE = '(?!.*(?:^|/)\\.\\.(?:/|$))'; // never out of the project by ..
+const INSIDE = '(?!-)(?!.*(?:^|/)\\.\\.(?:/|$))'; // never out of the project by .., never read as an option by a leading dash
 /** The shapes of the words of the file. The same sources are in schemas/work.schema.json. */
 export const WORK_SHAPES = {
   project: '^[a-z][a-z0-9-]{0,23}$',
-  branch: '^(?!.*(?:\\.\\.|//))[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,98}[A-Za-z0-9_-])?$',
+  // a branch by the rules of git: not HEAD, no .., no //, no part that begins with a dot or a dash or ends in .lock, no / or dot at the end
+  branch: '^(?!HEAD$)(?!/)(?!.*(?:\\.\\.|//|\\.lock(?:/|$)|(?:^|/)[.-]))[A-Za-z0-9._/-]{0,99}[A-Za-z0-9_-]$',
   change: '^[a-z0-9][a-z0-9-]{0,63}$',
   task: '^[0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}$',
   wait: '^[a-z0-9][a-z0-9-]{0,63} [0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}$',
@@ -27,7 +27,7 @@ export const WORK_SHAPES = {
   file: `^${INSIDE}[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*$`,
   glob: `^${INSIDE}[A-Za-z0-9._@+*-]+(?:/[A-Za-z0-9._@+*-]+)*/?$`,
   label: '^[a-z][A-Za-z0-9-]{0,31}$',
-  numbered: '^[A-MO-Za-z0-9._*-]*N{2,}[A-MO-Za-z0-9._*-]*$',
+  numbered: '^(?!-)[A-MO-Za-z0-9._*-]*N{2,}[A-MO-Za-z0-9._*-]*$',
   env: '^[A-Za-z_][A-Za-z0-9_]{0,99}\\*?$',
   host: '^(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$',
 };
@@ -48,6 +48,65 @@ const TAKES = {
 
 export const WORK_DEFAULTS = { timeLimit: '2h', attempts: 3, protect: ['.runline/'] };
 
+/** One way to write a folder: `./a`, `a/` and `a` are `a`. */
+export const sameFolder = (folder) => folder.split('/').filter((part) => part !== '' && part !== '.').join('/') || '.';
+
+const numbers = (task) => task.split('.').map(Number);
+const before = (a, b) => {
+  const [x, y] = [numbers(a), numbers(b)];
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) if ((x[i] ?? -1) !== (y[i] ?? -1)) return (x[i] ?? -1) - (y[i] ?? -1);
+  return 0;
+};
+
+/** By node, the group of nodes that reach each other (Tarjan, without recursion). `edges`: node to nodes. */
+function circles(edges) {
+  const index = new Map();
+  const low = new Map();
+  const group = new Map();
+  const stack = [];
+  const on = new Set();
+  let next = 0;
+  let groups = 0;
+  const enter = (node) => {
+    index.set(node, next);
+    low.set(node, next);
+    next += 1;
+    stack.push(node);
+    on.add(node);
+  };
+  for (const start of edges.keys()) {
+    if (index.has(start)) continue;
+    enter(start);
+    const walk = [[start, 0]];
+    while (walk.length) {
+      const frame = walk.at(-1);
+      const [node, at] = frame;
+      const out = edges.get(node) ?? [];
+      if (at < out.length) {
+        frame[1] += 1;
+        const to = out[at];
+        if (!index.has(to)) {
+          enter(to);
+          walk.push([to, 0]);
+        } else if (on.has(to)) low.set(node, Math.min(low.get(node), index.get(to)));
+      } else {
+        walk.pop();
+        if (walk.length) low.set(walk.at(-1)[0], Math.min(low.get(walk.at(-1)[0]), low.get(node)));
+        if (low.get(node) === index.get(node)) {
+          let member;
+          do {
+            member = stack.pop();
+            on.delete(member);
+            group.set(member, groups);
+          } while (member !== node);
+          groups += 1;
+        }
+      }
+    }
+  }
+  return group;
+}
+
 /**
  * Reads the text of a work file. Gives `{ work, defaults, problems }`: `work` is null when
  * there is any problem; `defaults` names each default it took, `[{ key, value }]`;
@@ -63,12 +122,13 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     return given;
   };
   const values = (items) => items.map((item) => item.value);
+  const map = () => Object.create(null);
 
   const project = s.words(top.get('project'), 'project', P.project, TAKES.project);
   const integration = s.words(top.get('integration'), 'integration', P.branch, TAKES.branch);
 
   // run: what to build, in order
-  const before = s.count();
+  const start = s.count();
   const run = [];
   (s.list(top.get('run'), 'run', 'a list of changes') ?? []).forEach((item, i) => {
     const key = `run[${i + 1}]`;
@@ -87,19 +147,42 @@ export function readWork(text, { file = WORK_FILE } = {}) {
       if (change) run.push({ change, waits: [], line: item.line, key });
     }
   });
-  const listed = run.map((item) => item.change);
   // Rules between two places of the file are judged only when run itself was read whole.
-  const runRead = s.count() === before && top.has('run');
+  const runRead = s.count() === start && top.has('run');
+  const listed = new Map();
   if (runRead) {
     run.forEach((item, i) => {
-      const first = listed.indexOf(item.change);
-      if (first !== i) s.say(item.line, item.key, `is listed twice: ${item.change} is already item ${first + 1} of run`);
-      for (const wait of item.waits) {
-        if (listed.includes(wait.after.change)) continue;
-        const near = nearest(wait.after.change, listed);
-        s.say(wait.line, `${item.key}.waits.${wait.task}`, `waits for a change that run does not list${near ? `, did you mean ${near}?` : ''}`, near);
-      }
+      if (listed.has(item.change)) s.say(item.line, item.key, `is listed twice: it is already item ${listed.get(item.change) + 1} of run`);
+      else listed.set(item.change, i);
     });
+    // A task waits for the one it names, and for the tasks before it in its own change.
+    const edges = new Map();
+    const tasks = new Map();
+    const node = (change, task) => {
+      const name = `${change} ${task}`;
+      if (!edges.has(name)) {
+        edges.set(name, []);
+        if (!tasks.has(change)) tasks.set(change, []);
+        tasks.get(change).push(task);
+      }
+      return name;
+    };
+    const waits = run.flatMap((item) => item.waits.map((wait) => ({ item, wait })));
+    for (const { item, wait } of waits) {
+      if (!listed.has(wait.after.change)) s.say(wait.line, `${item.key}.waits.${wait.task}`, 'waits for a change that run does not list');
+      else edges.get(node(wait.after.change, wait.after.task)).push(node(item.change, wait.task));
+    }
+    for (const [change, numbersOf] of tasks) {
+      numbersOf.sort(before);
+      for (let i = 1; i < numbersOf.length; i += 1) edges.get(`${change} ${numbersOf[i - 1]}`).push(`${change} ${numbersOf[i]}`);
+    }
+    const group = circles(edges);
+    for (const { item, wait } of waits) {
+      if (!listed.has(wait.after.change)) continue;
+      const [from, to] = [`${wait.after.change} ${wait.after.task}`, `${item.change} ${wait.task}`];
+      if (from === to) s.say(wait.line, `${item.key}.waits.${wait.task}`, 'waits for itself');
+      else if (group.get(from) === group.get(to)) s.say(wait.line, `${item.key}.waits.${wait.task}`, 'is in a circle of waits: each task of the circle would wait for another, counting the tasks before it in its change');
+    }
   }
 
   // people: a task that names one of them waits for a person
@@ -107,34 +190,40 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     ? values(s.wordList(top.get('people'), 'people', 'a list of names', P.person, TAKES.person) ?? [])
     : byDefault('people', 'nobody: no task waits for a person by name', []);
 
-  // tests: how the work is checked
-  const tests = { full: undefined, folders: {} };
+  // tests: how the work is checked. A command is checked for known key formats only.
+  const tests = { full: undefined, folders: map() };
   const testing = s.map(top.get('tests'), 'tests', top.line('tests'), { known: ['full', 'folders'], required: ['full'] });
   if (testing) {
-    tests.full = s.words(testing.get('full'), 'tests.full', P.command, TAKES.command);
+    tests.full = s.words(testing.get('full'), 'tests.full', P.command, TAKES.command, { command: true });
     if (!testing.has('folders')) byDefault('tests.folders', 'none: only the full suite is known');
     for (const entry of s.free(testing.get('folders'), 'tests.folders', P.folder, 'a folder of the project (a path from its root, without ..)') ?? []) {
-      tests.folders[entry.key] = s.words(entry.value, `tests.folders.${entry.key}`, P.command, TAKES.command);
+      tests.folders[entry.key] = s.words(entry.value, `tests.folders.${entry.key}`, P.command, TAKES.command, { command: true });
     }
   }
 
   // owners: so two agents never touch the same folders
-  const owners = {};
+  const owners = map();
   if (!top.has('owners')) byDefault('owners', 'none: no folder is owned');
   for (const entry of s.free(top.get('owners'), 'owners', P.change, TAKES.change) ?? []) {
     const key = `owners.${entry.key}`;
-    if (runRead && !listed.includes(entry.key)) {
-      const near = nearest(entry.key, listed);
-      s.say(entry.line, key, `is not a change that run lists${near ? `, did you mean ${near}?` : ''}`, near);
-    }
-    owners[entry.key] = {};
+    if (runRead && !listed.has(entry.key)) s.say(entry.line, key, 'is not a change that run lists');
+    owners[entry.key] = map();
     for (const group of s.free(entry.value, key, P.group, 'the number of a group of tasks, as 2') ?? []) {
-      owners[entry.key][group.key] = values(s.wordList(group.value, `${key}.${group.key}`, 'a list of folders', P.folder, TAKES.folder) ?? []);
+      const seen = new Map();
+      owners[entry.key][group.key] = [];
+      for (const folder of s.wordList(group.value, `${key}.${group.key}`, 'a list of folders', P.folder, TAKES.folder) ?? []) {
+        const one = sameFolder(folder.value);
+        if (seen.has(one)) s.say(folder.line, folder.key, `is the same folder as item ${seen.get(one)} of this group`);
+        else {
+          seen.set(one, Number(/\[(\d+)\]$/.exec(folder.key)[1]));
+          owners[entry.key][group.key].push(one);
+        }
+      }
     }
   }
 
   // numbered: resources numbered in order, reserved per agent
-  const numbered = {};
+  const numbered = map();
   if (!top.has('numbered')) byDefault('numbered', 'none: nothing is numbered');
   for (const entry of s.free(top.get('numbered'), 'numbered', P.label, 'a name of letters, digits and dashes, as migrations') ?? []) {
     const key = `numbered.${entry.key}`;

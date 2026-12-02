@@ -7,4 +7,4 @@ machines:
     ssh: dev@10.0.0.11; reboot   #! machines.alpha.ssh | takes user@host or a host
     root: /srv/atlas
     slot: 4   #! machines.alpha.slot | did you mean slots?
-    account: sk-live-4f9a8b7c6d5e4f3a2b1c   #! machines.alpha.account | has the shape of a secret
+    account: __SK__   #! machines.alpha.account | has the shape of a secret

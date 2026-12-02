@@ -1,0 +1,5 @@
+version: 1.0   #! version | written without a decimal point
+project: atlas
+integration: integ/main
+run: [billing]
+tests: { full: npm test }

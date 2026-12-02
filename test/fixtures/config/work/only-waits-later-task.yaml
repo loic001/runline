@@ -1,0 +1,7 @@
+version: 1
+project: atlas
+integration: integ/main
+run:
+  - change: billing
+    waits: { "2": billing 5 }   #! run[1].waits.2 | is in a circle of waits
+tests: { full: npm test }

@@ -1,0 +1,4 @@
+version: 1
+coordinator: alpha
+machines:
+  alpha: { ssh: dev@10.0.0.11, root: /srv/atlas, slots: 0 }   # holds the queue, takes no work, needs no account

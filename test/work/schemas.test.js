@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ACCOUNT_KINDS, FLEET_SHAPES, ONLY, readFleet } from '../../src/hosts/config.js';
-import { SECRET_SHAPES, UNITS, WORK_SHAPES, parseYaml, readWork, toPlain } from '../../src/work/core/index.js';
-import { fixtures } from './fixtures.js';
+import { CONTROL, MAX_KEY, MAX_WORDS, SECRET_ALONE, SECRET_SHAPES, UNITS, WORK_SHAPES, parseYaml, readWork, toPlain } from '../../src/work/core/index.js';
+import { SECRETS, fixtures, toYaml } from './fixtures.js';
 import { patternsOf, validate } from './json-schema.js';
 
 const ROOT = join(import.meta.dirname, '../..');
@@ -16,16 +16,21 @@ const FILES = {
   fleet: { schema: schemaOf('fleet'), read: (text) => readFleet(text), value: (got) => got.fleet },
 };
 
-// What only the reader can refuse: a rule between two places of the file, or the order of
-// its keys. A JSON Schema cannot say them; the fixtures named only-* hold one each.
+// What only the reader can refuse: a rule between two places of the file, the order of its
+// keys, or how a number is written. A JSON Schema cannot say them; the fixtures named only-* hold them.
 const BETWEEN = [
   /^comes first: the file begins with version: 1$/,
-  /^is listed twice: /,
-  /^waits for a change that run does not list/,
-  /^is not a change that run lists/,
+  /^is listed twice: it is already item \d+ of run$/,
+  /^waits for a change that run does not list$/,
+  /^waits for itself$/,
+  /^is in a circle of waits: /,
+  /^is not a change that run lists$/,
+  /^is the same folder as item \d+ of this group$/,
   /^is not a machine of this file/,
   /^is not an account of this file/,
   /^only one machine can be local, /,
+  // how a number is written is lost before a schema sees it: 3.0 is 3
+  /^takes a whole number written without a decimal point: /,
 ];
 const between = (problem) => BETWEEN.some((rule) => rule.test(problem.message));
 
@@ -67,7 +72,7 @@ for (const file of ['work', 'fleet']) {
 }
 
 // Beyond the fixtures: every valid fixture, changed in one place at a time.
-const WRONG = [2, 0, -1, 2.5, true, null, 'x y;', 'Aa', '', '2h', [], {}, ['x y;'], { 'x y;': 1 }, 'sk-live-4f9a8b7c6d5e4f3a2b1c'];
+const WRONG = [2, 0, -1, 2.5, true, null, 'x y;', 'Aa', '', '2h', [], {}, ['x y;'], { 'x y;': 1 }, SECRETS.__SK__, SECRETS.__RANDOM__, 'a\tb', 'x'.repeat(600), 3.5, '-x', './a', 'HEAD'];
 function* changed(value, path = []) {
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
@@ -94,10 +99,9 @@ for (const file of ['work', 'fleet']) {
     let refused = 0;
     let alone = 0;
     for (const f of fixtures(file).filter((one) => one.kind === 'ok')) {
-      const start = toPlain(parseYaml(f.text).root);
+      const start = JSON.parse(JSON.stringify(toPlain(parseYaml(f.text).root)));
       for (const [where, value] of changed(start)) {
-        // JSON on one line is YAML that the small reader reads
-        const text = `${JSON.stringify(value)}\n`;
+        const text = toYaml(value);
         const v = verdicts(file, text);
         const told = `${file}/${f.name} at ${where.join('.')}: ${text}reader ${JSON.stringify(v.problems.map((p) => `${p.key} ${p.message}`))}, schema ${JSON.stringify(v.errors)}`;
         assert.notEqual(v.schema, null, told);
@@ -115,10 +119,15 @@ for (const file of ['work', 'fleet']) {
   });
 }
 
-test('the schemas carry the very shapes of the readers: secrets, units, names', () => {
-  const secret = (schema) => schema.$defs.words.not.anyOf.map((shape) => shape.pattern);
-  assert.deepEqual(secret(FILES.work.schema), SECRET_SHAPES);
-  assert.deepEqual(secret(FILES.fleet.schema), SECRET_SHAPES);
+test('the schemas carry the very shapes of the readers: secrets, control characters, lengths, units, names', () => {
+  const refused = (shape) => shape.not.anyOf.map((one) => one.pattern);
+  for (const { schema } of Object.values(FILES)) {
+    assert.deepEqual(refused(schema.$defs.words), [CONTROL, ...SECRET_SHAPES, SECRET_ALONE]);
+    assert.equal(schema.$defs.words.maxLength, MAX_WORDS);
+    assert.equal(schema.$defs.key.maxLength, MAX_KEY);
+  }
+  // a command is checked for known key formats only
+  assert.deepEqual(refused(FILES.work.schema.$defs.commandWords), [CONTROL, ...SECRET_SHAPES]);
   const work = patternsOf(FILES.work.schema);
   const fleet = patternsOf(FILES.fleet.schema);
   for (const [name, source] of Object.entries(WORK_SHAPES)) assert.ok(work.includes(source), `work.schema.json has the shape of ${name}`);
@@ -126,7 +135,7 @@ test('the schemas carry the very shapes of the readers: secrets, units, names', 
   assert.ok(work.includes(UNITS.time.source));
   for (const unit of ['memory', 'share', 'money']) assert.ok(fleet.includes(UNITS[unit].source), unit);
   // and no shape of their own
-  const known = [...SECRET_SHAPES, ...Object.values(WORK_SHAPES), ...Object.values(FLEET_SHAPES), ...Object.values(UNITS).map((unit) => unit.source)];
+  const known = [CONTROL, SECRET_ALONE, ...SECRET_SHAPES, ...Object.values(WORK_SHAPES), ...Object.values(FLEET_SHAPES), ...Object.values(UNITS).map((unit) => unit.source)];
   assert.deepEqual([...work, ...fleet].filter((source) => !known.includes(source)), []);
   assert.deepEqual(FILES.fleet.schema.$defs.only.items.enum, ONLY);
   assert.deepEqual(FILES.fleet.schema.$defs.kind.enum, ACCOUNT_KINDS);
@@ -144,7 +153,7 @@ test('the schemas say which draft they follow, and describe every key for the ed
     const walk = (node, path) => {
       if (node === null || typeof node !== 'object') return;
       for (const [key, sub] of Object.entries(node)) {
-        if (key === 'oneOf' || key === 'not') continue; // conditions between keys, not keys
+        if (key === 'oneOf' || key === 'not' || key === 'allOf') continue; // conditions between keys, not keys
         if (key === 'properties') for (const [name, shape] of Object.entries(sub)) if (!described(shape)) undescribed.push([...path, name].join('.'));
         walk(sub, [...path, key]);
       }

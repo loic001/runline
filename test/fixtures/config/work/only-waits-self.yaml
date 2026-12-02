@@ -1,0 +1,7 @@
+version: 1
+project: atlas
+integration: integ/main
+run:
+  - change: billing
+    waits: { "2.4": billing 2.4 }   #! run[1].waits.2.4 | waits for itself
+tests: { full: npm test }

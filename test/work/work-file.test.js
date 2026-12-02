@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WORK_FILE, formatProblem, readWork } from '../../src/work/core/index.js';
-import { CLASSES, assertMarked, fixtures } from './fixtures.js';
+import { CLASSES, SECRETS, SECRET_PARTS, assertMarked, fixtures, plain } from './fixtures.js';
 
 const ALL = fixtures('work');
 const fixture = (name) => ALL.find((f) => f.name === `${name}.yaml`);
-const read = (name) => readWork(fixture(name).text);
+const read = (name) => plain(readWork(fixture(name).text));
 
 test('the five-line file is accepted, and the defaults it takes are named', () => {
   const { work, defaults, problems } = read('ok-smallest');
@@ -83,17 +83,16 @@ test('a time limit written 2 is refused, naming the units it takes', () => {
 });
 
 test('a value with the shape of a secret is refused, and never printed', () => {
-  const secrets = ['tok_4f9a8b7c6d5e', 'sk-live-4f9a8b7c6d5e4f3a2b1c', 'hunter2hunter2', '0123456789abcdef0123456789abcdef', 'ghp_4f9a8b7c6d5e4f3a2b1c0d9e'];
   for (const name of ['no-secret-value', 'no-secret-key', 'no-many-at-once']) {
     const got = read(name);
     assert.equal(got.work, null);
     const said = JSON.stringify(got) + got.problems.map(formatProblem).join('\n');
-    for (const secret of secrets) assert.ok(!said.includes(secret.slice(0, 8)), `${name} prints ${secret.slice(0, 8)}`);
+    for (const part of SECRET_PARTS) assert.ok(!said.includes(part), `${name} prints ${part}`);
     assert.ok(got.problems.some((p) => /has the shape of a secret/.test(p.message)));
   }
   // also where the file is refused for another reason on the same value
-  const twice = readWork('version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests: { full: npm test }\nsk-live-4f9a8b7c6d5e4f3a2b1c: 1\nagents: { timeLimit: AKIAABCDEFGHIJKLMNOP }\n');
-  assert.ok(!/4f9a8b|AKIA/.test(JSON.stringify(twice)));
+  const twice = readWork(`version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests: { full: npm test }\n${SECRETS.__SK__}: 1\nagents: { timeLimit: ${SECRETS.__AWS__} }\n`);
+  assert.ok(!SECRET_PARTS.some((part) => JSON.stringify(twice).includes(part)));
   assert.deepEqual(twice.problems.map((p) => [p.line, p.key]), [[6, '(a key)'], [7, 'agents.timeLimit']]);
 });
 

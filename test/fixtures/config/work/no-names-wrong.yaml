@@ -19,6 +19,6 @@ numbered:
 agents:
   rules: /etc/rules.md   #! agents.rules | takes a file of the project
 guard:
-  removeEnv: [PAYMENT_KEY=x, "A B"]   #! guard.removeEnv[1] | has the shape of a secret   #! guard.removeEnv[2] | takes the name of an environment variable
+  removeEnv: [PAYMENT_KEY=x, "A B"]   #! guard.removeEnv[1] | takes the name of an environment variable   #! guard.removeEnv[2] | takes the name of an environment variable
   blockHosts: [https://api.payments.example/v1]   #! guard.blockHosts[1] | takes the name of a host
   protect: ["/etc/passwd"]   #! guard.protect[1] | takes a file or a folder of the project

@@ -8,6 +8,7 @@ import { readFleet } from '../../src/hosts/config.js';
 import { workMain } from '../../src/work/cli.js';
 import { readWork } from '../../src/work/core/index.js';
 import { workplace } from '../places.js';
+import { plain } from './fixtures.js';
 
 async function run(command, root, ...args) {
   const out = [];
@@ -41,7 +42,7 @@ test('from a folder with changes, test scripts and an old machines file: both fi
   assert.deepEqual(work.problems, []);
   assert.equal(work.work.project, 'atlas', 'the name of package.json, without its scope');
   assert.deepEqual(work.work.run, [{ change: 'billing', waits: [] }, { change: 'search', waits: [] }], 'changes with tasks, not the archive, not a draft without tasks');
-  assert.deepEqual(work.work.tests, { full: 'npm test', folders: { 'packages/db': 'npm test -w packages/db' } }, 'workspaces that have a test script');
+  assert.deepEqual(plain(work.work.tests), { full: 'npm test', folders: { 'packages/db': 'npm test -w packages/db' } }, 'workspaces that have a test script');
   assert.equal(work.work.integration, 'integ/main');
 
   const fleet = readFleet(text(root, 'fleet.yaml'));

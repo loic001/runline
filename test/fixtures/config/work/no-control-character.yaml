@@ -1,0 +1,8 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, search]
+tests: { full: npm test }
+people: ["Ada\x1b[2J"]   #! people[1] | holds a control character
+agents: { rules: "docs/rules\u2028.md" }   #! agents.rules | holds a control character
+guard: { removeEnv: ["TAB\tKEY"] }   #! guard.removeEnv[1] | holds a control character

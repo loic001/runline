@@ -1,12 +1,12 @@
 // The small YAML reader of the two config files. What it does not read is refused with its line.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseYaml, toPlain } from '../../src/work/core/index.js';
+import { MAX_FILE, parseYaml, toPlain } from '../../src/work/core/index.js';
 
 const read = (text) => {
   const got = parseYaml(text);
   assert.deepEqual(got.problems, [], text);
-  return toPlain(got.root);
+  return JSON.parse(JSON.stringify(toPlain(got.root)));
 };
 const refused = (text) => parseYaml(text).problems.map(({ line, key, message }) => `${line}: ${key === null ? '' : `${key}: `}${message}`);
 
@@ -136,9 +136,9 @@ test('what two readers of YAML would read differently is refused, never guessed'
   }
   assert.deepEqual(read('a: "0015"\nb: 0\nc: 10\nd: 0.5\ne: -3\n'), { a: '0015', b: 0, c: 10, d: 0.5, e: -3 });
   assert.deepEqual(refused('a: b: c\n'), ['1: a: a colon followed by a space inside a value: quote the value']);
-  assert.deepEqual(refused('a: @home\n'), ['1: a: a value cannot begin with @: quote it']);
-  assert.deepEqual(refused('a: `x`\n'), ['1: a: a value cannot begin with `: quote it']);
-  assert.deepEqual(refused('a: "bad \\x escape"\n'), ['1: a: the escape \\x is not read: \\\\, \\", \\n and \\t are']);
+  assert.deepEqual(refused('a: @home\n'), ['1: a: a value cannot begin with this character: quote it']);
+  assert.deepEqual(refused('a: `x`\n'), ['1: a: a value cannot begin with this character: quote it']);
+  assert.deepEqual(refused('a: "bad \\q escape"\n'), ['1: a: an escape that is not read: \\\\, \\", \\n, \\t, \\xNN and \\uNNNN are']);
   assert.deepEqual(refused('a: "x" y\n'), ['1: a: words after the closing quote']);
 });
 
@@ -148,7 +148,7 @@ test('one-line lists and maps end on their line and say what is wrong inside', (
   assert.deepEqual(refused('a: [1, 2] 3\n'), ['1: a: words after the closing ]']);
   assert.deepEqual(refused('a: [1,, 2]\n'), ['1: a: an empty item between two commas']);
   assert.deepEqual(refused('a: [1, 2,]\n'), ['1: a: an empty item between two commas']);
-  assert.deepEqual(refused('a: { b }\n'), ['1: a: b has no value: write `b: value`']);
+  assert.deepEqual(refused('a: { b }\n'), ['1: a: a key without a value: write `key: value`']);
   assert.deepEqual(refused('a: {b:1}\n'), ['1: a: a space is missing after a colon']);
   assert.deepEqual(refused('--- a: 1\nb: 2\n'), ['1: a document begins on the line below ---, not on it']);
   assert.deepEqual(refused('a: [&x 1]\n'), ['1: a: anchors (&name) are not read: write the value where it is used']);
@@ -164,9 +164,131 @@ test('every problem of a file is given, not only the first, and the rest is stil
   assert.throws(() => toPlain(got.root), /not read/);
 });
 
-test('a problem never carries the value', () => {
-  const secret = 'sk-live-0123456789abcdefghij';
-  for (const text of [`a: &${secret} 1\n`, `a: !${secret}\n`, `a: "${secret}\n`, `a: [${secret}\n`, `a: ${secret}: x\n`, `a: { ${secret} }\n`, `${secret}\n`]) {
-    assert.ok(!JSON.stringify(parseYaml(text).problems).includes(secret.slice(0, 12)), text);
+test('no problem carries a value, nor any part of a line: file, line and key only', () => {
+  // values that have no shape of a secret, through every way a line can be refused
+  const lines = (v) => [
+    `a: &${v} 1`, `a: *${v}`, `a: !${v} x`, `a: !!${v}`, `a: "${v}`, `a: '${v}`, `a: "x" ${v}`, `a: "\\q${v}"`, `a: [${v}`, `a: [1, ${v}] ${v}`, `a: [${v},, 2]`, `a: [x ${v}[y]]`,
+    `a: { ${v} }`, `a: { ${v} words; }`, `a: { ${v}:1 }`, `a: { b: 1 ${v}: 2 }`, `a: { b: ${v}`, `a: { "${v}" 1 }`, `a: ${v}: b`, `a: @${v}`, `a: \`${v}\``, `a: %${v}`, `a: |${v}`, `a: - ${v}`,
+    `a: one\n  ${v}`, `${v} words`, `- a\n${v} words`, `a:\n    b: 1\n  ${v}: 2`, `\ta: ${v}`, `a: ${v}\tb`, `a: 1\n---\n${v}: 2`, `--- ${v}`, `? ${v}`, `a: ${v}\x1b[2J`, `a: ${v}\x85b`, `a: ${v}\rb`,
+    `a: ${'x'.repeat(1100)}${v}`, `{ ${v} }`, `[${v}`, `a: 1\n  ${v}: 2`, `a: yes # ${v}`, `a: 0x1F # ${v}`, `a: 2026-12-02 ${v}`.replace(` ${v}`, 'T10:00:00Z'), `%${v}`, `a: ${'['.repeat(40)}${v}`,
+  ];
+  let count = 0;
+  for (const value of ['zqxjvalue', 'npm test', 'hunter2', 'Ada Lovelace', '/srv/zqxj']) {
+    for (const text of lines(value)) {
+      const got = parseYaml(`${text}\n`);
+      assert.ok(got.problems.length, `refused: ${JSON.stringify(text)}`);
+      const said = JSON.stringify(got.problems);
+      for (const part of [value, ...value.split(/[ /]/).filter((word) => word.length > 2)]) assert.ok(!said.includes(part), `${JSON.stringify(text)} says ${said}`);
+      count += 1;
+    }
+  }
+  assert.ok(count > 200);
+  // a key is named only when it is a plain name
+  assert.deepEqual(refused('{ a b: 1, a b: 2 }\n'), ['1: written twice, first on line 1']);
+  assert.deepEqual(refused('a-b.c: 1\na-b.c: 2\n'), ['2: a-b.c: written twice, first on line 1']);
+});
+
+test('line breaks that are not line feeds refuse the file; other control characters, their line', () => {
+  for (const [name, char] of [['a lone carriage return', '\r'], ['U+0085', '\x85'], ['U+2028', '\u2028'], ['U+2029', '\u2029']]) {
+    const got = parseYaml(`a: 1\nb: x${char}c: 2\nd: 3\n`);
+    assert.deepEqual([got.root, got.complete, got.problems.length, got.problems[0].line], [null, false, 1, 2], name);
+    assert.match(got.problems[0].message, /^a line break that is not a line feed .*: the file is not read$/, name);
+  }
+  assert.deepEqual(read('a: 1\r\nb: 2\r\n'), { a: 1, b: 2 });
+  for (const char of ['\x00', '\x07', '\x1b', '\x7f', '\x9b', '\x0c']) {
+    const got = parseYaml(`a: 1\nb: "x${char}y"\nc: 3\n`);
+    assert.deepEqual(got.problems.map((p) => [p.line, p.message]), [[2, 'a control character: the line is not read']], JSON.stringify(char));
+    assert.equal(got.complete, false);
+  }
+});
+
+test('__proto__, constructor and prototype are no keys, and a map has no prototype', () => {
+  for (const key of ['__proto__', 'constructor', 'prototype']) {
+    assert.deepEqual(refused(`a: 1\n${key}: { polluted: true }\n`), ['2: a key cannot be named __proto__, constructor or prototype'], key);
+    assert.deepEqual(refused(`a: { "${key}": 1 }\n`), ['1: a: a key cannot be named __proto__, constructor or prototype'], key);
+    assert.deepEqual(refused(`a:\n  - '${key}': 1\n`), ['2: a key cannot be named __proto__, constructor or prototype'], key);
+  }
+  const plain = toPlain(parseYaml('a: { b: 1 }\ntoString: 2\n').root);
+  assert.deepEqual([Object.getPrototypeOf(plain), Object.getPrototypeOf(plain.a), plain.toString, {}.polluted], [null, null, 2, undefined]);
+});
+
+test('stricter: keys with a mark, stray brackets, a second ---, numbers and dates that readers read differently', () => {
+  const KEY = 'a key cannot begin with this character: quote it';
+  for (const mark of ['}', ']', ',', '*', '!', '|', '%', '@', '&', '>', '`']) {
+    assert.deepEqual(refused(`a: 1\n${mark}b: 2\n`), [`2: ${KEY}`], mark);
+    assert.deepEqual(refused(`a: { ${mark}b: 2 }\n`).length, 1, `in a one-line map: ${mark}`);
+  }
+  assert.deepEqual(refused('? a: 1\n'), ['1: keys over several lines (? ) are not read']);
+  assert.deepEqual(refused('a: { ? b: 1 }\n'), ['1: a: keys over several lines (? ) are not read']);
+  assert.deepEqual(refused('a: [? b]\n'), ['1: a: keys over several lines (? ) are not read']);
+  const BRACKET = 'a bracket or a brace inside words on one line: quote the words';
+  assert.deepEqual(refused('a: [b[c], d]\n'), [`1: a: ${BRACKET}`]);
+  assert.deepEqual(refused('a: [b{c]\n'), [`1: a: ${BRACKET}`]);
+  assert.deepEqual(refused('a: { b: c{d }\n'), [`1: a: ${BRACKET}`]);
+  assert.deepEqual(refused('a: { b[c: d }\n'), [`1: a: ${BRACKET}`]);
+  assert.equal(refused('a: [b}c]\n').length, 1);
+  assert.equal(refused('a: { b: c]d }\n').length, 1);
+  assert.deepEqual(read('a: b[c]{d}\n'), { a: 'b[c]{d}' }, 'outside a one-line list or map, they are words');
+  assert.deepEqual(refused('a: [b,]\n'), ['1: a: an empty item between two commas']);
+  assert.deepEqual(refused('---\n---\na: 1\n'), ['2: a second document (---) is not read: one file, one document']);
+  assert.deepEqual(refused('---\na: 1\n---\n'), ['3: a second document (---) is not read: one file, one document']);
+  for (const number of ['0b101', '-0b1', '1:30:00', '-1:30', '190:20:30.15']) assert.deepEqual(refused(`a: ${number}\n`), ['1: a: a number written this way is not read: write it plainly, or quote it'], number);
+  for (const date of ['2026-12-02', '2026-12-02T10:00:00Z', '2026-12-02 10:00:00', '2026-1-2t1:2:3.5+01:00']) assert.deepEqual(refused(`a: ${date}\n`), ['1: a: a date written this way is not read: quote it'], date);
+  assert.deepEqual(read('a: "2026-12-02"\nb: 2026-12-02-old\nc: "0b101"\nd: v1:30\n'), { a: '2026-12-02', b: '2026-12-02-old', c: '0b101', d: 'v1:30' });
+});
+
+test('\\x and \\u in double quotes are read, and a quoted << is a key as any other', () => {
+  assert.deepEqual(read('a: "\\x41\\u00e9\\u2014b"\n'), { a: 'A\u00e9\u2014b' });
+  assert.equal(refused('a: "\\x4"\n').length, 1);
+  assert.equal(refused('a: "\\u12G4"\n').length, 1);
+  assert.deepEqual(read(`'<<': 1\nb: { "<<": 2 }\n`), { '<<': 1, b: { '<<': 2 } });
+  assert.deepEqual(refused('b: { <<: 2 }\n'), ['1: b: merge keys (<<) are not read: write the keys where they are used']);
+});
+
+test('a number keeps whether it was written with a decimal point', () => {
+  const { root } = parseYaml('a: 1\nb: 1.0\nc: 2.5\nd: "1.0"\n');
+  assert.deepEqual(root.entries.map((entry) => [entry.value.value, Boolean(entry.value.decimal)]), [[1, false], [1, true], [2.5, true], ['1.0', false]]);
+});
+
+test('a file over 256 KB and a line over 1024 characters are not read', () => {
+  const long = parseYaml(`a: 1\n${'# x\n'.repeat(MAX_FILE / 4)}`);
+  assert.deepEqual([long.root, long.complete, long.problems], [null, false, [{ line: 1, key: null, message: 'the file is longer than 256 KB: it is not read' }]]);
+  assert.equal(MAX_FILE, 256 * 1024);
+  assert.deepEqual(refused(`a: 1\nb: ${'x'.repeat(1024)}\nc: 2\n`), ['2: a line longer than 1024 characters is not read']);
+});
+
+test('250 KB of anything is read in a time that grows as the file, not as its square', () => {
+  const fill = (unit, tail = '') => unit.repeat(Math.floor(250_000 / unit.length)) + tail;
+  let n = 0;
+  const cases = {
+    'many keys': Array.from({ length: 25_000 }, (_, i) => `k${i}: v\n`).join(''),
+    'one key, written again and again': fill('same: 1\n'),
+    'many items': fill('- a\n'),
+    'many maps in a list': fill('- a: 1\n  b: [x, y]\n'),
+    'lines of one-line lists': fill(`a${n}: [${'x, '.repeat(300)}x]\n`.replace('a0', 'k')).replace(/^k/gm, () => `k${(n += 1)}`),
+    'lines of one-line maps': fill(`- { ${Array.from({ length: 100 }, (_, i) => `k${i}: v`).join(', ')} }\n`),
+    'deeper and deeper': Array.from({ length: 700 }, (_, i) => `${' '.repeat(i)}k:\n`).join(''),
+    'dashes on dashes': fill(`${'- '.repeat(400)}x\n`),
+    'nothing that is read': fill('just words\n'),
+    'quotes that do not close': fill('a: "x\n'),
+    'colons': fill('a: b: c: d: e\n'),
+    'tabs': fill('\ta: 1\n'),
+    'refused values': fill('k: &a *b !c\n'),
+    'comments': fill('# c\n'),
+    'long lines': fill(`a: ${'x'.repeat(1000)}\n`),
+  };
+  for (const [name, text] of Object.entries(cases)) {
+    assert.ok(text.length > 200_000 && text.length <= MAX_FILE, `${name}: ${text.length}`);
+    const half = text.slice(0, text.length / 2);
+    const time = (input) => {
+      const start = performance.now();
+      parseYaml(input);
+      return performance.now() - start;
+    };
+    time(half);
+    const [small, whole] = [Math.min(time(half), time(half)), Math.min(time(text), time(text))];
+    assert.ok(whole < 1500, `${name}: ${Math.round(whole)} ms`);
+    // twice the file in about twice the time: four times would be the square
+    assert.ok(whole < Math.max(40, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
   }
 });

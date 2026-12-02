@@ -1,0 +1,18 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, search]
+tests:
+  full: 'TOKEN="$CI_TOKEN" npm test'
+  folders:
+    packages/a: TOKENIZERS_PARALLELISM=false pytest
+    packages/b: KEYCLOAK_URL=https://sso.atlas.example npm test
+    packages/c: pytest --keyspace=test
+    packages/d: make test KEYBOARD=us
+    packages/e: 'pytest -k "not monkey=1"'
+    packages/f: docker run img@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 npm test
+    packages/g: git checkout 2fd4e1c67a2d28fced849ee1bb76e7391b93eb12 -- fixtures && npm test
+    packages/h: 'curl -H "Authorization: Bearer $API_TOKEN" https://ada:$PASS@api.atlas.example/health'
+    packages/i: npm_config_cache=.cache/npm_cache_of_this_project npm test
+agents:
+  rules: docs/2fd4e1c67a2d28fced849ee1bb76e7391b93eb12.md

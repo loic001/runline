@@ -122,7 +122,7 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
   const byDefault = (key, value) => defaults.push({ key, value });
 
   let before = s.count();
-  const accounts = {};
+  const accounts = Object.create(null);
   if (!top.has('accounts')) byDefault('accounts', 'none: no machine can be given work without one');
   for (const entry of s.free(top.get('accounts'), 'accounts', P.account, 'a label of lower case letters, digits and dashes, 24 at most: the login stays on the machine', 'a map of accounts by their label') ?? []) {
     const key = `accounts.${entry.key}`;
@@ -146,7 +146,9 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
   const entries = s.free(top.get('machines'), 'machines', P.name, 'a name: a to z, digits and single dashes, 16 characters at most, beginning with a letter', 'a map of machines by their name');
   if (entries && !entries.length && s.count() === before) s.say(top.line('machines'), 'machines', 'lists no machine');
   if (entries && entries.length > MOST) s.say(top.line('machines'), 'machines', `lists ${entries.length} machines, ${MOST} at most`);
-  for (const entry of entries ?? []) {
+  let firstLocal = null;
+  // beyond the most that are read, the rest is not looked at
+  for (const entry of (entries ?? []).slice(0, MOST + 1)) {
     const key = `machines.${entry.key}`;
     const fields = s.map(entry.value, key, entry.line, { known: MACHINE, elsewhere: { ...ELSEWHERE, name: 'the name of a machine is its key, written once' } });
     if (!fields) continue;
@@ -172,7 +174,8 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
       s.say(fields.line('account'), `${key}.account`, `is not an account of this file${near ? `, did you mean ${near}?` : ''}`, near);
     }
     machine.slots = fields.has('slots') ? s.number(fields.get('slots'), `${key}.slots`, { least: 0, most: 256 }, TAKES.slots) ?? null : null;
-    if (fields.has('slots') && !fields.has('account')) s.say(fields.line('slots'), `${key}.account`, 'is missing: a machine with slots names its account');
+    // slots: 0 takes no work, and needs no account
+    if (fields.has('slots') && machine.slots !== 0 && !fields.has('account')) s.say(fields.line('slots'), `${key}.account`, 'is missing: a machine with slots names its account');
     if (!fields.has('slots')) byDefault(`${key}.slots`, 'none: shown on the page, never given work');
     machine.work = Number(machine.slots) > 0;
     machine.limits = { load: null, freeMemory: null, freeDisk: null };
@@ -188,8 +191,8 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
       else if (when) machine.only.push(when);
     });
     if (!fields.has('only') && machine.work) byDefault(`${key}.only`, 'always: it may work whenever it answers');
-    const first = machines.find((m) => m.local);
-    if (machine.local && first) s.say(fields.line('local'), `${key}.local`, `only one machine can be local, ${first.name} already is`);
+    if (machine.local && firstLocal) s.say(fields.line('local'), `${key}.local`, `only one machine can be local, ${firstLocal} already is`);
+    else if (machine.local) firstLocal = machine.name;
     machines.push(machine);
   }
   const machinesRead = s.count() === before;

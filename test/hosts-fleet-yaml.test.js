@@ -8,11 +8,11 @@ import { FLEET_FILE, HOSTS_FILE, OLD_FORMAT, loadHosts, readFleet, readHosts } f
 import { sshCommand } from '../src/hosts/ssh.js';
 import { createFleet } from '../src/hosts/fleet.js';
 import { formatProblem } from '../src/work/core/index.js';
-import { CLASSES, assertMarked, fixtures } from './work/fixtures.js';
+import { CLASSES, SECRET_PARTS, assertMarked, fixtures, plain } from './work/fixtures.js';
 
 const ALL = fixtures('fleet');
 const fixture = (name) => ALL.find((f) => f.name === `${name}.yaml`);
-const read = (name) => readFleet(fixture(name).text);
+const read = (name) => plain(readFleet(fixture(name).text));
 const OLD = [{ name: 'laptop', local: true }, { name: 'alpha', ssh: 'dev@10.0.0.11', root: '/srv/atlas', runline: '/opt/runline/bin/runline.js' }];
 
 test('the fleet of the design is read: coordinator, accounts as labels, machines', () => {
@@ -98,7 +98,7 @@ test('every problem of the file is given at once, with file, line, key and neare
   assert.equal(problems[1].message, 'takes an amount with its currency, as 400 USD: a number alone has no unit (USD, what the usage is counted in)');
   for (const name of ['no-many-at-once', 'no-secret-value']) {
     const said = JSON.stringify(read(name)) + read(name).problems.map(formatProblem).join('\n');
-    for (const secret of ['4f9a8b7c', 'hunter2', '0123456789abcdef', 'sk-ant', 'ghp_']) assert.ok(!said.includes(secret), `${name} prints ${secret}`);
+    for (const part of SECRET_PARTS) assert.ok(!said.includes(part), `${name} prints ${part}`);
   }
 });
 

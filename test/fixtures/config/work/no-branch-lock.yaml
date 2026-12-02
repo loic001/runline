@@ -1,0 +1,5 @@
+version: 1
+project: atlas
+integration: integ/main.lock   #! integration | takes the name of a branch
+run: [billing]
+tests: { full: npm test }

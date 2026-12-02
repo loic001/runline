@@ -4,5 +4,5 @@ integration: integ/main
 run:
   - billing
   - change: search
-    waits: { "4.2": biling 2.4 }   #! run[2].waits.4.2 | waits for a change that run does not list, did you mean billing?
+    waits: { "4.2": biling 2.4 }   #! run[2].waits.4.2 | waits for a change that run does not list
 tests: { full: npm test }

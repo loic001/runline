@@ -1,0 +1,9 @@
+version: 1
+project: atlas
+integration: integ/main
+run:
+  - change: billing
+    waits: { "3": search 1.2, "4": billing 1 }   # a change listed later, and an earlier task of its own
+  - change: search
+    waits: { "2": billing 1, "5": billing 3 }
+tests: { full: npm test }

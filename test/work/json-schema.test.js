@@ -24,6 +24,9 @@ test('types, values and numbers', () => {
   no({ exclusiveMinimum: 0 }, 0, /not over 0/);
   ok({ exclusiveMinimum: 0 }, 0.1);
   no({ pattern: '^a+$' }, 'ab', /pattern/);
+  no({ maxLength: 3 }, 'abcd', /longer than 3/);
+  ok({ maxLength: 3 }, 'abc');
+  no({ minLength: 2 }, 'a', /shorter than 2/);
   ok({ pattern: '^a+$' }, 5, 'a pattern says nothing of what is not a string');
 });
 

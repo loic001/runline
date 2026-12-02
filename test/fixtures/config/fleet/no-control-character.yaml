@@ -1,0 +1,4 @@
+version: 1
+coordinator: "alpha\x07"   #! coordinator | holds a control character
+machines:
+  alpha: { ssh: "dev@10.0.0.11\x1b", root: /srv/atlas }   #! machines.alpha.ssh | holds a control character
