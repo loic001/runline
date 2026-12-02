@@ -8,8 +8,16 @@ export function createActions({ store, detail, model, dom }) {
   const set = store.set;
   const bars = () => model().board?.shown ?? [];
   const barOf = (attemptId) => bars().find((b) => b.id === attemptId);
+  /** A section of the board opens; `open: false` closes it, nothing given turns it over. */
+  const fold = (key, open = !store.get().folds.has(key)) => {
+    const { folds } = store.get();
+    if (folds.has(key) !== open) set({ folds: open ? new Set([...folds, key]) : new Set([...folds].filter((k) => k !== key)) });
+    return true;
+  };
+  /** What moves the period shows the timeline. */
   const setView = (change) => {
     const { clock, view } = model();
+    fold('timeline', true);
     if (clock) set({ view: change(view, clock) });
     return true;
   };
@@ -63,7 +71,26 @@ export function createActions({ store, detail, model, dom }) {
       widen(store.get().filter);
     },
     clear: () => set({ filter: NO_FILTER }),
-    search: () => dom.search(),
+    /** The search is in the timeline: it opens first. */
+    search() {
+      if (store.get().folds.has('timeline')) return dom.search();
+      fold('timeline', true);
+      set({ focusNext: { search: true } });
+      return true;
+    },
+    fold: (key) => fold(key),
+    /** 'all' or 'stuck' agents. */
+    showAgents(show) {
+      set({ agentsShow: show === 'stuck' ? 'stuck' : 'all' });
+      if (show === 'stuck') dom.jump('agents');
+      return true;
+    },
+    /** A link to a section: the address keeps what is chosen, not where the page is. */
+    jump(id, event) {
+      event?.preventDefault?.();
+      dom.jump(id);
+      return true;
+    },
     leaveSearch(input) {
       if (input.value) act.filter({ text: '' });
       else input.blur();
@@ -109,6 +136,7 @@ export function createActions({ store, detail, model, dom }) {
       return true;
     },
     showInTimeline() {
+      fold('timeline', true);
       const id = store.get().detail?.attemptId;
       const bar = model().board?.bars.find((b) => b.id === id);
       if (bar && !barOf(id)) act.clear();

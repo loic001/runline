@@ -13,20 +13,21 @@
 .state::first-letter { text-transform: uppercase; }
 .state.running { color: var(--go); }
 .state.quiet { color: var(--quiet); }
-.state.partial, .state.blocked { color: var(--warn); }
+.state.partial { color: var(--warn); }
+.state.blocked { color: var(--cut); }
 .state.cut { color: var(--cut); }
 .facts { display: grid; grid-template-columns: 76px minmax(0, 1fr); border-top: 1px solid var(--faint); border-bottom: 1px solid var(--faint); padding: 7px 0; gap: 3px 12px; }
 .facts > div { display: contents; }
 .facts dt { color: var(--soft); }
-.ask { border-left: 3px solid var(--warn); padding-left: 12px; }
-.clamp { max-height: 10.2em; overflow: hidden; mask-image: linear-gradient(#000 70%, transparent); }
+.ask { background: var(--wash); border-radius: 4px; padding: 8px 12px; }
+.clamp { max-height: 10.2em; overflow: hidden; mask-image: linear-gradient(black 70%, transparent); }
 .text .link, .activity > .link { margin-top: 6px; }
 .proof { margin-top: 4px !important; font-size: 12px; }
 .note.bad { color: var(--cut); }
 .try { display: grid; width: 100%; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 6px; }
 .try .dot { margin: 0; }
 .try:hover, .try[aria-pressed="true"] { background: var(--wash); }
-.try[aria-pressed="true"] { box-shadow: inset 2px 0 var(--ink); }
+.try[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--done); }
 .files { color: var(--soft); padding-top: 4px; }
 details summary h3 { display: inline; }
 

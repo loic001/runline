@@ -10,7 +10,7 @@ import { windowOf } from '../../src/web/model/layout.js';
 const MIN = 60_000, NOW = 1_800_000_000_000;
 const state = await demoState(NOW);
 function setup(view = { span: 30 * MIN, end: null }, { narrow = false } = {}) {
-  const store = createStore({ filter: NO_FILTER, view, agent: null, plan: null, marks: null, detail: null }, () => {});
+  const store = createStore({ filter: NO_FILTER, view, agent: null, plan: null, marks: null, detail: null, folds: new Set(), agentsShow: 'all' }, () => {});
   const done = [];
   const model = () => {
     const board = boardOf(state, { filter: store.get().filter });
@@ -60,10 +60,31 @@ test('from a list the page does not move; from the timeline the bar is shown; cl
 test('what is open can be shown in the timeline', async () => {
   const { act, store, done, visible } = setup();
   await act.select('demo-agents:contract', 'demo-agents:contract.1', {});
+  assert.equal(store.get().folds.has('timeline'), false);
   act.showInTimeline();
   assert.ok(visible().some((b) => b.id === 'demo-agents:contract.1'));
   assert.equal(done.at(-1)[0], 'showBar');
   assert.ok(store.get().detail);
+  assert.equal(store.get().folds.has('timeline'), true, 'the timeline opens');
+});
+
+test('folds open and close; the search, a period and the keys of time open the timeline', () => {
+  const { act, store, done } = setup();
+  act.fold('stopped');
+  assert.deepEqual([...store.get().folds], ['stopped']);
+  act.fold('stopped');
+  assert.deepEqual([...store.get().folds], []);
+  act.search();
+  assert.deepEqual([[...store.get().folds], store.get().focusNext], [['timeline'], { search: true }]);
+  act.search();
+  assert.equal(done.at(-1)[0], 'search', 'once open, the field takes the focus at once');
+  act.fold('timeline');
+  act.preset(30 * MIN);
+  assert.deepEqual([...store.get().folds], ['timeline']);
+  act.showAgents('stuck');
+  assert.deepEqual([store.get().agentsShow, done.at(-1)], ['stuck', ['jump', 'agents']]);
+  act.showAgents('all');
+  assert.equal(store.get().agentsShow, 'all');
 });
 
 test('on a small screen, showing in the timeline closes the drawer and stays there', async () => {

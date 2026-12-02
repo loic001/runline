@@ -30,7 +30,6 @@ const onlyRun = (state, id) => {
 function tools({ state, board, here = board.counts, filter, view, act }) {
   const preset = presetOf(view);
   return h('div', { class: 'tools' },
-    h('h2', null, 'Timeline'),
     h('div', { class: 'legend', role: 'group', 'aria-label': 'Show only' }, LOOKS.filter((l) => board.counts[l] || filter.looks.includes(l)).map((l) => {
       const on = filter.looks.includes(l);
       return h('button', { key: l, class: filter.looks.length && !on ? 'chip off' : 'chip', 'aria-pressed': String(on), title: `${on ? 'Stop showing' : 'Show'} only ${word(l)}`, onclick: () => act.filter({ looks: on ? filter.looks.filter((x) => x !== l) : [...filter.looks, l] }) },

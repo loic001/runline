@@ -5,7 +5,8 @@ import { demoState } from '../../src/demo/index.js';
 import { boardOf } from '../../src/web/model/board.js';
 import { around, durationWords, estimatesOf, finishWords, paceWords } from '../../src/web/model/estimates.js';
 import { inProject, knownProject, projectChoices } from '../../src/web/model/projects.js';
-import { planGrid, planView } from '../../src/web/views/plans.js';
+import { planRows } from '../../src/web/model/overview.js';
+import { planTable, planView } from '../../src/web/views/plans.js';
 import { finishLines, projectSwitch } from '../../src/web/views/projects.js';
 import { findAll, textOf } from './fake-dom.js';
 
@@ -48,11 +49,12 @@ test('the switcher: all projects, then each, with counts; nothing for one folder
   assert.deepEqual([knownProject(told, 'ferry'), knownProject(told, 'gone'), knownProject(null, 'ferry')], ['ferry', null, null]);
 });
 
-test('a plan card says done/total, when it should end, on how many tasks, and who it waits for', () => {
+test('a plan row says done/total, when it should end, and who it waits for; its project when several show', () => {
   const estimates = forecast(two, { now: NOW });
-  const text = textOf(planGrid({ plans: demo.plans, act, estimates: estimates.plans, now: NOW }));
-  assert.match(text, /Tide tables 2\/5\s+finishes around \d\d:\d\d \(P90 \d\d:\d\d\) · based on 5 tasks · low 1 waits for a person/);
-  assert.match(text, /Ferry times 3\/3\s+all done/);
+  const rows = planRows({ plans: two.plans, estimates: estimates.plans, state: two, board: boardOf(two) });
+  const text = textOf(planTable({ rows, act, now: NOW, all: true, project: (id) => `project ${id}` }));
+  assert.match(text, /Tide tables\s+project harbour\s+1 waits for a person\s+2\/5.*~\d\d:\d\d \(P90 \d\d:\d\d\)/s);
+  assert.match(text, /Ferry times\s+project harbour\s+3\/3.*all done/s);
   const plan = demo.plans.find((p) => p.title === 'Tide tables');
   const drawer = textOf(planView({ plan, state: demo, board: boardOf(demo), act, est: estimates.plans.get(plan.id), now: NOW }));
   assert.match(drawer, /Waits for a person \(1\)\s+Low water alert\s+waits for a person: blocked in its lane file: needs a choice of sound and of hours/);

@@ -6,18 +6,19 @@ import { agentView } from './agent.js';
 import { drawer } from './drawer.js';
 import { header } from './header.js';
 import { markTitle, markView } from './marks.js';
+import { fold } from './fold.js';
 import { liveList } from './live.js';
 import { needsList } from './needs.js';
-import { planGrid, planView } from './plans.js';
-import { finishLines, projectSwitch } from './projects.js';
+import { planTable, planView } from './plans.js';
+import { projectSwitch } from './projects.js';
+import { summaryStrip } from './summary.js';
 import { runStrips } from './runs.js';
 import { foot } from './sources.js';
 import { stoppedList } from './stopped.js';
 import { timeline } from './timeline.js';
 import { tip, tipPlace } from './tip.js';
 import { crewWords } from '../model/words.js';
-import { machineOfSource } from '../model/lanes.js';
-import { machineStrip, machineView } from './machines.js';
+import { machineList, machineView } from './machines.js';
 
 const byId = (id) => document.getElementById(id);
 
@@ -52,27 +53,47 @@ export function draw(m) {
   }
 }
 
+/**
+ * Work first, machines second, logs last: the summary, the plans, what waits beside the
+ * machines, the agents at work; what stopped and the timeline open on demand.
+ */
 function page(m) {
   const { s, board, act, now, status } = m;
   const bad = (m.notes ?? []).filter((n) => n.tone === 'bad').map((n) => n.label);
-  const head = header({ title: s.known.title, status, readAt: m.readAt > 0 ? m.readAt : null, now, bad });
   const projects = projectSwitch({ choices: m.choices ?? [], chosen: m.project ?? null, act });
-  if (!board) return [head, projects];
+  const head = header({ title: s.known.title, status, readAt: m.readAt > 0 ? m.readAt : null, now, bad, projects });
+  if (!board) return [head];
   const many = m.machines.many;
+  const open = (key) => s.folds.has(key);
+  const { open: stopped, again, older } = board.stopped;
   return [
     head,
-    projects,
-    machineStrip({ machines: m.machines, filter: s.filter, now, act }),
-    runStrips({ runs: board.runs, filter: s.filter, now, act }),
-    h('div', { class: 'top' },
-      h('div', { class: 'agents' },
-        liveList({ live: board.live, crew: board.crew, now, status, pending: m.pending, failed: bad, act, many }),
-        stoppedList({ stopped: board.stopped, now, expanded: s.expanded, act, many })),
-      needsList({ needs: board.needs, now, pending: m.pending, failed: bad, act, many, machineOf: m.machineOf, answering: { on: Boolean(s.token), sent: s.sent, stale: m.stale } })),
-    timeline({ ...m, failed: bad, filter: s.filter, selected: s.detail?.attemptId ?? null, kin: s.hover?.agentId ?? s.agent, pick: s.pick, manyRuns: new Set(m.lanes.map((l) => l.runId)).size > 1, many }),
-    planGrid({ plans: board.plans, act, estimates: m.estimates?.plans, now, above: finishLines({ lines: m.finish ?? [], now }) }),
+    summaryStrip({ summary: m.summary, now, act }),
+    planTable({ rows: m.rows, now, act, all: open('plans'), project: m.projectLabel }),
+    h('div', { class: 'columns', key: 'columns' },
+      needsList({ needs: board.needs, now, pending: m.pending, failed: bad, act, many, machineOf: m.machineOf, all: open('needs'), answering: { on: Boolean(s.token), sent: s.sent, stale: m.stale } }),
+      machineList({ machines: m.machines, filter: s.filter, now, act })),
+    liveList({ live: board.live, now, status, pending: m.pending, failed: bad, act, many, machines: m.machines.list, filter: s.filter, show: s.agentsShow, all: open('agents') }),
+    stopped.length || again.length || older.length ? fold({
+      key: 'stopped', title: 'Stopped', count: stopped.length, note: stopped.length ? 'no later try found in their run' : null, open: open('stopped'), act,
+      body: () => stoppedList({ stopped: board.stopped, now, expanded: s.expanded, act, many, bare: true }),
+    }) : null,
+    fold({
+      key: 'timeline', title: 'Timeline', note: timelineNote(board), open: open('timeline'), act,
+      body: () => [
+        runStrips({ runs: board.runs.filter((r) => r.phases.length), filter: s.filter, now, act }),
+        timeline({ ...m, failed: bad, filter: s.filter, selected: s.detail?.attemptId ?? null, kin: s.hover?.agentId ?? s.agent, pick: s.pick, manyRuns: new Set(m.lanes.map((l) => l.runId)).size > 1, many }),
+      ],
+    }),
     foot({ notes: m.notes, worktrees: m.state.events.filter((e) => e.kind === 'worktree') }),
   ];
+}
+
+/** What the timeline holds, said when it is closed. */
+function timelineNote({ bars, counts }) {
+  if (!bars.length) return 'nothing yet';
+  const cut = counts.cut ? `, ${counts.cut} cut` : '';
+  return `${bars.length} ${bars.length === 1 ? 'attempt' : 'attempts'}${cut}`;
 }
 
 function openedView(m) {

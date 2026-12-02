@@ -22,7 +22,10 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   t.after(() => browser.close());
   const opened = []; // also closed when a step fails
   t.afterEach(async () => { for (const done of opened.splice(0)) await done(); });
-  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', root = '/', readOnly = false, fleet = null, projects = null, before = null, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
+  // Most steps work on the timeline and what stopped: they open them by the address.
+  const OPEN = 'open=stopped,timeline';
+  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', folds = true, root = '/', readOnly = false, fleet = null, projects = null, before = null, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
+    if (folds && !hash.includes('open=')) hash = hash ? `${hash}&${OPEN}` : `#${OPEN}`;
     const server = await serve({ adapters, ctx: { root, home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500, readOnly, fleet, projects });
     const page = await browser.page(options);
     opened.push(async () => { await page.close(); await server.close(); });
@@ -39,6 +42,37 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     const { x, y } = await at(page, expression);
     await page.mouse(['mouseMoved', x, y], ['mousePressed', x, y], ['mouseReleased', x, y]);
   };
+
+  await step('the board: work first, what waits beside the machines, agents, then what stopped and the timeline, closed until asked', async () => {
+    const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.live .row').length === 5";
+    const { page } = await open({ width: 1440, height: 900 }, { fleet: demoFleet(Date.now()), folds: false, ready });
+    assert.deepEqual(await page.run("[...document.querySelectorAll('#app > *')].map((n) => n.className.split(' ').slice(0, 2).join(' '))"),
+      ['head', 'summary', 'plans', 'columns', 'live', 'fold stopped', 'fold timeline', 'foot']);
+    assert.deepEqual(await page.run("[...document.querySelectorAll('.columns > *')].map((n) => n.className)"), ['needs', 'machines']);
+    // Closed: no bar, a button that says so; the top fits one screen.
+    assert.deepEqual(await page.run("[document.querySelectorAll('.bar').length, [...document.querySelectorAll('.fold-button')].map((b) => b.getAttribute('aria-expanded'))]"), [0, ['false', 'false']]);
+    assert.ok(await page.run("document.querySelector('.live').getBoundingClientRect().top < 900"));
+    assert.match(await page.run("document.querySelector('.summary').innerText"), /Tasks done\s+\d+ \/ 12[\s\S]*Finishes\s+~\d\d:\d\d[\s\S]*P90 \d\d:\d\d[\s\S]*At work\s+3[\s\S]*Stuck\s+2\s+no sign[\s\S]*Waits for you\s+2\s+questions/);
+    // A need's detail is two lines at most until it is opened.
+    assert.ok(await page.run("[...document.querySelectorAll('.need-begin')].every((n) => n.getBoundingClientRect().height <= 2 * parseFloat(getComputedStyle(n).lineHeight) + 1)"));
+    // Opened by keyboard, kept in the address and after a reload.
+    await page.run("document.querySelectorAll('.fold-button')[1].focus()");
+    await page.key('Enter');
+    await page.until("document.querySelectorAll('.bar').length > 10 && location.hash.includes('open=timeline')");
+    await page.run('location.reload()');
+    await page.until("document.readyState === 'complete' && document.querySelectorAll('.bar').length > 10 && document.querySelector('.fold.stopped .fold-button').getAttribute('aria-expanded') === 'false'");
+    // Stuck: the figure shows only those agents, and the address keeps it.
+    await clickOn(page, "document.querySelector('.figure.stuck button')");
+    await page.until("document.querySelectorAll('.live .row').length === 2 && location.hash.includes('agents=stuck')");
+    assert.ok(await page.run("[...document.querySelectorAll('.live .row-sign')].every((n) => n.textContent.startsWith('stuck'))"));
+    // The search key opens the timeline and takes the focus there.
+    await page.run("document.querySelectorAll('.fold-button')[1].click()");
+    await page.until("!document.querySelector('.bar')");
+    await page.run('document.activeElement.blur()');
+    await page.key('/');
+    await page.until("document.activeElement.id === 'search'");
+    assert.deepEqual(page.problems, []);
+  });
 
   await step('a click opens the agent: result, attempts, log, one entry; the address keeps it; Back closes', async () => {
     const { page } = await open();
@@ -87,6 +121,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
 
   await step('wheel with Ctrl zooms, wheel sideways leaves now, f comes back, a drawn period becomes the window', async () => {
     const { page } = await open();
+    await page.run("document.querySelector('.lane-rows').scrollIntoView({ block: 'center', behavior: 'instant' })");
     const lanes = await page.run("(() => { const b = document.querySelector('.lane-rows').getBoundingClientRect(); return { x: b.left, y: b.top + 2, w: b.width }; })()");
     const pressed = "document.querySelector('.follow').getAttribute('aria-pressed')";
     const ticks = () => page.run("[...document.querySelectorAll('.tick')].map((n) => n.textContent).join()");
@@ -151,14 +186,14 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     assert.deepEqual(await page.run("[document.querySelectorAll('.bar.running, .bar.quiet, .phase.active').length, document.title]"), [0, 'Reading stopped, Demo']);
   });
 
-  await step('machines: a card each, chips on agents, a card opens its machine, m filters, the address keeps both', async () => {
-    const ready = "document.querySelectorAll('.card').length === 3 && !document.querySelector('.card.reading') && document.querySelectorAll('.bar').length > 10";
+  await step('machines: a row each, chips on agents, a row opens its machine, m filters, the address keeps both', async () => {
+    const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.bar').length > 10";
     const { page } = await open({}, { fleet: demoFleet(Date.now()), ready });
-    assert.deepEqual(await page.run("[...document.querySelectorAll('.card')].map((c) => c.className)"), ['card busy', 'card ok', 'card unreachable']);
-    assert.match(await page.run("document.querySelector('.next').textContent"), /^Where to send the next task: forge has the most room/);
+    assert.deepEqual(await page.run("[...document.querySelectorAll('.mrow')].map((c) => c.className)"), ['mrow busy', 'mrow ok', 'mrow unreachable']);
+    assert.match(await page.run("document.querySelector('.next').textContent"), /^Next task: forge has the most room/);
     assert.ok(await page.run("[...document.querySelectorAll('.live .mchip')].some((c) => c.textContent === 'forge')"));
     assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'forge')"));
-    await clickOn(page, "document.querySelectorAll('.card-open')[1]");
+    await clickOn(page, "document.querySelectorAll('.machine-open')[1]");
     await page.until("!document.getElementById('drawer').hidden && document.getElementById('drawer-title').textContent === 'forge'");
     assert.match(await page.run("document.querySelector('.drawer-body').innerText"), /Read over ssh as demo@forge[\s\S]*Load by core[\s\S]*At work \(1\)[\s\S]*e2e suite/);
     await page.until("location.hash.includes('machine=forge')");
@@ -168,7 +203,9 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     await page.key('m');
     await page.key('m');
     await page.until("[...document.querySelectorAll('.bar')].length === 3 && location.hash.includes('only=forge')");
-    assert.equal(await page.run("document.querySelectorAll('.card.only').length"), 1);
+    assert.equal(await page.run("document.querySelectorAll('.mrow.only').length"), 1);
+    // The agents at work follow the same choice.
+    assert.deepEqual(await page.run("[...document.querySelectorAll('.live .row .mchip')].map((c) => c.textContent)"), ['forge', 'forge']);
     await page.run('location.reload()');
     await page.until("document.readyState === 'complete' && document.querySelectorAll('.bar').length === 3");
     await clickOn(page, "[...document.querySelectorAll('.bar')].find((b) => b.getAttribute('aria-label').startsWith('e2e suite'))");
@@ -178,9 +215,9 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   });
 
   await step('machines at phone width: no sideways scroll', async () => {
-    const { page } = await open({ width: 360, height: 740, touch: true }, { fleet: demoFleet(Date.now()), ready: "document.querySelectorAll('.card').length === 3 && document.querySelectorAll('.bar').length > 10" });
+    const { page } = await open({ width: 360, height: 740, touch: true }, { fleet: demoFleet(Date.now()), ready: "document.querySelectorAll('.mrow').length === 3 && document.querySelectorAll('.bar').length > 10" });
     assert.equal(await page.run('document.documentElement.scrollWidth'), 360);
-    await clickOn(page, "document.querySelectorAll('.card-open')[2]");
+    await clickOn(page, "document.querySelectorAll('.machine-open')[2]");
     await page.until("!document.getElementById('drawer').hidden && document.activeElement.id === 'drawer-title'");
     assert.equal(await page.run('document.documentElement.scrollWidth'), 360);
     assert.deepEqual(page.problems, []);
@@ -306,7 +343,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     for (let i = 0; i < 50 && !seen.length; i += 1) await new Promise((r) => setTimeout(r, 40));
     assert.deepEqual([...new Set(seen)], ['']);
     await page.go(server.address);
-    await page.until("document.querySelectorAll('.bar').length > 10");
+    await page.until("document.querySelectorAll('.live .row').length > 2");
     assert.match(await page.run('location.pathname'), /^\/[\w-]{43}\/web\/$/);
   });
 
@@ -376,8 +413,8 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     const pressed = "[...document.querySelectorAll('.project')].map((b) => b.getAttribute('aria-pressed') + ' ' + b.querySelector('b').textContent).join(', ')";
     assert.equal(await page.run(pressed), 'true All projects, false harbour, false ferry');
     assert.match(await page.run("document.querySelector('.project').innerText"), /at work · \d+ open/);
-    assert.match(await page.run("document.querySelector('.plans').innerText"), /Tide tables\s+2\/5\s+finishes around \d\d:\d\d \(P90 \d\d:\d\d\) · based on 5 tasks · low\s+1 waits for a person/);
-    assert.match(await page.run("document.querySelector('.finish').innerText"), /All projects[\s\S]*harbour/);
+    assert.match(await page.run("document.querySelector('.plans').innerText"), /Tide tables\s+harbour\s+1 waits for a person\s+2\/5\s[\s\S]*~\d\d:\d\d \(P90 \d\d:\d\d\)/);
+    assert.match(await page.run("document.querySelector('.summary').innerText"), /Tasks done\s+5 \/ 12[\s\S]*Finishes\s+~\d\d:\d\d/);
     await page.run("document.querySelectorAll('.project')[2].focus()");
     await page.key('Enter');
     await page.until("location.hash.includes('p=ferry') && document.querySelectorAll('.bar').length === 0");
@@ -394,7 +431,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   });
 
   await step('machines and projects together: cards and switcher, the address keeps project, filter and open machine', async () => {
-    const ready = "document.querySelectorAll('.card').length === 3 && !document.querySelector('.card.reading') && document.querySelectorAll('.project').length === 3 && document.querySelectorAll('.bar').length > 10";
+    const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.project').length === 3 && document.querySelectorAll('.bar').length > 10";
     const { page } = await open({}, { adapters: demoProjectAdapters(Date.now()), projects: DEMO_PROJECTS, fleet: demoFleet(Date.now(), Date.now, { projects: true }), ready });
     assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'forge')"));
     await page.run("document.querySelectorAll('.project')[1].focus()");
@@ -402,15 +439,15 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     await page.until("location.hash.includes('p=harbour')");
     // forge tells its project: its agents stay in harbour, and count in its finish.
     assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'forge')"));
-    assert.match(await page.run("document.querySelector('.finish').innerText"), /harbour/);
+    assert.match(await page.run("document.querySelector('.summary').innerText"), /Tasks done\s+\d+ \/ 12/);
     await page.run('document.activeElement.blur()');
     await page.key('m');
     await page.key('m');
     await page.until("location.hash.includes('only=forge') && location.hash.includes('p=harbour') && document.querySelectorAll('.bar').length === 3");
-    await clickOn(page, "document.querySelectorAll('.card-open')[1]");
+    await clickOn(page, "document.querySelectorAll('.machine-open')[1]");
     await page.until("location.hash.includes('machine=forge')");
     await page.run('location.reload()');
-    await page.until("document.readyState === 'complete' && document.querySelectorAll('.project')[1]?.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('.card.only').length === 1 && document.getElementById('drawer-title')?.textContent === 'forge'");
+    await page.until("document.readyState === 'complete' && document.querySelectorAll('.project')[1]?.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('.mrow.only').length === 1 && document.getElementById('drawer-title')?.textContent === 'forge'");
     assert.deepEqual(page.problems, []);
   });
 

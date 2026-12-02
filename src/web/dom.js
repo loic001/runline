@@ -30,8 +30,17 @@ export function createDom({ onWidth }) {
       return widths.get(text);
     },
     search() {
-      document.getElementById('search')?.focus();
-      return true;
+      const field = document.getElementById('search');
+      field?.focus();
+      return Boolean(field);
+    },
+    /** A section of the board comes into view and takes the focus, for a screen reader. */
+    jump(id) {
+      const to = document.getElementById(id);
+      if (!to) return;
+      to.scrollIntoView({ block: 'start' });
+      if (!to.hasAttribute('tabindex')) to.setAttribute('tabindex', '-1');
+      to.focus({ preventScroll: true });
     },
     /** Once the board has its new width. */
     showBar: (id) => setTimeout(() => bar(id)?.scrollIntoView({ block: 'nearest' }), 150),

@@ -54,7 +54,8 @@
 .tag { position: absolute; top: 0; margin: 0 4px; padding: 0 3px; white-space: nowrap; color: var(--soft); pointer-events: none; }
 .in .tag { left: 0; margin: 0; padding: 0 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--on-done); }
 .in.running .tag { color: var(--on-go); }
-.in:is(.partial, .blocked) .tag { color: #fff; }
+.in.partial .tag { color: var(--on-warn); }
+.in.blocked .tag { color: var(--on-go); }
 .in:is(.quiet, .ended, .unknown) .tag { color: var(--ink); }
 :is(.after, .before) .tag { background: var(--paper); max-width: max(0px, calc(var(--most) - 8px)); overflow: hidden; text-overflow: ellipsis; }
 .after .tag { left: calc(100% + var(--tail)); }
@@ -66,7 +67,6 @@
 
 @media (pointer: coarse) { .mark::before { inset: -14px -8px -6px; } }
 @media (pointer: coarse) { .bar { height: 26px; line-height: 26px; } .tail { top: 12px; } .chip, .segments button, .follow, #search { padding-top: 8px; padding-bottom: 8px; } }
-@media (prefers-color-scheme: dark) { .in:is(.partial, .blocked) .tag { color: #2b1800; } }
 @container (max-width: 640px) {
   .lane { grid-template-columns: minmax(0, 1fr); }
   .lane-name { padding: 6px 0 0; display: flex; gap: 8px; align-items: baseline; position: relative; z-index: 2; }

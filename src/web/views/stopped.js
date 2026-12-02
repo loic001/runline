@@ -6,7 +6,8 @@ import { machineChip } from './machines.js';
 const FIRST = 5;
 
 /** Agents whose last attempt did not finish. Nothing at all when there is none. */
-export function stoppedList({ stopped: { open, again, older }, now, expanded, act, many = false }) {
+/** `bare`: without its title, which the fold around it gives. */
+export function stoppedList({ stopped: { open, again, older }, now, expanded, act, many = false, bare = false }) {
   if (!open.length && !again.length && !older.length) return null;
   const all = expanded.has('stopped');
   const row = (b) => h('li', { key: b.id },
@@ -22,7 +23,7 @@ export function stoppedList({ stopped: { open, again, older }, now, expanded, ac
     older.length && `${older.length} older`,
   ].filter(Boolean).join(', ');
   return h('section', { class: 'stopped' },
-    h('h2', null, `Stopped (${open.length})`, open.length ? h('span', { class: 'soft' }, ' no later try found in their run') : null),
+    bare ? null : h('h2', null, `Stopped (${open.length})`, open.length ? h('span', { class: 'soft' }, ' no later try found in their run') : null),
     h('ul', { key: 'open', class: 'rows' }, (all ? open : open.slice(0, FIRST)).map(row)),
     part('With a later try', again), part('Older', older),
     hidden ? h('button', { class: 'link all', 'aria-expanded': String(all), onclick: () => act.expand('stopped') }, all ? 'Show less' : `Show ${hidden}`) : null);

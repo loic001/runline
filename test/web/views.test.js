@@ -7,7 +7,8 @@ import { agentView } from '../../src/web/views/agent.js';
 import { header } from '../../src/web/views/header.js';
 import { liveList } from '../../src/web/views/live.js';
 import { needsList } from '../../src/web/views/needs.js';
-import { planGrid, planView } from '../../src/web/views/plans.js';
+import { planRows } from '../../src/web/model/overview.js';
+import { planTable, planView } from '../../src/web/views/plans.js';
 import { stoppedList } from '../../src/web/views/stopped.js';
 import { markView } from '../../src/web/views/marks.js';
 import { runStrips } from '../../src/web/views/runs.js';
@@ -26,18 +27,18 @@ const buttons = (v, text) => findAll(v, (n) => n.tag === 'button' && textOf(n).i
 
 test('header: reading, stopped, locked', () => {
   const say = (status) => textOf(header({ title: 'harbour', status, readAt: NOW, now: NOW, bad: [] }));
-  assert.match(say('live'), /harbour.*Read at/);
+  assert.match(say('live'), /runline.*harbour.*Updated \d\d:\d\d:\d\d/);
+  assert.match(say('late'), /Reading stopped at \d\d:\d\d:\d\d/);
   assert.match(say('late'), /Reading stopped/);
   assert.match(say('locked'), /address printed in the terminal/);
 });
 
-const NOBODY = { working: 0, quiet: 0 };
 test('at work: nobody is said in words', () => {
-  assert.match(textOf(liveList({ live: [], crew: NOBODY, now: NOW, status: 'live', act })), /No agent at work/);
-  assert.match(textOf(liveList({ live: [], crew: NOBODY, now: NOW, status: 'late', act })), /not known/);
-  const full = liveList({ live: board.live, crew: board.crew, now: NOW, status: 'live', act });
-  assert.match(textOf(full), /2 at work, 1 quiet.*no sign for 12 min/s);
-  assert.match(textOf(liveList({ live: board.live.filter((b) => b.look === 'quiet'), crew: { working: 0, quiet: 1 }, now: NOW, status: 'live', act })), /^1 quiet/);
+  assert.match(textOf(liveList({ live: [], now: NOW, status: 'live', act })), /No agent at work/);
+  assert.match(textOf(liveList({ live: [], now: NOW, status: 'late', act })), /not known/);
+  const full = liveList({ live: board.live, now: NOW, status: 'live', act });
+  assert.match(textOf(full), /Agents at work \(3\).*All 3.*Stuck 1.*stuck, no sign for 12 min/s);
+  assert.match(textOf(liveList({ live: board.live.filter((b) => b.look === 'quiet'), now: NOW, status: 'live', act })), /^Agents at work \(1\)/);
   buttons(full, 'assemble')[0].props.onclick({});
   assert.equal(calls.pop()[0], 'select');
 });
@@ -149,7 +150,7 @@ test('an empty timeline says why and what to do', () => {
 });
 
 test('plans: each opens; tasks say where they are done and where not', () => {
-  assert.match(textOf(planGrid({ plans: board.plans, act })), /Tide tables.*2\/5/s);
+  assert.match(textOf(planTable({ rows: planRows({ plans: board.plans, state: demo, board }), now: NOW, act })), /Tide tables.*2\/5/s);
   const plan = board.plans.find((p) => p.title === 'Tide tables');
   assert.match(textOf(planView({ plan, state: demo, board, act })), /Seven days of tides.*not yet in map/s);
 });
@@ -184,7 +185,7 @@ test('from a list, the timeline is one click away; every entry can be opened at 
 test('a run that is over says so, and has no current step', () => {
   const [run] = board.runs;
   const strip = (more) => textOf(runStrips({ runs: [{ ...run, ...more }], filter: { run: null }, now: NOW, act }));
-  const over = { live: false, last: true, crew: NOBODY, phases: run.phases.map((p) => ({ ...p, here: false })) };
+  const over = { live: false, last: true, crew: { working: 0, quiet: 0 }, phases: run.phases.map((p) => ({ ...p, here: false })) };
   assert.match(strip({ ...over, endedAt: NOW, outcome: 'killed' }), /Last run, ended \d\d:\d\d:\d\d, killed/);
   assert.match(strip({ ...over, endedAt: null }), /Last run, no end recorded/);
   assert.doesNotMatch(strip({ ...over, endedAt: NOW, outcome: 'killed' }), /Step \d of/);

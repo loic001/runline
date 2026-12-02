@@ -1,22 +1,42 @@
 import { h } from '../lib/h.js';
-import { durationWords, finishWords, paceWords } from '../model/estimates.js';
+import { around, durationWords, finishWords, paceWords } from '../model/estimates.js';
 import { word } from '../model/words.js';
 
-/** `estimates`: per plan id, from the core; `above`: the lines of the projects. */
-export function planGrid({ plans, act, estimates = new Map(), now, above = null }) {
-  if (!plans.length) return null;
-  return h('section', { class: 'plans' }, h('h2', null, 'Plans'), above,
-    h('ul', { class: 'plan-grid' }, plans.map((p) => {
-      const est = estimates.get(p.id);
-      return h('li', { key: p.id },
-        h('button', { class: 'plan', onclick: (e) => act.selectPlan(p.id, e) },
-          h('span', { class: 'plan-name' }, p.title), h('span', { class: 'plan-count' }, `${p.done}/${p.total}`), track(p),
-          est ? h('span', { class: est.eta ? 'plan-eta' : 'plan-eta soft' }, finishWords(est, now)) : null,
-          est?.waiting.length ? h('span', { class: 'plan-waits' }, `${est.waiting.length} ${est.waiting.length === 1 ? 'waits' : 'wait'} for a person`) : null));
-    })));
+const FIRST = 6; // open plans shown before a click
+
+/**
+ * One row per plan, from planRows: done, at work, stuck, finish. `all`: every plan,
+ * else the first open ones. `project`: id -> label, when plans of several projects show.
+ */
+export function planTable({ rows, now, act, all = false, project = null }) {
+  if (!rows.length) return null;
+  const open = rows.filter((r) => !r.done);
+  const shown = all ? rows : open.slice(0, FIRST);
+  return h('section', { class: 'plans', 'aria-labelledby': 'plans-title' },
+    h('h2', { id: 'plans-title' }, `Plans (${open.length} open of ${rows.length})`),
+    shown.length ? h('table', { class: 'table plan-table' },
+      h('thead', null, h('tr', null, ['Plan', 'Done', 'At work', 'Stuck', 'Finishes'].map((name) => h('th', { scope: 'col', key: name }, name)))),
+      h('tbody', null, shown.map((r) => row(r, now, act, project)))) : h('p', { class: 'none' }, 'Every plan is done.'),
+    shown.length < rows.length || all ? h('button', { class: 'link all', 'aria-expanded': String(all), onclick: () => act.fold('plans') },
+      all ? 'Show the open plans only' : `Show all ${rows.length} plans`) : null);
 }
 
-const track = ({ done, total }) => h('span', { class: 'track' }, h('i', { style: { width: `${total ? (100 * done) / total : 0}%` } }));
+function row({ plan, est, working, stuck, waits, done }, now, act, project) {
+  return h('tr', { key: plan.id, class: stuck ? 'prow stuck' : done ? 'prow done' : 'prow' },
+    h('th', { scope: 'row' },
+      h('button', { class: 'plan', onclick: (e) => act.selectPlan(plan.id, e) }, plan.title),
+      project && plan.project ? [' ', h('span', { class: 'mchip' }, project(plan.project))] : null,
+      waits ? [' ', h('span', { class: 'plan-waits' }, `${waits} ${waits === 1 ? 'waits' : 'wait'} for a person`)] : null),
+    h('td', { class: 'num' }, h('span', { class: 'plan-count' }, `${plan.done}/${plan.total}`), track(plan)),
+    h('td', { class: 'num' }, working ? String(working) : h('span', { class: 'soft' }, '0')),
+    h('td', { class: stuck ? 'num bad' : 'num' }, stuck ? `${stuck} stuck` : h('span', { class: 'soft' }, '0')),
+    h('td', { class: est?.eta ? 'plan-eta' : 'plan-eta soft' }, est ? shortFinish(est, now) : 'not known'));
+}
+
+/** `~18:40 (P90 21:10)`, or why there is none. */
+export const shortFinish = (est, now) => (est.eta ? `~${around(est.eta.p50At, now)} (P90 ${around(est.eta.p90At, now)})` : est.says);
+
+const track = ({ done, total }) => h('span', { class: 'track', 'aria-hidden': 'true' }, h('i', { style: { width: `${total ? (100 * done) / total : 0}%` } }));
 
 /** One plan in the drawer. */
 export function planView({ plan, state, board, act, est = null, now }) {

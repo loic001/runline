@@ -29,7 +29,7 @@ export function machinesOf(state, bars) {
   return { list, many: list.length > 1, next: list.length > 1 ? nextMachine(list) : null };
 }
 
-const LOOK_WORDS = { ok: 'ok', busy: 'busy', saturated: 'saturated', unreachable: 'unreachable', reading: 'reading' };
+const LOOK_WORDS = { ok: 'ok', busy: 'busy', saturated: 'full', unreachable: 'unreachable', reading: 'reading' };
 export const machineWord = (look) => LOOK_WORDS[look] ?? look;
 
 export const percent = (part) => (part === null || part === undefined ? '–' : `${Math.round(part * 100)} %`);

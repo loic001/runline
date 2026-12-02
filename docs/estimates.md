@@ -65,5 +65,5 @@ The draws are seeded (mulberry32, one fixed seed): the same state gives the same
 ## On the page
 
 - On each plan: `2/5 · finishes around 18:40 (P90 21:10) · based on 23 tasks · medium`, and `3 wait for a person`. The plan opened lists them apart, with why.
-- Above the plans: one line per project and one for all, with the same, the durations, the pace, the agents at work and what limits the estimate.
+- At the top of the board: tasks done and the finish of the project in view, or of all; the plans table gives each plan's, `~18:40 (P90 21:10)`, the stuck first, then the latest finish.
 - `How the finish is estimated` says this in four lines.

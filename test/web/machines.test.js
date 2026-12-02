@@ -9,7 +9,7 @@ import { NO_FILTER, filterBars, machineOfSource } from '../../src/web/model/lane
 import { machinesOf, size } from '../../src/web/model/machines.js';
 import { place, windowOf } from '../../src/web/model/layout.js';
 import { liveList } from '../../src/web/views/live.js';
-import { machineChip, machineStrip, machineView } from '../../src/web/views/machines.js';
+import { machineChip, machineList, machineView } from '../../src/web/views/machines.js';
 import { needsList } from '../../src/web/views/needs.js';
 import { stoppedList } from '../../src/web/views/stopped.js';
 import { timeline } from '../../src/web/views/timeline.js';
@@ -34,41 +34,38 @@ test('every agent carries its machine; the machines keep the order of the file',
   assert.equal(machineOfSource({ sources: [], machines: [] })('claude:x'), null);
 });
 
-test('the strip: a card per machine with its state, bars, load and agents; where to send the next task', () => {
-  const v = machineStrip({ machines, filter: NO_FILTER, now: NOW, act });
+test('the list: a row per machine with its state, CPU, load and agents; where to send the next task', () => {
+  const v = machineList({ machines, filter: NO_FILTER, now: NOW, act });
   const text = textOf(v);
   assert.match(text, /Machines \(3\)/);
-  assert.match(text, /Where to send the next task:\s+forge has the most room: load \d+(\.\d)? for 16 cores, \d+ GB of RAM available\./);
-  assert.match(text, /mac.*here.*busy.*CPU.*RAM.*load \d+\.\d \/ 12 cores.*2 at work, 1 quiet/s);
-  assert.match(text, /forge.*ok.*1 at work, 1 quiet/s);
-  assert.match(text, /vps-1.*unreachable since \d\d:\d\d:\d\d.*what its agents do is not known/s);
-  const cards = findAll(v, (n) => n.tag === 'li');
-  assert.deepEqual(cards.map((c) => c.props.class), ['card busy', 'card ok', 'card unreachable']);
-  assert.equal(findAll(cards[0], (n) => n.props.class === 'spark')[0].kids.length, byName('mac').history.length);
+  assert.match(text, /Next task:\s+forge has the most room: load \d+(\.\d)? for 16 cores, \d+ GB of RAM available\./);
+  assert.match(text, /mac.*here.*busy.*\d+ %.*load \d+\.\d \/ 12.*2 at work, 1 stuck/s);
+  assert.match(text, /forge.*ok.*1 at work, 1 stuck/s);
+  assert.match(text, /vps-1.*unreachable.*not known/s);
+  const rows = findAll(v, (n) => n.tag === 'tr' && n.props.class?.startsWith('mrow'));
+  assert.deepEqual(rows.map((c) => c.props.class), ['mrow busy', 'mrow ok', 'mrow unreachable']);
+  assert.match(findAll(rows[2], (n) => n.tag === 'button')[0].props['aria-label'], /^vps-1, unreachable since \d\d:\d\d:\d\d/);
   buttons(v, 'forge')[0].props.onclick({});
   assert.deepEqual(calls.pop().slice(0, 2), ['openMachine', 'forge']);
-  buttons(cards[1], 'Only its agents')[0].props.onclick();
-  assert.deepEqual(calls.pop(), ['filter', { machine: 'forge' }]);
-  const only = machineStrip({ machines, filter: { ...NO_FILTER, machine: 'forge' }, now: NOW, act });
-  assert.equal(findAll(only, (n) => n.tag === 'li')[1].props.class, 'card ok only');
-  buttons(only, 'Show every machine')[0].props.onclick();
-  assert.deepEqual(calls.pop(), ['filter', { machine: null }]);
+  const only = machineList({ machines, filter: { ...NO_FILTER, machine: 'forge' }, now: NOW, act });
+  assert.equal(findAll(only, (n) => n.tag === 'tr' && n.props.class?.startsWith('mrow'))[1].props.class, 'mrow ok only');
 });
 
-test('one machine alone: a card, no chips, no choice of machine; no machine read: no strip', () => {
+test('one machine alone: a row, no chips, no choice of machine; no machine read: no list', () => {
   const alone = { ...state, machines: state.machines.filter((m) => m.local) };
   const one = machinesOf(alone, boardOf(alone).bars);
-  const v = machineStrip({ machines: one, filter: NO_FILTER, now: NOW, act });
+  const v = machineList({ machines: one, filter: NO_FILTER, now: NOW, act });
   assert.match(textOf(v), /This machine/);
-  assert.doesNotMatch(textOf(v), /Only its agents|Where to send/);
+  assert.doesNotMatch(textOf(v), /Next task/);
   assert.equal(machineChip('mac', one.many), null);
-  assert.equal(machineStrip({ machines: { list: [], many: false, next: null }, filter: NO_FILTER, now: NOW, act }), null);
+  assert.equal(machineList({ machines: { list: [], many: false, next: null }, filter: NO_FILTER, now: NOW, act }), null);
+  assert.equal(findAll(liveList({ live: board.live, now: NOW, status: 'live', act, machines: one.list }), (n) => n.props['aria-pressed'] && /^mac/.test(textOf(n))).length, 0);
 });
 
 test('chips: rows at work, stopped rows, needs and lanes say their machine when there are several', () => {
-  const live = liveList({ live: board.live, crew: board.crew, now: NOW, status: 'live', act, many: true });
+  const live = liveList({ live: board.live, now: NOW, status: 'live', act, many: true });
   assert.deepEqual(new Set(chips(live)), new Set(['mac', 'forge']));
-  assert.deepEqual(chips(liveList({ live: board.live, crew: board.crew, now: NOW, status: 'live', act })), []);
+  assert.deepEqual(chips(liveList({ live: board.live, now: NOW, status: 'live', act })), []);
   assert.ok(chips(stoppedList({ stopped: board.stopped, now: NOW, expanded: new Set(), act, many: true })).every((c) => c === 'mac'));
   assert.deepEqual(new Set(chips(needsList({ needs: board.needs, now: NOW, act, many: true, machineOf: machineOfSource(state) }))), new Set(['mac']));
   const win = windowOf({ span: null, end: null }, { now: NOW, first: NOW - 4 * 3_600_000 });
@@ -117,7 +114,7 @@ test('an unreachable machine in the drawer: since when, why, the next try', () =
 });
 
 test('the key m goes through the machines, then back to all', () => {
-  const store = createStore({ filter: NO_FILTER, view: { span: null, end: null }, agent: null, plan: null, marks: null, machine: null, detail: null }, () => {});
+  const store = createStore({ filter: NO_FILTER, view: { span: null, end: null }, agent: null, plan: null, marks: null, machine: null, detail: null, folds: new Set(), agentsShow: 'all' }, () => {});
   const model = () => ({ board, machines, clock: { now: NOW, first: NOW }, view: store.get().view, win: windowOf(store.get().view, { now: NOW, first: NOW - 3_600_000 }), width: 1000, lanes: [] });
   const dom = new Proxy({}, { get: () => () => {} });
   const actions = createActions({ store, detail: { open: async () => {}, close: () => {} }, model, dom });

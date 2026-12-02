@@ -12,6 +12,7 @@ import { NO_FILTER, barsIn, countLooks, firstStart, lastEnd, machineOfSource } f
 import { machinesOf } from './model/machines.js';
 import { cluster, defaultView, place, windowOf } from './model/layout.js';
 import { boardOf, sourceNotes } from './model/board.js';
+import { planRows, summaryOf } from './model/overview.js';
 import { estimatesOf } from './model/estimates.js';
 import { inProject, knownProject, projectChoices } from './model/projects.js';
 import { NOTHING, receive, serverNow, statusOf } from './model/live.js';
@@ -25,6 +26,7 @@ const store = createStore({
   known: NOTHING, link: 'live', beat: 0, width: 0, page: innerWidth,
   filter: { ...NO_FILTER, text: chosen.text, looks: chosen.looks, run: chosen.run, machine: chosen.only }, view: chosen.view,
   agent: chosen.agent, plan: chosen.plan, machine: chosen.machine, project: chosen.project, marks: null, detail: null, logFilter: 'all', expanded: new Set(),
+  folds: new Set(chosen.open), agentsShow: chosen.agents, // sections opened, and 'stuck' when only those agents show
   token: null, sent: {}, // answers: the token of this page, null when read only; what was sent
   hover: null, pick: null, focusNext: innerWidth < NARROW && (chosen.agent || chosen.plan) ? { drawer: true } : null,
 }, (fn) => (document.hidden ? setTimeout(fn, 200) : requestAnimationFrame(fn)));
@@ -59,20 +61,15 @@ function modelOf(s) {
   const machineOf = machineOfSource(state);
   // With several machines, each source says which one it came from.
   const notes = sourceNotes(state, s.known.pending, now).map((n) => (machines.many ? { ...n, label: `${n.label} on ${machineOf(`${n.id}:`)}` } : n));
+  const label = (id) => told?.list.find((p) => p.id === id)?.label ?? id;
+  const summary = summaryOf({ est: project ? estimates.projects.get(project) ?? null : estimates.all, board });
+  const rows = planRows({ plans: board.plans, estimates: estimates.plans, state, board });
   return {
-    ...base, state, board, machines, machineOf, clock, project, choices: projectChoices(told, whole), estimates, finish: finishOf(estimates, told, project, state), view, win, width, lanes, here: countLooks(barsIn(board.counted, win)), hiddenLanes: all.length - lanes.length,
+    ...base, state, board, machines, machineOf, clock, project, choices: projectChoices(told, whole), estimates, summary, rows, projectLabel: !project && told?.list.length > 1 ? label : null,
+    view, win, width, lanes, here: countLooks(barsIn(board.counted, win)), hiddenLanes: all.length - lanes.length,
     ticks: ticks(win.from, win.to, width), marks: cluster(board.marks, win, width), notes,
     readAt: Math.max(...state.sources.map((x) => x.readAt), -1),
   };
-}
-
-/** The lines of the finish: the chosen project, else each project and all of them. */
-function finishOf(estimates, told, project, state) {
-  const label = (id) => told?.list.find((p) => p.id === id)?.label ?? id;
-  if (project) return estimates.projects.has(project) ? [{ key: project, label: label(project), est: estimates.projects.get(project) }] : [];
-  const each = (told?.list ?? []).filter((p) => estimates.projects.has(p.id)).map((p) => ({ key: p.id, label: p.label, est: estimates.projects.get(p.id) }));
-  if (!state.plans.length && !each.length) return [];
-  return [{ key: '*', label: told?.list.length ? 'All projects' : 'All plans', est: estimates.all }, ...each];
 }
 
 store.subscribe((s) => {
@@ -80,7 +77,7 @@ store.subscribe((s) => {
   if (!s.view && drawn.view && !drawn.pending.length && drawn.board.bars.length) store.set({ view: drawn.view });
   draw(drawn, dom);
   // Focus moves once the page shows where it goes.
-  if (s.focusNext?.drawer ? dom.focusDrawer() : s.focusNext && (dom.focusBack(s.focusNext.bar), true)) store.set({ focusNext: null });
+  if (s.focusNext?.search ? dom.search() : s.focusNext?.drawer ? dom.focusDrawer() : s.focusNext && (dom.focusBack(s.focusNext.bar), true)) store.set({ focusNext: null });
   keepAddress(s);
 });
 
@@ -91,7 +88,7 @@ const isOpen = (hash) => /[#&](agent|plan|machine)=/.test(hash);
 function keepAddress(s) {
   clearTimeout(wait);
   wait = setTimeout(() => {
-    const hash = writeAddress({ ...s.filter, only: s.filter.machine, view: s.view, agent: s.agent, attempt: s.detail?.attemptId ?? null, plan: s.plan, machine: s.machine, project: s.project });
+    const hash = writeAddress({ ...s.filter, only: s.filter.machine, view: s.view, agent: s.agent, attempt: s.detail?.attemptId ?? null, plan: s.plan, machine: s.machine, project: s.project, open: [...s.folds], agents: s.agentsShow });
     if (hash === written) return;
     const opened = isOpen(hash) && !isOpen(written);
     written = hash;
@@ -101,10 +98,10 @@ function keepAddress(s) {
 addEventListener('popstate', () => {
   clearTimeout(wait);
   written = location.hash;
-  const { text, looks, run, only, view, agent, attempt, plan, machine, project } = readAddress(location.hash);
+  const { text, looks, run, only, view, agent, attempt, plan, machine, project, open, agents } = readAddress(location.hash);
   if (agent) detail.open(agent, attempt);
   else detail.close();
-  store.set({ filter: { text, looks, run, machine: only }, view: view ?? store.get().view, agent, plan, machine, project, marks: null });
+  store.set({ filter: { text, looks, run, machine: only }, view: view ?? store.get().view, agent, plan, machine, project, marks: null, folds: new Set(open), agentsShow: agents });
 });
 
 // What the server says.

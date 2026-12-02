@@ -59,7 +59,7 @@ No port is opened anywhere, and nothing is written there. Your ssh keys and `~/.
 
 Names are `a` to `z`, digits and single dashes, 16 characters at most. `ssh`, `root`, `runline` and `node` take letters, digits, dots, dashes, slashes and `@` only: the other machine reads the command with its shell, so a space, a quote or a `;` is refused, with its reason, before anything starts. Without a `local` machine, this one is added under its hostname. A file that cannot be read stops runline.
 
-At the top of the page, a card per machine: its state, processor and memory used, load for its cores, its agents at work, the load of its last 60 readings. Below the cards, where to send the next task: the machine that answers and is not saturated, an ok one before a busy one, then the one with the most room, with its numbers; a busy one chosen says why it is busy. Click a card for everything: load over 1, 5 and 15 minutes with their history, swap, disk, Claude Code and test processes, its agents, its sources, the last reading, the errors. `Only its agents`, or `m`, shows the agents of one machine; `m` again goes to the next. Each agent wears a small chip with its machine.
+Beside what waits for you, a row per machine: its state in words (`full` when saturated, in red), processor used, load for its cores, its agents at work and stuck. Below the rows, where to send the next task: the machine that answers and is not saturated, an ok one before a busy one, then the one with the most room, with its numbers; a busy one chosen says why it is busy. Click a row for everything: load over 1, 5 and 15 minutes with their history, swap, disk, Claude Code and test processes, its agents, its sources, the last reading, the errors. The machine buttons above the agents, or `m`, show the agents of one machine; `m` again goes to the next. Each agent wears a small chip with its machine.
 
 | State | When |
 | --- | --- |
@@ -91,7 +91,7 @@ On the page, a row of buttons at the top: `All projects`, then each, with what i
 
 ## When the work ends
 
-Each plan says `2/5 · finishes around 18:40 (P90 21:10) · based on 23 tasks · medium`, and above the plans one line per project and one for all. Measured, never guessed: a finished task lasts from the first sign of the agent asked `Task 2.3 of <change>` to the commit that ticked its box. Tasks that wait for a person (named in their title, or blocked in their lane file) are listed apart and never in the estimate. A thousand draws of the measured durations on the agents at work now give P50 and P90. Under 3 durations: `not enough finished tasks yet`. The whole method: `docs/estimates.md`.
+At the top, the project in view (or all): tasks done of all, `finishes ~18:40` with its P90, agents at work, stuck (no sign for 5 minutes or more) and what waits for you. Below, one row per plan: done, at work, stuck, `~18:40 (P90 21:10)`, the stuck first, then the latest finish; the plan opened says on how many tasks it rests and how sure it is. Measured, never guessed: a finished task lasts from the first sign of the agent asked `Task 2.3 of <change>` to the commit that ticked its box. Tasks that wait for a person (named in their title, or blocked in their lane file) are listed apart and never in the estimate. A thousand draws of the measured durations on the agents at work now give P50 and P90. Under 3 durations: `not enough finished tasks yet`. The whole method: `docs/estimates.md`.
 
 ## States
 
@@ -105,7 +105,7 @@ Each plan says `2/5 · finishes around 18:40 (P90 21:10) · based on 23 tasks ·
 | cut | a recorded stop, or a new try that began after its last sign |
 | unknown | anything else. Silence is never called done, nor cut |
 
-`Stopped` lists what did not finish. When an agent of the same name in the same run, or of the same task, began later, that is said and the line is folded: the same name does not prove the same work.
+`Stopped`, folded below the agents with the timeline (what is open stays in the address, `#open=stopped,timeline`), lists what did not finish. When an agent of the same name in the same run, or of the same task, began later, that is said and the line is folded: the same name does not prove the same work.
 
 A step is done when its run is recorded as completed and all its agents are done. Before that it is "done so far".
 

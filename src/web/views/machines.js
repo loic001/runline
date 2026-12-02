@@ -1,16 +1,12 @@
-// The machines: a card each at the top, one in the drawer, a chip on agents.
+// The machines: a row each on the board, one in the drawer, a chip on agents.
 
 import { h } from '../lib/h.js';
 import { span, when } from '../model/time.js';
-import { crewWords, word } from '../model/words.js';
-import { loadWords, machineWord, percent, size } from '../model/machines.js';
+import { word } from '../model/words.js';
+import { machineWord, percent, size } from '../model/machines.js';
 
 /** The machine of an agent, small. Nothing when there is one machine. */
 export const machineChip = (name, many) => (many && name ? h('span', { class: 'mchip', title: `On ${name}` }, name) : null);
-
-/** A meter from 0 to 1; its words are given beside it. */
-const meter = (part, look) => h('span', { class: `meter ${look}`, 'aria-hidden': 'true' },
-  h('i', { style: { width: `${Math.round(Math.min(1, Math.max(0, part ?? 0)) * 100)}%` } }));
 
 /** The last samples as small bars; `of` picks the value, 0 to 1. */
 export function spark(history, of, label) {
@@ -23,32 +19,36 @@ export function spark(history, of, label) {
 }
 const loadPart = (p) => (p.load === null ? null : p.load / 1.5); // full at saturation
 
-export function machineStrip({ machines, filter, now, act }) {
+/** One row per machine: its state in words, CPU, load for its cores, its agents. Then where to send the next task. */
+export function machineList({ machines, filter, now, act }) {
   const { list, many, next } = machines;
   if (!list.length) return null;
-  return h('section', { class: 'machines', 'aria-label': 'Machines' },
-    h('div', { class: 'machines-head' },
-      h('h2', null, many ? `Machines (${list.length})` : 'This machine'),
-      next ? h('p', { class: next.name ? 'next' : 'next none-free' }, h('b', null, 'Where to send the next task: '), next.name ? next.why : next.why) : null),
-    h('ul', { class: 'cards' }, list.map((m) => card(m, { many, filter, now, act }))));
+  return h('section', { class: 'machines', 'aria-labelledby': 'machines-title' },
+    h('h2', { id: 'machines-title' }, many ? `Machines (${list.length})` : 'This machine'),
+    h('table', { class: 'table machine-table' },
+      h('thead', null, h('tr', null, ['Machine', 'State', 'CPU', 'Load', 'Agents'].map((name) => h('th', { scope: 'col', key: name }, name)))),
+      h('tbody', null, list.map((m) => machineRow(m, { filter, now, act })))),
+    next ? h('p', { class: next.name ? 'next' : 'next none-free' }, h('b', null, 'Next task: '), next.why) : null);
 }
 
-function card(m, { many, filter, now, act }) {
+function machineRow(m, { filter, now, act }) {
   const only = filter.machine === m.name;
   const down = m.look === 'unreachable';
   const state = down ? `unreachable since ${when(m.downSince, now)}` : machineWord(m.look);
-  return h('li', { key: m.name, class: `card ${m.look}${only ? ' only' : ''}` },
-    h('button', { class: 'card-open', 'aria-label': `${m.name}, ${state}. Open the machine`, onclick: (e) => act.openMachine(m.name, e) },
-      h('span', { class: 'card-name' }, h('i', { class: `mdot ${m.look}` }), h('b', null, m.name), m.local ? h('span', { class: 'soft' }, ' here') : null),
-      h('span', { class: `card-state ${m.look}` }, state)),
-    h('div', { class: 'card-meters' },
-      h('span', { class: 'card-label' }, 'CPU'), meter(m.cpu, m.look), h('span', { class: 'card-value' }, percent(m.cpu)),
-      h('span', { class: 'card-label' }, 'RAM'), meter(m.ram, m.look), h('span', { class: 'card-value' }, percent(m.ram))),
-    h('p', { class: 'card-load' }, loadWords(m)),
-    h('p', { class: 'card-crew' }, down ? 'what its agents do is not known' : crewWords(m) || 'no agent at work'),
-    spark(m.history, loadPart, `Load of the last ${m.history.length} readings`),
-    many ? h('button', { class: 'card-only link', 'aria-pressed': String(only), onclick: () => act.filter({ machine: only ? null : m.name }) }, only ? 'Show every machine' : 'Only its agents') : null);
+  const crew = down ? 'not known' : crewOf(m);
+  return h('tr', { key: m.name, class: `mrow ${m.look}${only ? ' only' : ''}` },
+    h('th', { scope: 'row' },
+      h('button', { class: 'machine-open', 'aria-label': `${m.name}, ${state}, ${crew}. Open the machine`, onclick: (e) => act.openMachine(m.name, e) },
+        h('i', { class: `mdot ${m.look}`, 'aria-hidden': 'true' }), h('b', null, m.name)),
+      m.local ? h('span', { class: 'soft' }, ' here') : null),
+    h('td', { class: `mstate ${m.look}` }, down ? 'unreachable' : machineWord(m.look)),
+    h('td', { class: 'num' }, percent(m.cpu)),
+    h('td', { class: 'num' }, m.metrics?.load && m.metrics.cores ? `load ${m.metrics.load[0].toFixed(1)} / ${m.metrics.cores}` : '–'),
+    h('td', { class: 'mcrew' }, crew || 'none'));
 }
+
+/** `2 at work, 1 stuck`. */
+const crewOf = ({ working, quiet }) => [working && `${working} at work`, quiet && `${quiet} stuck`].filter(Boolean).join(', ');
 
 /** One machine in the drawer: its load with history, its agents, its sources. */
 export function machineView({ machine: m, notes, now, act, filter }) {

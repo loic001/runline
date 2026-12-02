@@ -1,17 +1,22 @@
 :root {
   color-scheme: light dark;
-  --paper: #fff; --ink: #1b1f24; --soft: #5f6871; --faint: #e4e7ea; --hair: #eff1f3; --wash: #f5f6f8;
-  --go: #0e6b50; --go-soft: #cfe5dd; --on-go: #fff;
-  --done: #a9b7c2; --on-done: #1b1f24; --ended: #dfe5ea;
-  --quiet: #4a7465; --warn: #ad5e08; --cut: #b3392f; --cut-soft: #f3dcda;
+  /* Tinted neutrals, one accent (work in progress), red for what is stuck, blocked or full. */
+  --paper: oklch(0.993 0.002 260); --ink: oklch(0.24 0.016 262); --soft: oklch(0.50 0.016 262);
+  --faint: oklch(0.91 0.006 262); --hair: oklch(0.95 0.004 262); --wash: oklch(0.966 0.005 262);
+  --go: oklch(0.51 0.17 268); --go-soft: oklch(0.89 0.045 268); --on-go: oklch(0.99 0.005 268);
+  --done: oklch(0.76 0.014 262); --on-done: oklch(0.24 0.016 262); --ended: oklch(0.91 0.008 262);
+  --quiet: oklch(0.52 0.09 268); --warn: oklch(0.60 0.13 62); --on-warn: oklch(0.99 0.01 62);
+  --cut: oklch(0.54 0.19 27); --cut-soft: oklch(0.93 0.035 27);
   --row: 22px; --lane: 150px; --side: 36px; --drawer: min(468px, 46vw);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #16191d; --ink: #e8ebee; --soft: #9aa4ad; --faint: #2e343a; --hair: #23282d; --wash: #1e2328;
-    --go: #3db389; --go-soft: #1f4639; --on-go: #06251b;
-    --done: #566470; --on-done: #f2f4f6; --ended: #30383f;
-    --quiet: #7fb3a0; --warn: #dd8f35; --cut: #e4695d; --cut-soft: #4b2522;
+    --paper: oklch(0.19 0.012 262); --ink: oklch(0.93 0.008 262); --soft: oklch(0.71 0.014 262);
+    --faint: oklch(0.31 0.012 262); --hair: oklch(0.25 0.012 262); --wash: oklch(0.235 0.013 262);
+    --go: oklch(0.72 0.13 268); --go-soft: oklch(0.36 0.07 268); --on-go: oklch(0.18 0.03 268);
+    --done: oklch(0.50 0.016 262); --on-done: oklch(0.96 0.005 262); --ended: oklch(0.33 0.012 262);
+    --quiet: oklch(0.78 0.08 268); --warn: oklch(0.76 0.12 70); --on-warn: oklch(0.22 0.04 62);
+    --cut: oklch(0.71 0.16 27); --cut-soft: oklch(0.33 0.07 27);
   }
 }
 @media (pointer: coarse) { :root { --row: 32px; } }
@@ -20,7 +25,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 13px/1.45 "Helvetica Neue", Helvetica, Arial, sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+body { margin: 0; background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased; font: 13px/1.45 "Helvetica Neue", Helvetica, Arial, sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 h1, h2, h3, h4, p, ul, ol, dl, dd, pre { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 h2, h3, h4 { font-size: 13px; font-weight: 600; }
@@ -28,12 +33,13 @@ b { font-weight: 600; }
 i { font-style: normal; }
 button, input { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+.bad { color: var(--cut); }
 .soft { color: var(--soft); }
 .none { color: var(--soft); padding: 7px 0; }
-.link { text-decoration: underline; text-decoration-color: var(--done); text-underline-offset: 3px; }
+.link { color: var(--go); text-decoration: underline; text-decoration-color: color-mix(in oklch, var(--go) 35%, transparent); text-underline-offset: 3px; }
 .link:hover { text-decoration-color: currentColor; }
-.rows > li { border-top: 1px solid var(--faint); }
+.rows > li { border-top: 1px solid var(--hair); }
 .long { white-space: pre-wrap; }
 summary { cursor: pointer; }
 summary::marker { color: var(--soft); }
@@ -44,7 +50,8 @@ summary::marker { color: var(--soft); }
 .quiet { --fill: var(--go-soft); --edge: var(--quiet); }
 .done { --fill: var(--done); }
 .ended { --fill: var(--ended); --edge: var(--done); }
-.partial, .blocked { --fill: var(--warn); }
+.partial { --fill: var(--warn); }
+.blocked { --fill: var(--cut); }
 .cut { --fill: repeating-linear-gradient(135deg, var(--cut) 0 3px, var(--cut-soft) 3px 7px); }
 .unknown { --fill: var(--paper); --edge: var(--soft); }
 .dot, .swatch, .bar { background: var(--fill); box-shadow: inset 0 0 0 1px var(--edge, transparent); }
