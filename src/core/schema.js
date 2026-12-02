@@ -19,6 +19,9 @@ const match = (re) => (v) => (typeof v === 'string' && re.test(v) ? v : BAD);
 export const isId = (v) => id(v) !== BAD;
 const id = match(/^[a-z][a-z0-9-]{0,39}:(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._:-]{0,149}$/);
 export const isAdapterId = (v) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(v);
+// A project: a short name, as in `openspec store list`.
+export const isProject = (v) => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v);
+const project = (v) => (isProject(v) ? v : BAD);
 const time = (v) => (Number.isFinite(v) && v >= 0 ? v : BAD);
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : BAD);
 const bool = (v) => (typeof v === 'boolean' ? v : BAD);
@@ -34,6 +37,8 @@ const object = (shape) => (v) => {
 
 const need = (type) => ({ type });
 const maybe = (type, fallback = null) => ({ type, fallback });
+// Left out when it is not given: a state of one folder stays as it was before projects.
+const optional = (type) => ({ type, omit: true });
 
 const PHASE = { id: need(match(/^[A-Za-z0-9._-]{1,60}$/)), title: need(short) };
 const SECTION = { title: need(short), text: need(long) };
@@ -46,7 +51,7 @@ const EVIDENCE = {
 };
 const SOURCE = {
   id: need((v) => (isAdapterId(v) ? v : BAD)), label: need(short), status: need(oneOf(STATUSES)),
-  error: maybe(short), skipped: maybe(count, 0), readAt: need(time),
+  error: maybe(short), skipped: maybe(count, 0), readAt: need(time), project: optional(project),
 };
 const ENTRY = {
   id: need(id), at: maybe(time), tool: maybe(short), title: maybe(short),
@@ -55,19 +60,23 @@ const ENTRY = {
 const ANSWER = { text: need(long), at: need(time) };
 const OPENED = { input: maybe(long), output: maybe(long) };
 const SHAPES = {
-  runs: { id: need(id), title: need(short), phases: maybe(listOf(object(PHASE)), []), startedAt: maybe(time), endedAt: maybe(time), outcome: maybe(oneOf(RUN_OUTCOMES)) },
-  agents: { id: need(id), label: need(short), runId: maybe(id), phaseId: maybe(short), taskId: maybe(id), lane: maybe(short) },
+  runs: { id: need(id), title: need(short), phases: maybe(listOf(object(PHASE)), []), startedAt: maybe(time), endedAt: maybe(time), outcome: maybe(oneOf(RUN_OUTCOMES)), project: optional(project) },
+  agents: { id: need(id), label: need(short), runId: maybe(id), phaseId: maybe(short), taskId: maybe(id), lane: maybe(short), project: optional(project) },
   attempts: {
     id: need(id), agentId: need(id), startedAt: maybe(time), lastSignAt: maybe(time), evidence: maybe(listOf((v) => v), []),
-    unread: maybe(count, 0), asked: maybe(long), doing: maybe(short), files: maybe(listOf(short), []),
+    unread: maybe(count, 0), asked: maybe(long), doing: maybe(short), files: maybe(listOf(short), []), project: optional(project),
   },
-  plans: { id: need(id), title: need(short), place: maybe(short) },
-  tasks: { id: need(id), planId: need(id), title: need(short), done: need(bool), place: maybe(short) },
+  plans: { id: need(id), title: need(short), place: maybe(short), project: optional(project) },
+  tasks: {
+    id: need(id), planId: need(id), title: need(short), done: need(bool), place: maybe(short), project: optional(project),
+    // For the estimates: when its tick was committed, when its lane says it began, why its lane says it is blocked.
+    tickedAt: optional(time), laneAt: optional(time), blocked: optional(short),
+  },
   needs: {
     id: need(id), title: need(short), detail: maybe(long), since: maybe(time), agentId: maybe(id),
-    choices: maybe(listOf(short), []), answer: maybe(object(ANSWER)), rank: maybe(count), question: maybe(short),
+    choices: maybe(listOf(short), []), answer: maybe(object(ANSWER)), rank: maybe(count), question: maybe(short), project: optional(project),
   },
-  events: { id: need(id), kind: need(short), title: need(short), at: need(time), runId: maybe(id), agentId: maybe(id) },
+  events: { id: need(id), kind: need(short), title: need(short), at: need(time), runId: maybe(id), agentId: maybe(id), project: optional(project) },
 };
 
 const PARENT = { agents: ['runs', 'runId'], attempts: ['agents', 'agentId'], tasks: ['plans', 'planId'] };
@@ -75,8 +84,9 @@ const PARENT = { agents: ['runs', 'runId'], attempts: ['agents', 'agentId'], tas
 function readShape(shape, raw, where) {
   if (!isObject(raw)) return { problem: `${where} is not an object` };
   const value = {};
-  for (const [key, { type, fallback }] of Object.entries(shape)) {
+  for (const [key, { type, fallback, omit }] of Object.entries(shape)) {
     const given = raw[key] ?? undefined;
+    if (given === undefined && omit) continue;
     if (given === undefined && fallback === undefined) return { problem: `${where}.${key} is missing` };
     value[key] = given === undefined ? structuredClone(fallback) : type(given);
     if (value[key] === BAD) return { problem: `${where}.${key} is not valid` };

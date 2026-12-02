@@ -1,0 +1,49 @@
+// What the lane files of a parallel run say of their tasks: `loop/lanes/<lane>.md`,
+// written by the agents of the lane. Free text; two forms are read, the rest is left:
+//   a status line that says when a task started, with its time of day:
+//     - 2.3 started 2026-12-02T10:04:00Z
+//     - storefront-scanning 1.4: started at 2026-12-02 10:04
+//   a task under a heading `Blocked`, or a line that says it is blocked:
+//     ## Blocked
+//     - 1.1 needs a person to sign the labels.
+//     - 2.2: blocked, no key for the sandbox
+
+const ID = String.raw`(\d+(?:\.\d+){1,5})`;
+const TIME = /(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?/;
+const STARTED = /\b(?:started|starts|start|began|begun)\b/i;
+const ITEM = new RegExp(String.raw`^\s*[-*+]\s+(?:Task\s+)?(?:([A-Za-z][\w-]*)\s+)?${ID}\b[\s:,.)—-]*(.*)$`);
+const SAYS_BLOCKED = new RegExp(String.raw`^\s*(?:[-*+]\s+)?(?:Task\s+)?(?:([A-Za-z][\w-]*)\s+)?${ID}\b[\s:,—-]*(?:is\s+)?blocked\b[\s:,.—-]*(.*)$`, 'i');
+
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * `{ starts: [{ change, id, at }], blocked: [{ change, id, text }] }`. `changes`: the names
+ * of the changes known, to tell which one a line speaks of; null when it cannot be told.
+ */
+export function parseLane(text, changes) {
+  const known = new Set(changes);
+  const named = [...known].filter((name) => new RegExp(`(^|[^\\w-])${escape(name)}(?![\\w-])`).test(text));
+  const own = named.length === 1 ? named[0] : null; // the change of the lane, when it names one only
+  const which = (word) => (word && known.has(word) ? word : own);
+  const starts = [];
+  const blocked = [];
+  let underBlocked = false;
+  for (const line of text.split(/\r?\n/)) {
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (heading) {
+      underBlocked = /^blocked\b/i.test(heading[1].trim());
+      continue;
+    }
+    const time = line.match(TIME);
+    const item = line.match(ITEM);
+    if (time && STARTED.test(line) && item) {
+      const at = Date.parse(`${time[1]}T${time[2]}${time[3] ?? ''}`);
+      if (Number.isFinite(at)) starts.push({ change: which(item[1]), id: item[2], at });
+      continue;
+    }
+    const says = line.match(SAYS_BLOCKED);
+    if (says) blocked.push({ change: which(says[1]), id: says[2], text: says[3].trim() || 'blocked' });
+    else if (underBlocked && item) blocked.push({ change: which(item[1]), id: item[2], text: item[3].trim() || 'blocked' });
+  }
+  return { starts, blocked };
+}
