@@ -8,6 +8,9 @@ export const HELP = `runline: see where your coding agents are.
     --no-open          print the address, do not open a browser
     --json             print the state once and leave
     --read-only        no answer from the page, nothing written
+    --hosts <file>     the machines to show (by default runline.hosts.json here, if any)
+    --root <folder>    read this folder instead of the current one
+    --json --metrics   print what a hub reads of this machine: its load and its sources
     --help, --version
 
 It reads, and answers on this machine only. It writes one file,
@@ -24,12 +27,17 @@ export function readArgs(args) {
       'no-open': { type: 'boolean', default: false },
       'read-only': { type: 'boolean', default: false },
       port: { type: 'string' },
+      hosts: { type: 'string' },
+      root: { type: 'string' },
+      metrics: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', default: false },
     },
   });
-  const { 'no-open': closed, 'read-only': readOnly, port, ...flags } = values;
-  return { ...flags, open: !closed, port: port === undefined ? null : readPort(port), readOnly };
+  const { 'no-open': closed, 'read-only': readOnly, port, hosts = null, root = null, ...flags } = values;
+  if (flags.metrics && !flags.json) throw new Error('--metrics goes with --json');
+  if (hosts === '' || root === '') throw new Error(`${hosts === '' ? '--hosts' : '--root'} needs a path`);
+  return { ...flags, open: !closed, port: port === undefined ? null : readPort(port), readOnly, hosts, root };
 }
 
 function readPort(text) {

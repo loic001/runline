@@ -1,12 +1,15 @@
 // The command: options in, one answer or one server out.
 
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, hostname } from 'node:os';
+import { join, resolve } from 'node:path';
 import { adapters } from '../adapters/index.js';
-import { merge } from '../core/index.js';
+import { SCHEMA, merge } from '../core/index.js';
 import { readSource } from '../adapter.js';
-import { demoAdapters } from '../demo/index.js';
+import { demoAdapters, demoFleet } from '../demo/index.js';
+import { loadHosts } from '../hosts/config.js';
+import { createFleet } from '../hosts/fleet.js';
+import { measure } from '../hosts/metrics.js';
 import { safe } from '../server/safe.js';
 import { start } from '../start.js';
 import { HELP, readArgs } from './args.js';
@@ -26,13 +29,22 @@ export async function main(args, { print, complain, onStop }) {
   if (options.version) return said(print(`${JSON.parse(readFileSync(join(SRC, '../package.json'), 'utf8')).version}\n`));
 
   const sources = options.demo ? demoAdapters(Date.now()) : adapters();
-  const ctx = { root: process.cwd(), home: homedir(), now: Date.now };
+  const ctx = { root: resolve(options.root ?? process.cwd()), home: homedir(), now: Date.now };
+  // A hub reads this; it never reads a hosts file, so no machine asks a third one.
+  if (options.metrics) return said(print(`${JSON.stringify(await readMachine(sources, ctx))}\n`));
   if (options.json) return said(print(`${JSON.stringify(await readOnce(sources, ctx), null, 2)}\n`));
 
+  let fleet;
+  try {
+    fleet = options.demo ? demoFleet(Date.now()) : createFleet({ ...(await loadHosts({ root: ctx.root, file: options.hosts, hostname: hostname() })), root: ctx.root });
+  } catch (error) {
+    await complain(`${error.message}\n`);
+    return 2;
+  }
   try {
     // The demo answers nothing: its needs are invented, and the folder may be any.
     const readOnly = options.readOnly || options.demo;
-    const server = await start({ adapters: sources, root: ctx.root, title: options.demo ? 'Demo' : undefined, port: options.port, open: options.open, readOnly, print });
+    const server = await start({ adapters: sources, root: ctx.root, title: options.demo ? 'Demo' : undefined, port: options.port, open: options.open, readOnly, print, fleet });
     onStop(() => server.close());
     return null;
   } catch (error) {
@@ -46,6 +58,15 @@ const said = async (printing) => {
   await printing;
   return 0;
 };
+
+/** What `--json --metrics` prints: the load of this machine and its sources as read, redacted. */
+async function readMachine(sources, ctx) {
+  const [{ metrics }, snapshots] = await Promise.all([
+    measure({ root: ctx.root, now: ctx.now }),
+    Promise.all(sources.map((adapter) => readSource(adapter, ctx))),
+  ]);
+  return { schema: SCHEMA, kind: 'machine', now: ctx.now(), metrics: safe(metrics), snapshots: safe(snapshots) };
+}
 
 async function readOnce(sources, ctx) {
   const snapshots = await Promise.all(sources.map((adapter) => readSource(adapter, ctx)));

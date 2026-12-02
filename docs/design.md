@@ -13,7 +13,7 @@ People run several coding agents on written plans. They cannot see in five secon
 
 ## Non-goals and anti-goals
 
-It never starts, stops or edits anything. It writes one file, `runline.answers.md`, by appending, and only when a person presses Apply on the page (2026-12-02); `--read-only` turns that off. No account, no telemetry, no remote access, no database. A false green is the worst bug.
+It never starts, stops or edits anything. It reads other machines only by asking them over ssh, with the person's own keys. It writes one file, `runline.answers.md`, by appending, and only when a person presses Apply on the page (2026-12-02); `--read-only` turns that off. No account, no telemetry, no access from outside, no database. A false green is the worst bug.
 
 ## Architecture
 
@@ -39,6 +39,10 @@ Transcripts can hold secrets. The default activity shows time, tool, its own des
 ## Interactions
 
 Click or Enter opens the drawer, arrows move between agents, `/` filters, `f` follows now, drag or wheel with Ctrl zooms, presets 30 min, 2 h, all. Hover gives exact times. Interruption lines across lanes at the same second are drawn as one event with its cause when known, "cause unknown" otherwise. Address keeps the selection. Keyboard and screen reader complete, reduced motion, light and dark from the system, down to 360 px.
+
+## Machines (2026-12-02)
+
+Loïc runs agents on his Mac and on a dedicated server, more machines later. One page shows every machine, which machine each agent runs on, how full each is, and where to send the next task. Other machines are pulled over ssh by the page's runline, never by a port opened there: the only access is the one ssh already has. A machine that does not answer stays on the page. Details in the contract and in decisions.
 
 ## Look
 

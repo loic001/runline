@@ -2,18 +2,29 @@
 
 import { SCHEMA, diff, merge } from '../core/index.js';
 import { readSource } from '../adapter.js';
+import { joinMachines } from '../hosts/join.js';
 
 const REST = 10; // a source rests ten times as long as its reading took,
 const MOST = 60_000; // and one minute at most
 const SOON = 50; // sources read together are told together
 const SETTLE = 100; // a source that watches may tell the same change several times
 
-/** Messages: `{ schema, rev, pending, state }` first, then `{ schema, rev, pending, change }`. */
-export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 30_000, timeoutMs = 20_000 } = {}) {
+/**
+ * Messages: `{ schema, rev, pending, state }` first, then `{ schema, rev, pending, change }`.
+ * `fleet`: the machines (hosts/fleet.js); their snapshots join the ones read here, and
+ * the state carries them in `machines`. Without it, `machines` is empty.
+ */
+export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 30_000, timeoutMs = 20_000, fleet = null } = {}) {
   const listeners = new Set();
   let rev = 0;
   let snapshots = new Map(); // adapter id -> last snapshot
-  let state = merge([], { now: ctx.now() });
+  const stateOf = (local) => {
+    const now = ctx.now();
+    if (!fleet) return { ...merge(local, { now }), machines: [] };
+    const joined = joinMachines({ local: { name: fleet.localName, snapshots: local }, remotes: fleet.remotes(), now });
+    return { ...merge(joined, { now }), machines: fleet.machines() };
+  };
+  let state = stateOf([]);
   let stopReading = null;
   let leaving;
   let soon = new Map(); // adapter id -> read it again soon
@@ -22,7 +33,7 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
   const message = (more) => ({ schema: SCHEMA, rev, pending: pending(), ...more });
 
   function publish() {
-    const next = merge([...snapshots.values()], { now: ctx.now() });
+    const next = stateOf([...snapshots.values()]);
     const change = diff(state, next);
     state = next;
     if (!change) return;
@@ -41,7 +52,8 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
 
   function start() {
     const into = (snapshots = new Map());
-    state = merge([], { now: ctx.now() });
+    state = stateOf([]);
+    fleet?.start(tellSoon);
     const followed = adapters.map((adapter) => [adapter.id, follow(adapter, ctx, into, { every, timeoutMs, onRead: tellSoon })]);
     const stops = followed.map(([, f]) => f.stop);
     soon = new Map(followed.map(([id, f]) => [id, f.again]));
@@ -51,6 +63,7 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
       clearTimeout(told);
       told = null;
       for (const stop of stops) stop();
+      fleet?.stop();
       soon = new Map();
       stopReading = null;
     };

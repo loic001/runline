@@ -2,7 +2,15 @@
 
 import { attemptLook, isLive, LOOKS } from './words.js';
 
-export const NO_FILTER = { text: '', looks: [], run: null };
+export const NO_FILTER = { text: '', looks: [], run: null, machine: null };
+
+/** Source id -> name of its machine. Null for all when no machine is read. */
+export function machineOfSource(state) {
+  const machines = state.machines ?? [];
+  const here = machines.find((m) => m.local)?.name ?? null;
+  const of = new Map(state.sources.map((s) => [s.id, s.machine ?? here]));
+  return (id) => of.get(id.split(':')[0]) ?? here;
+}
 
 export function barsOf(state, stale = false) {
   const agents = new Map(state.agents.map((a) => [a.id, a]));
@@ -10,6 +18,8 @@ export function barsOf(state, stale = false) {
   const tasks = new Map(state.tasks.map((t) => [t.id, t]));
   const waiting = new Set(state.needs.map((n) => n.agentId));
   const last = new Map(state.attempts.map((t) => [t.agentId, t.id])); // attempts come in order
+  const machineOf = machineOfSource(state);
+  const many = (state.machines ?? []).length > 1; // then the name of a machine finds its agents
 
   return state.attempts.flatMap((attempt) => {
     const from = attempt.startedAt ?? attempt.lastSignAt;
@@ -23,16 +33,16 @@ export function barsOf(state, stale = false) {
     const note = [look === 'partial' || look === 'blocked' ? look : null, found, waits ? 'waits for you' : null].filter(Boolean).join(', ');
     return [{
       id: attempt.id, agentId: agent.id, runId: run?.id ?? null, agent, attempt, look, note, resumed: last.get(agent.id) !== attempt.id,
-      label: agent.label, lane: agent.lane, run: run?.title ?? null,
+      label: agent.label, lane: agent.lane, run: run?.title ?? null, machine: machineOf(agent.id),
       from, to: Math.max(from, end), tail: look === 'quiet' ? state.now : null,
-      words: [agent.label, agent.lane, run?.title, tasks.get(agent.taskId)?.title].filter(Boolean).join('\n').toLowerCase(),
+      words: [agent.label, agent.lane, run?.title, tasks.get(agent.taskId)?.title, many && machineOf(agent.id)].filter(Boolean).join('\n').toLowerCase(),
     }];
   });
 }
 
-export function filterBars(bars, { text, looks, run }) {
+export function filterBars(bars, { text, looks, run, machine = null }) {
   const asked = text.trim().toLowerCase();
-  return bars.filter((b) => b.words.includes(asked) && (!looks.length || looks.includes(b.look)) && (!run || b.runId === run));
+  return bars.filter((b) => b.words.includes(asked) && (!looks.length || looks.includes(b.look)) && (!run || b.runId === run) && (!machine || b.machine === machine));
 }
 
 export const barsIn = (bars, { from, to }) => bars.filter((b) => (b.tail ?? b.to) >= from && b.from <= to);
@@ -45,15 +55,16 @@ export function countLooks(bars) {
 
 /** The latest run first; inside a run, lanes by their first start. This order does not move while agents work. */
 export function lanesOf(state, bars) {
-  const groups = Map.groupBy(bars, (b) => JSON.stringify([b.runId, b.lane]));
+  // Agents of two machines never share a lane.
+  const groups = Map.groupBy(bars, (b) => JSON.stringify(b.machine === null ? [b.runId, b.lane] : [b.runId, b.lane, b.machine]));
   const starts = new Map();
   for (const b of bars) starts.set(b.runId, Math.min(starts.get(b.runId) ?? Infinity, b.from));
   const runStart = new Map(state.runs.map((r) => [r.id, r.startedAt]));
   const begin = (runId) => runStart.get(runId) ?? starts.get(runId);
   return [...groups].map(([id, own]) => {
-    const { lane, run, runId } = own[0];
+    const { lane, run, runId, machine } = own[0];
     const sorted = own.toSorted((a, b) => a.from - b.from);
-    return { id, runId, title: lane ?? run ?? 'Agents', run: lane ? run : null, bars: sorted, from: sorted[0].from, live: own.some((b) => isLive(b.look)) };
+    return { id, runId, machine, title: lane ?? run ?? 'Agents', run: lane ? run : null, bars: sorted, from: sorted[0].from, live: own.some((b) => isLive(b.look)) };
   }).sort((a, b) => begin(b.runId) - begin(a.runId) || (a.runId ?? '').localeCompare(b.runId ?? '') || a.from - b.from);
 }
 

@@ -26,6 +26,7 @@ function press(e, act) {
   if (e.key in PRESETS) return act.preset(PRESETS[e.key]);
   if (e.key === '/') return act.search();
   if (e.key === 'f') return act.follow();
+  if (e.key === 'm') return act.cycleMachine();
   if (e.key === '+' || e.key === '=') return act.zoom(1 / 1.6);
   if (e.key === '-') return act.zoom(1.6);
   return false;

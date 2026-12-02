@@ -59,9 +59,23 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 
 Check yours with `runline/testing` and load it with `start()` from `runline/start`: the README has a whole example.
 
+## Machines
+
+`src/hosts`, exported as `runline/hosts`. The core part, `src/core/machines.js`, is pure and runs in the page too.
+
+- `runline.hosts.json` in the root, or `--hosts <file>`: a list of `{ name, local }` or `{ name, ssh, root, runline, node?, every? }` (`config.js`). Unknown fields are refused. Without a file: this machine alone, named by its hostname.
+- Another machine is read with `ssh -o BatchMode=yes -o ConnectTimeout=8 -- <ssh> <node> <runline> --json --metrics --root <root>`, spawned with an argument list (`ssh.js`). Cut after 25 s and 64 MB. A failure gives words for the page: the first line of what ssh or runline wrote there, redacted.
+- `runline --json --metrics [--root <folder>]` prints one line: `{ schema, kind: 'machine', now, metrics, snapshots }`, the snapshots of its adapters as read, redacted. It never reads a hosts file.
+- Metrics (`readMetrics` takes any input and keeps what is valid): `hostname`, `os`, `cores`, `load` (1, 5, 15 min), `cpu` (0 to 1, between two readings), `ram { total, available, pressure }` (`normal`, `warn`, `critical`: macOS level, Linux PSI some avg10 at 5 and 20), `swap { total, used }`, `disk { total, available }` of the root's volume, `processes { claude, tests }`, `uptime` in seconds, `readAt`.
+- `machineLook({ reachable, metrics })` gives `{ look, why }`: `saturated` and `busy` from `LIMITS`, `ok`, `unreachable`, or `reading` before the first answer. `nextMachine(machines)` gives `{ name, why }`: among machines that answer and are not saturated, the most `headroom` (the scarcer of `1 - loadPerCore / 1.5` and `(ramFree - 0.10) / 0.90`), then more free cores, then the name; `name: null` when none.
+- The fleet (`fleet.js`) reads this machine every 5 s and the others every `every` s, only while a page is open; after a failure twice as late each time, 5 minutes at most. It keeps the last 60 samples `{ readAt, cpu, ram, load }` of each.
+- Joining (`join.js`): this machine keeps its ids. Another machine's ids, `agentId` and `runId` get `<name>--` in front (`forge--claude:x`), so two machines never give the same id; `taskId` stays. Its plans and tasks keep their ids and join the snapshot of the same adapter here, their `place` becoming `<machine>: <place>`: the core's rule of worktrees then counts a tick once. Every source carries `machine`. A machine that does not answer keeps its last snapshots, in `error`: nobody of it is at work. What it sends that is not a snapshot becomes a source `<name>--unreadable-n` in error; it can never replace a source of here.
+- The state carries `machines`: `{ id, name, rank, local, ssh, look, why, reachable, downSince, error, failures, lastReadAt, nextAt, skew, metrics, history }`, in the order of the file (`rank`). `diff` and `patch` treat it as the other lists.
+- `/api/attempts/:id/activity` of an agent of another machine gives `{ available: false, machine }`.
+
 ## The server
 
-`runline [--demo] [--port n] [--no-open] [--json] [--read-only]`. 127.0.0.1 only, port 4180, or any free one when it is taken and `--port` is not given. `serve()` in `src/server/index.js`.
+`runline [--demo] [--port n] [--no-open] [--json] [--read-only] [--hosts file] [--root folder]`. 127.0.0.1 only, port 4180, or any free one when it is taken and `--port` is not given. `serve()` in `src/server/index.js`.
 
 The address in the terminal, `/?token=...`, gives a cookie and goes to `/`. The browser is opened with another one, `/?once=...`, which works once and for 20 seconds, because arguments of a process can be read by other users. The cookie is a third value. Every other request needs the cookie, the exact host `127.0.0.1:port`, no foreign `Origin` or `Sec-Fetch-Site`, GET, no body. Refusals: 400, 401, 403, 405 in plain text. The one exception is `POST /api/answer`, below.
 
@@ -128,6 +142,7 @@ The policy of the page (CSP): own files only, no inline script or style, no `sty
 - An empty list is stated as a fact only when every source was read.
 - `Stopped, not resumed`: agents whose last attempt is cut, partial, blocked, or silent for more than an hour. An earlier cut is drawn paler.
 - Only what opens from the timeline moves the page. Counts in the legend are of the period, then of all.
-- The address keeps `agent`, `attempt`, `plan`, `q`, `show`, `run`, `span`, `end` after `#`.
+- The address keeps `agent`, `attempt`, `plan`, `machine` (open in the drawer), `q`, `show`, `run`, `only` (the machine filter), `span`, `end` after `#`.
+- Machines: a strip of cards when the state has machines, chips and the machine filter only when there are several. Agents of two machines never share a lane. The name of a machine finds its agents in the search when there are several.
 - A need of `runline.needs.md` has a form when the page got a token: a radio per choice, `In my words` with a field (or the field alone without choices), Apply. Writing in the field picks `In my words`. Enter in the field applies. Esc in it leaves it. A live line says `Saving…`, `Saved in runline.answers.md: …` or `Not saved: <why>`. `answered: <text> at <time>` shows the newest of the file and of what this page just sent for the same question. When the stream is late or lost, the form stays with what is written in it and the focus; its line says `Not connected, your answer is kept.` and Apply still tries. Needs of agents have no form: their answer would reach nobody. Needs without a time keep the order of their file.
 - `test/web/page.test.js` drives a real Chrome (`CHROME_PATH`, or the usual places) and is skipped without one.

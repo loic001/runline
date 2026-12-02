@@ -15,7 +15,7 @@ const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const env = (home) => ({ PATH: process.env.PATH, HOME: home, USERPROFILE: home });
 
 test('options', () => {
-  const plain = { demo: false, json: false, open: true, port: null, readOnly: false, help: false, version: false };
+  const plain = { demo: false, json: false, metrics: false, open: true, port: null, readOnly: false, hosts: null, root: null, help: false, version: false };
   assert.deepEqual(readArgs([]), plain);
   assert.deepEqual(readArgs(['--demo', '--port', '5000', '--no-open']), { ...plain, demo: true, port: 5000, open: false });
   assert.deepEqual(readArgs(['--json', '--port=0']), { ...plain, json: true, port: 0 });
@@ -38,7 +38,7 @@ test('the browser is opened without a shell', () => {
 
 test('--help and --version', () => {
   const help = spawnSync(process.execPath, [BIN, '--help'], { encoding: 'utf8' });
-  for (const name of ['--demo', '--port', '--no-open', '--json', '--read-only', 'runline.answers.md']) assert.ok(help.stdout.includes(name), name);
+  for (const name of ['--demo', '--port', '--no-open', '--json', '--read-only', '--hosts', '--root', '--metrics', 'runline.answers.md']) assert.ok(help.stdout.includes(name), name);
   assert.deepEqual([help.status, help.stderr], [0, '']);
   assert.equal(spawnSync(process.execPath, [BIN, '--version'], { encoding: 'utf8' }).stdout, `${PACKAGE.version}\n`);
 });
@@ -59,6 +59,35 @@ test('--json prints the state of the folder once, and leaves', (t) => {
   const state = JSON.parse(got.stdout);
   assert.deepEqual([state.schema, state.needs[0].title], [1, 'Choose a colour']);
   assert.equal(got.status, 0);
+});
+
+test('machines: options, and what a hub reads of this one', (t) => {
+  assert.deepEqual([readArgs(['--json', '--metrics', '--root', '/srv/app']).root, readArgs(['--hosts', 'h.json']).hosts], ['/srv/app', 'h.json']);
+  assert.throws(() => readArgs(['--metrics']), /--metrics goes with --json/);
+  assert.throws(() => readArgs(['--root=']), /--root needs a path/);
+  const { folder, home } = workplace(t);
+  const root = folder('work');
+  writeFileSync(join(root, 'runline.needs.md'), '- [ ] Choose a colour\n');
+  // Given by --root, and a hosts file there is never read: no machine asks a third one.
+  writeFileSync(join(root, 'runline.hosts.json'), '[{"name":"loop","ssh":"x@y","root":"/","runline":"/r.js"}]');
+  const got = spawnSync(process.execPath, [BIN, '--json', '--metrics', '--root', root], { cwd: home, env: env(home), encoding: 'utf8', timeout: 20_000 });
+  assert.deepEqual([got.status, got.stderr], [0, '']);
+  const answer = JSON.parse(got.stdout);
+  assert.deepEqual([answer.schema, answer.kind, typeof answer.now], [1, 'machine', 'number']);
+  for (const key of ['hostname', 'cores', 'load', 'ram', 'disk', 'uptime', 'readAt']) assert.ok(answer.metrics[key] !== null && answer.metrics[key] !== undefined, key);
+  assert.deepEqual(answer.snapshots.find((x) => x.source.id === 'needs').needs.map((n) => n.title), ['Choose a colour']);
+  assert.equal(got.stdout.trim().split('\n').length, 1);
+});
+
+test('a hosts file that cannot be read stops runline with its reason, before any server', (t) => {
+  const { folder, home } = workplace(t);
+  const root = folder('work');
+  writeFileSync(join(root, 'runline.hosts.json'), '[{"name":"forge","ssh":"ubuntu@forge; reboot","root":"/srv","runline":"/r.js"}]');
+  const bad = spawnSync(process.execPath, [BIN, '--no-open', '--port', '0'], { cwd: root, env: env(home), encoding: 'utf8', timeout: 20_000 });
+  assert.deepEqual([bad.status, bad.stdout], [2, '']);
+  assert.match(bad.stderr, /runline\.hosts\.json: forge: ssh takes user@host/);
+  const missing = spawnSync(process.execPath, [BIN, '--no-open', '--port', '0', '--hosts', join(root, 'none.json')], { cwd: root, env: env(home), encoding: 'utf8', timeout: 20_000 });
+  assert.deepEqual([missing.status, missing.stderr], [2, '--hosts cannot be read (ENOENT)\n']);
 });
 
 test('--json output of any size reaches a pipe whole, with --demo too', () => {

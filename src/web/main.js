@@ -8,7 +8,8 @@ import { createDom } from './dom.js';
 import { attachKeys } from './keys.js';
 import { createStore } from './lib/store.js';
 import { readAddress, writeAddress } from './model/address.js';
-import { NO_FILTER, barsIn, countLooks, firstStart, lastEnd } from './model/lanes.js';
+import { NO_FILTER, barsIn, countLooks, firstStart, lastEnd, machineOfSource } from './model/lanes.js';
+import { machinesOf } from './model/machines.js';
 import { cluster, defaultView, place, windowOf } from './model/layout.js';
 import { boardOf, sourceNotes } from './model/board.js';
 import { NOTHING, receive, serverNow, statusOf } from './model/live.js';
@@ -20,8 +21,8 @@ const NARROW = 900;
 const chosen = readAddress(location.hash);
 const store = createStore({
   known: NOTHING, link: 'live', beat: 0, width: 0, page: innerWidth,
-  filter: { ...NO_FILTER, text: chosen.text, looks: chosen.looks, run: chosen.run }, view: chosen.view,
-  agent: chosen.agent, plan: chosen.plan, marks: null, detail: null, logFilter: 'all', expanded: new Set(),
+  filter: { ...NO_FILTER, text: chosen.text, looks: chosen.looks, run: chosen.run, machine: chosen.only }, view: chosen.view,
+  agent: chosen.agent, plan: chosen.plan, machine: chosen.machine, marks: null, detail: null, logFilter: 'all', expanded: new Set(),
   token: null, sent: {}, // answers: the token of this page, null when read only; what was sent
   hover: null, pick: null, focusNext: innerWidth < NARROW && (chosen.agent || chosen.plan) ? { drawer: true } : null,
 }, (fn) => (document.hidden ? setTimeout(fn, 200) : requestAnimationFrame(fn)));
@@ -48,9 +49,12 @@ function modelOf(s) {
   const width = Math.max(120, s.width);
   const all = board.lanes.map((lane) => ({ ...lane, ...place(lane.bars, win, width, dom.measure) }));
   const lanes = all.filter((l) => l.placed.length);
-  const notes = sourceNotes(state, s.known.pending, now);
+  const machines = machinesOf(state, board.bars);
+  const machineOf = machineOfSource(state);
+  // With several machines, each source says which one it came from.
+  const notes = sourceNotes(state, s.known.pending, now).map((n) => (machines.many ? { ...n, label: `${n.label} on ${machineOf(`${n.id}:`)}` } : n));
   return {
-    ...base, state, board, clock, view, win, width, lanes, here: countLooks(barsIn(board.counted, win)), hiddenLanes: all.length - lanes.length,
+    ...base, state, board, machines, machineOf, clock, view, win, width, lanes, here: countLooks(barsIn(board.counted, win)), hiddenLanes: all.length - lanes.length,
     ticks: ticks(win.from, win.to, width), marks: cluster(board.marks, win, width), notes,
     readAt: Math.max(...state.sources.map((x) => x.readAt), -1),
   };
@@ -68,11 +72,11 @@ store.subscribe((s) => {
 // The address keeps what is chosen. Back closes what was opened.
 let written = location.hash;
 let wait;
-const isOpen = (hash) => /[#&](agent|plan)=/.test(hash);
+const isOpen = (hash) => /[#&](agent|plan|machine)=/.test(hash);
 function keepAddress(s) {
   clearTimeout(wait);
   wait = setTimeout(() => {
-    const hash = writeAddress({ ...s.filter, view: s.view, agent: s.agent, attempt: s.detail?.attemptId ?? null, plan: s.plan });
+    const hash = writeAddress({ ...s.filter, only: s.filter.machine, view: s.view, agent: s.agent, attempt: s.detail?.attemptId ?? null, plan: s.plan, machine: s.machine });
     if (hash === written) return;
     const opened = isOpen(hash) && !isOpen(written);
     written = hash;
@@ -82,10 +86,10 @@ function keepAddress(s) {
 addEventListener('popstate', () => {
   clearTimeout(wait);
   written = location.hash;
-  const { text, looks, run, view, agent, attempt, plan } = readAddress(location.hash);
+  const { text, looks, run, only, view, agent, attempt, plan, machine } = readAddress(location.hash);
   if (agent) detail.open(agent, attempt);
   else detail.close();
-  store.set({ filter: { text, looks, run }, view: view ?? store.get().view, agent, plan, marks: null });
+  store.set({ filter: { text, looks, run, machine: only }, view: view ?? store.get().view, agent, plan, machine, marks: null });
 });
 
 // What the server says.

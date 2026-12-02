@@ -13,6 +13,7 @@ runline          in the folder you work in
 runline --demo   with invented data
 runline --json   the state, printed once
 runline --read-only   no answers from the page, nothing written
+runline --hosts machines.json   the machines to show, see below
 ```
 
 The terminal prints an address with a token. Keep it to yourself: it opens the page as long as the command runs. The browser is opened with another address, which works once and for 20 seconds, because other users of the machine can read the arguments of a process. The page is below a random path, so the browser does not send its cookie to other ports of 127.0.0.1.
@@ -34,7 +35,39 @@ A task is ticked by any worktree where it has the same number and the same title
 
 Any of them can be missing. One that cannot be read is said so, and changes no other.
 
-It never starts, stops or writes anything in what it reads, never opens an env file, sends nothing outside, and answers on 127.0.0.1 only. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
+It never starts, stops or writes anything in what it reads, never opens an env file, sends nothing outside, and answers on 127.0.0.1 only. It asks other machines, over ssh, only when `runline.hosts.json` lists them. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
+
+## Machines
+
+The page shows the machine it runs on: its load, its memory, its agents. To see others, write `runline.hosts.json` in the folder (or give one with `--hosts <file>`):
+
+```json
+[
+  { "name": "mac", "local": true },
+  { "name": "forge", "ssh": "ubuntu@10.0.0.11", "root": "/home/ubuntu/atlas/app", "runline": "/home/ubuntu/runline/bin/runline.js" }
+]
+```
+
+Each other machine needs runline copied there and Node 22 or later. The page asks it, every 15 seconds while it is open, with
+
+```
+ssh -o BatchMode=yes -o ConnectTimeout=8 -- ubuntu@10.0.0.11 node /home/ubuntu/runline/bin/runline.js --json --metrics --root /home/ubuntu/atlas/app
+```
+
+No port is opened anywhere, and nothing is written there. Your ssh keys and `~/.ssh/config` do the rest: a password prompt is not answered, the machine is then unreachable. `node` may be an absolute path when `node` is not in the path of a non interactive ssh (nvm): `"node": "/home/ubuntu/.nvm/versions/node/v24.11.0/bin/node"`. `every` changes the 15 seconds (5 to 3600).
+
+Names are `a` to `z`, digits and single dashes, 16 characters at most. `ssh`, `root`, `runline` and `node` take letters, digits, dots, dashes, slashes and `@` only: the other machine reads the command with its shell, so a space, a quote or a `;` is refused, with its reason, before anything starts. Without a `local` machine, this one is added under its hostname. A file that cannot be read stops runline.
+
+At the top of the page, a card per machine: its state, processor and memory used, load for its cores, its agents at work, the load of its last 60 readings. Below the cards, where to send the next task: the machine that answers, is not saturated, and has the most room, with its numbers. Click a card for everything: load over 1, 5 and 15 minutes with their history, swap, disk, Claude Code and test processes, its agents, its sources, the last reading, the errors. `Only its agents`, or `m`, shows the agents of one machine; `m` again goes to the next. Each agent wears a small chip with its machine.
+
+| State | When |
+| --- | --- |
+| saturated | a load above 1.5 per core over the last minute, under 10 % of the memory available, critical memory pressure, or under 5 % of the disk free |
+| busy | a load above 0.8 per core, under 25 % of the memory available, memory pressure warn, or under 10 % of the disk free |
+| ok | below all of these |
+| unreachable | the last question got no answer: since when is said, the last state stays greyed, its agents are not said at work. Asked again twice as late each time, every 5 minutes at most |
+
+Memory available is `MemAvailable` on Linux and the free percentage of `memory_pressure` on macOS. Processes are counted from `ps`; no command line is kept. Plans are the same wherever they are read: a task ticked on any machine counts once, and says where. The log of an agent of another machine stays there: open runline there to read it.
 
 ## States
 
@@ -74,7 +107,7 @@ Redaction is best effort. It knows shapes, not meaning: a secret that looks like
 
 ## Keys
 
-`/` search, `f` follow now, `1` `2` `3` 30 min, 2 h, all, `+` `-` zoom, arrows move between agents or between marks, `Enter` opens, `Esc` closes. Drag on the timeline to choose a period, Ctrl and wheel to zoom.
+`/` search, `f` follow now, `m` next machine, `1` `2` `3` 30 min, 2 h, all, `+` `-` zoom, arrows move between agents or between marks, `Enter` opens, `Esc` closes. Drag on the timeline to choose a period, Ctrl and wheel to zoom.
 
 ## Write an adapter
 

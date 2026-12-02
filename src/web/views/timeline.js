@@ -5,6 +5,7 @@ import { clock, span, when } from '../model/time.js';
 import { laterWords } from '../model/stopped.js';
 import { markTitle } from './marks.js';
 import { emptyList } from './gaps.js';
+import { machineChip } from './machines.js';
 
 const PRESET_WORDS = { '30m': '30 min', '2h': '2 h', all: 'All' };
 const px = (n) => `${n.toFixed(2)}px`;
@@ -19,7 +20,7 @@ export function timeline(p) {
       h('button', { class: 'link', onclick: () => p.act.preset(null) }, `${p.hiddenLanes} ${p.hiddenLanes === 1 ? 'lane has' : 'lanes have'} nothing in this period. Show all`)) : null);
 }
 
-const isOn = ({ text, looks, run }) => Boolean(text || looks.length || run);
+const isOn = ({ text, looks, run, machine }) => Boolean(text || looks.length || run || machine);
 const onlyRun = (state, id) => {
   const run = state.runs.find((r) => r.id === id);
   return run ? `Only ${run.title}` : 'Only one run';
@@ -37,6 +38,7 @@ function tools({ state, board, here = board.counts, filter, view, act }) {
     })),
     isOn(filter) ? h('div', { key: 'filters', class: 'filters' },
       filter.run ? h('button', { class: 'chip', title: 'Show every run', onclick: () => act.filter({ run: null }) }, `${onlyRun(state, filter.run)} ×`) : null,
+      filter.machine ? h('button', { class: 'chip', title: 'Show every machine', onclick: () => act.filter({ machine: null }) }, `Only on ${filter.machine} ×`) : null,
       h('button', { class: 'link', onclick: () => act.clear() }, 'Clear the filters')) : null,
     h('div', { key: 'controls', class: 'controls' },
       h('input', { id: 'search', type: 'search', placeholder: 'Search agents', 'aria-label': 'Search agents', autocomplete: 'off', spellcheck: 'false', value: filter.text, oninput: (e) => act.filter({ text: e.target.value }) }),
@@ -73,7 +75,7 @@ function overlay({ win, width, ticks, marks, now, pick, act }) {
 
 function laneRow(lane, p) {
   return h('div', { class: 'lane', key: lane.id, role: 'group', 'aria-label': [lane.title, lane.run].filter(Boolean).join(', ') },
-    h('div', { class: 'lane-name' }, h('b', { title: lane.title }, lane.title), lane.run && p.manyRuns ? h('span', { title: lane.run }, lane.run) : null),
+    h('div', { class: 'lane-name' }, h('b', { title: lane.title }, machineChip(lane.machine, p.many), lane.title), lane.run && p.manyRuns ? h('span', { title: lane.run }, lane.run) : null),
     h('div', { class: 'lane-rows', style: { '--rows': String(lane.rows) } }, lane.placed.map((b) => bar(b, p))));
 }
 

@@ -1,0 +1,11 @@
+/sbin/launchd
+/Users/someone/Library/Application Support/Zed/external_agents/registry/claude-acp/v_0.114.0/claude --output-format stream-json
+/Users/someone/Library/Application Support/Zed/external_agents/registry/claude-acp/v_0.114.0/claude-agent-acp
+claude
+node /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js
+node /srv/app/node_modules/.bin/vitest run
+/srv/app/node_modules/@cloudflare/workerd-linux-64/bin/workerd serve --config
+node --test test/**/*.test.js
+/usr/bin/node --experimental-vm-modules --test-reporter=spec --test
+vim notes-about-claude.md
+grep claude

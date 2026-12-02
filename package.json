@@ -13,7 +13,8 @@
     "./adapters": "./src/adapters/index.js",
     "./redact": "./src/redact.js",
     "./testing": "./src/testing.js",
-    "./demo": "./src/demo/index.js"
+    "./demo": "./src/demo/index.js",
+    "./hosts": "./src/hosts/index.js"
   },
   "files": ["bin", "src"],
   "scripts": { "test": "node --test \"test/**/*.test.js\"" }

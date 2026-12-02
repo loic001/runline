@@ -1,6 +1,7 @@
 import { h } from '../lib/h.js';
 import { span, when } from '../model/time.js';
 import { emptyList, shortList } from './gaps.js';
+import { machineChip } from './machines.js';
 
 const FIRST = 2; // lines read without a click
 const MOST = 1999; // characters of free words, as the server takes them
@@ -12,7 +13,7 @@ export const canAnswer = (need) => need.id.startsWith('needs:');
  * `answering`: `{ on, sent, stale }`; `sent` holds, per need, what the page last sent.
  * `stale`: the stream is not live. The form stays, and what is written in it: it is said only.
  */
-export function needsList({ needs, now, pending, failed, act, answering = { on: false, sent: {}, stale: false } }) {
+export function needsList({ needs, now, pending, failed, act, many = false, machineOf = () => null, answering = { on: false, sent: {}, stale: false } }) {
   return h('section', { class: 'needs' },
     h('h2', null, needs.length ? `Waits for you (${needs.length})` : 'Waits for you'),
     needs.length ? h('ul', { class: 'rows' }, needs.map((n) => {
@@ -22,6 +23,7 @@ export function needsList({ needs, now, pending, failed, act, answering = { on: 
         question(n),
         answered(n, sent, now),
         h('p', { class: 'need-meta' },
+          machineChip(machineOf(n.id), many),
           n.agent ? h('button', { class: 'link', onclick: (e) => act.select(n.agent.id, null, e) }, n.agent.label) : null,
           n.since === null ? null : h('span', null, `for ${span(now - n.since)}`)),
         form ? answerForm(n, sent, act, Boolean(answering.stale)) : null);

@@ -15,6 +15,8 @@ import { stoppedList } from './stopped.js';
 import { timeline } from './timeline.js';
 import { tip, tipPlace } from './tip.js';
 import { crewWords } from '../model/words.js';
+import { machineOfSource } from '../model/lanes.js';
+import { machineStrip, machineView } from './machines.js';
 
 const byId = (id) => document.getElementById(id);
 
@@ -54,15 +56,17 @@ function page(m) {
   const bad = (m.notes ?? []).filter((n) => n.tone === 'bad').map((n) => n.label);
   const head = header({ title: s.known.title, status, readAt: m.readAt > 0 ? m.readAt : null, now, bad });
   if (!board) return [head];
+  const many = m.machines.many;
   return [
     head,
+    machineStrip({ machines: m.machines, filter: s.filter, now, act }),
     runStrips({ runs: board.runs, filter: s.filter, now, act }),
     h('div', { class: 'top' },
       h('div', { class: 'agents' },
-        liveList({ live: board.live, crew: board.crew, now, status, pending: m.pending, failed: bad, act }),
-        stoppedList({ stopped: board.stopped, now, expanded: s.expanded, act })),
-      needsList({ needs: board.needs, now, pending: m.pending, failed: bad, act, answering: { on: Boolean(s.token), sent: s.sent, stale: m.stale } })),
-    timeline({ ...m, failed: bad, filter: s.filter, selected: s.detail?.attemptId ?? null, kin: s.hover?.agentId ?? s.agent, pick: s.pick, manyRuns: new Set(m.lanes.map((l) => l.runId)).size > 1 }),
+        liveList({ live: board.live, crew: board.crew, now, status, pending: m.pending, failed: bad, act, many }),
+        stoppedList({ stopped: board.stopped, now, expanded: s.expanded, act, many })),
+      needsList({ needs: board.needs, now, pending: m.pending, failed: bad, act, many, machineOf: m.machineOf, answering: { on: Boolean(s.token), sent: s.sent, stale: m.stale } })),
+    timeline({ ...m, failed: bad, filter: s.filter, selected: s.detail?.attemptId ?? null, kin: s.hover?.agentId ?? s.agent, pick: s.pick, manyRuns: new Set(m.lanes.map((l) => l.runId)).size > 1, many }),
     planGrid({ plans: board.plans, act }),
     foot({ notes: m.notes, worktrees: m.state.events.filter((e) => e.kind === 'worktree') }),
   ];
@@ -70,6 +74,11 @@ function page(m) {
 
 function openedView(m) {
   const { s, board, state, act } = m;
+  const machine = s.machine && m.machines.list.find((x) => x.name === s.machine);
+  if (machine) {
+    const notes = m.notes.filter((n) => m.machineOf(`${n.id}:`) === machine.name);
+    return drawer({ title: machine.name, above: 'Machine', id: `machine ${machine.name}`, steps: false, body: machineView({ machine, notes, now: m.now, act, filter: s.filter }), act });
+  }
   const marks = s.marks && board.marks.filter((x) => s.marks.includes(x.id));
   if (marks?.length) return drawer({ title: markTitle(marks), above: 'Timeline', id: marks[0].id, steps: false, body: markView({ marks, board, now: m.now, act }), act });
   const plan = s.plan && board.plans.find((p) => p.id === s.plan);
@@ -79,7 +88,7 @@ function openedView(m) {
   const run = state.runs.find((r) => r.id === agent?.runId);
   return drawer({
     title: agent?.label ?? 'Agent', above: [run?.title, agent?.lane].filter(Boolean).join(', '), id: s.detail.agentId, steps: true,
-    body: agentView({ detail: s.detail, state, board, now: m.now, stale: m.stale, logFilter: s.logFilter, expanded: s.expanded, act }), act,
+    body: agentView({ detail: s.detail, state, board, many: m.machines.many, now: m.now, stale: m.stale, logFilter: s.logFilter, expanded: s.expanded, act }), act,
   });
 }
 

@@ -1,6 +1,6 @@
 import { h } from '../lib/h.js';
 
-const KEYS = [['/', 'search'], ['f', 'follow now'], ['1 2 3', '30 min, 2 h, all'], ['+ -', 'zoom'], ['arrows', 'move between agents'], ['Enter', 'open'], ['Esc', 'close']];
+const KEYS = [['/', 'search'], ['f', 'follow now'], ['1 2 3', '30 min, 2 h, all'], ['+ -', 'zoom'], ['arrows', 'move between agents'], ['Enter', 'open'], ['Esc', 'close'], ['m', 'next machine']];
 
 export function foot({ notes, worktrees }) {
   return h('footer', { class: 'foot' },

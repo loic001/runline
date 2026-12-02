@@ -30,6 +30,7 @@ function choice(entries, chosen, act) {
 
 function body({ log, opened, live, logFilter, now, act }) {
   if (!log) return h('p', { class: 'none' }, 'Reading.');
+  if (!log.available && log.machine) return h('p', { class: 'none' }, `Its log stays on ${log.machine}: open runline there to read it.`);
   if (!log.available) return h('p', { class: 'none' }, 'This source keeps no log.');
   const wrong = SAID[log.status] ? h('p', { class: 'note bad' }, SAID[log.status]) : null;
   if (!log.entries.length) return wrong ?? h('p', { class: 'none' }, 'Nothing recorded yet.');

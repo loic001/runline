@@ -30,14 +30,14 @@ export function createActions({ store, detail, model, dom }) {
   /** A filter whose matches are all outside of the period brings the period to them. */
   function widen(filter) {
     const { board, win, clock } = model();
-    const found = board && (filter.text || filter.looks.length || filter.run) ? filterBars(board.bars, filter) : [];
+    const found = board && (filter.text || filter.looks.length || filter.run || filter.machine) ? filterBars(board.bars, filter) : [];
     if (!found.length || barsIn(found, win).length) return;
     const [from, to] = [Math.min(...found.map((b) => b.from)), Math.max(...found.map((b) => b.tail ?? b.to))];
     const room = Math.max(5 * 60_000, (to - from) * 0.05);
     set({ view: zoomTo(from - room, to + room, clock) });
   }
 
-  const isOpen = ({ agent, plan, marks }) => Boolean(agent || plan || marks);
+  const isOpen = ({ agent, plan, marks, machine }) => Boolean(agent || plan || marks || machine);
 
   /** On a small screen the drawer covers the page, which is then inert. */
   const goesIn = (focus) => (focus || model().narrow ? { drawer: true } : null);
@@ -45,7 +45,7 @@ export function createActions({ store, detail, model, dom }) {
   /** Only what opens from the timeline moves the page to its bar. */
   function open(agentId, attemptId, { event, focus = event?.detail === 0, show = false } = {}) {
     if (!isOpen(store.get())) dom.remember(event?.currentTarget);
-    set({ agent: agentId, plan: null, marks: null, hover: null, focusNext: goesIn(focus), logFilter: 'all' });
+    set({ agent: agentId, plan: null, marks: null, machine: null, hover: null, focusNext: goesIn(focus), logFilter: 'all' });
     detail.open(agentId, attemptId).then(() => show && dom.showBar(store.get().detail?.attemptId));
     return true;
   }
@@ -54,7 +54,7 @@ export function createActions({ store, detail, model, dom }) {
   function openOther(what, event) {
     if (!isOpen(store.get())) dom.remember(event?.currentTarget);
     detail.close();
-    set({ plan: null, marks: null, agent: null, hover: null, focusNext: goesIn(event?.detail === 0), ...what });
+    set({ plan: null, marks: null, agent: null, machine: null, hover: null, focusNext: goesIn(event?.detail === 0), ...what });
   }
 
   const act = {
@@ -90,6 +90,15 @@ export function createActions({ store, detail, model, dom }) {
     select: (agentId, attemptId, event, { show = false } = {}) => open(agentId, attemptId, { event, show }),
     selectPlan: (planId, event) => openOther({ plan: planId }, event),
     selectMarks: (marks, event) => openOther({ marks }, event),
+    openMachine: (name, event) => openOther({ machine: name }, event),
+    /** All machines, then each one in turn. */
+    cycleMachine() {
+      const names = model().machines?.many ? model().machines.list.map((m) => m.name) : [];
+      if (!names.length) return false;
+      const at = names.indexOf(store.get().filter.machine);
+      act.filter({ machine: at === names.length - 1 ? null : names[at + 1] });
+      return true;
+    },
     showInTimeline() {
       const id = store.get().detail?.attemptId;
       const bar = model().board?.bars.find((b) => b.id === id);
@@ -98,7 +107,7 @@ export function createActions({ store, detail, model, dom }) {
       if (model().narrow) {
         dom.forget();
         detail.close();
-        set({ agent: null, plan: null, marks: null, focusNext: { bar: id } });
+        set({ agent: null, plan: null, marks: null, machine: null, focusNext: { bar: id } });
       }
       dom.showBar(id);
     },
@@ -106,7 +115,7 @@ export function createActions({ store, detail, model, dom }) {
       if (!isOpen(store.get())) return false;
       const last = store.get().detail?.attemptId;
       detail.close();
-      set({ agent: null, plan: null, marks: null, focusNext: { bar: last ?? null } });
+      set({ agent: null, plan: null, marks: null, machine: null, focusNext: { bar: last ?? null } });
       dom.restore();
       return true;
     },

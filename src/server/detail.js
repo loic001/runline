@@ -15,6 +15,13 @@ export function createDetail(board, adapters, ctx, { timeoutMs = 10_000 } = {}) 
     const attempt = board.current().state.attempts.find((t) => t.id === attemptId);
     return attempt ? byId.get(attempt.id.split(':')[0]) : null;
   }
+  /** The machine of an attempt read over ssh: its log stays there. */
+  function elsewhere(attemptId) {
+    const { attempts, sources } = board.current().state;
+    if (!attempts.some((t) => t.id === attemptId)) return null;
+    const source = sources.find((x) => x.id === attemptId.split(':')[0]);
+    return source && !byId.has(source.id) ? source.machine : null;
+  }
 
   async function ask(adapter, method, signal, ...args) {
     const limit = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
@@ -35,6 +42,8 @@ export function createDetail(board, adapters, ctx, { timeoutMs = 10_000 } = {}) 
     async activity(attemptId, { before = null, signal } = {}) {
       const adapter = find(attemptId);
       const given = offered.get(attemptId) ?? new Set();
+      const machine = adapter ? null : elsewhere(attemptId);
+      if (machine) return { schema: SCHEMA, available: false, machine, entries: [], earlier: null, skipped: 0 };
       if (!adapter || (before !== null && !given.has(before))) return null;
       const raw = adapter.activity ? await ask(adapter, 'activity', signal, attemptId) : null;
       const { entries, problems } = readEntries(raw ?? []);

@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { needsAdapter } from '../../src/adapters/needs.js';
-import { demoAdapters } from '../../src/demo/index.js';
+import { demoAdapters, demoFleet } from '../../src/demo/index.js';
 import { loadFiles } from '../../src/server/files.js';
 import { serve } from '../../src/server/index.js';
 import { chrome, chromePath } from './chrome.js';
@@ -21,8 +21,8 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   t.after(() => browser.close());
   const opened = []; // also closed when a step fails
   t.afterEach(async () => { for (const done of opened.splice(0)) await done(); });
-  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', root = '/', readOnly = false, before = null, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
-    const server = await serve({ adapters, ctx: { root, home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500, readOnly });
+  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', root = '/', readOnly = false, fleet = null, before = null, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
+    const server = await serve({ adapters, ctx: { root, home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500, readOnly, fleet });
     const page = await browser.page(options);
     opened.push(async () => { await page.close(); await server.close(); });
     if (before) await page.on('Page.addScriptToEvaluateOnNewDocument', { source: before });
@@ -148,6 +148,41 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     await server.close();
     await page.until("document.querySelector('.clock').innerText.includes('Reading stopped')");
     assert.deepEqual(await page.run("[document.querySelectorAll('.bar.running, .bar.quiet, .phase.active').length, document.title]"), [0, 'Reading stopped, Demo']);
+  });
+
+  await step('machines: a card each, chips on agents, a card opens its machine, m filters, the address keeps both', async () => {
+    const ready = "document.querySelectorAll('.card').length === 3 && !document.querySelector('.card.reading') && document.querySelectorAll('.bar').length > 10";
+    const { page } = await open({}, { fleet: demoFleet(Date.now()), ready });
+    assert.deepEqual(await page.run("[...document.querySelectorAll('.card')].map((c) => c.className)"), ['card busy', 'card ok', 'card unreachable']);
+    assert.match(await page.run("document.querySelector('.next').textContent"), /^Where to send the next task: forge has the most room/);
+    assert.ok(await page.run("[...document.querySelectorAll('.live .mchip')].some((c) => c.textContent === 'forge')"));
+    assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'forge')"));
+    await clickOn(page, "document.querySelectorAll('.card-open')[1]");
+    await page.until("!document.getElementById('drawer').hidden && document.getElementById('drawer-title').textContent === 'forge'");
+    assert.match(await page.run("document.querySelector('.drawer-body').innerText"), /Read over ssh as demo@forge[\s\S]*Load by core[\s\S]*At work \(1\)[\s\S]*e2e suite/);
+    await page.until("location.hash.includes('machine=forge')");
+    await page.key('Escape');
+    await page.until("document.getElementById('drawer').hidden");
+    await page.run('document.activeElement.blur()');
+    await page.key('m');
+    await page.key('m');
+    await page.until("[...document.querySelectorAll('.bar')].length === 3 && location.hash.includes('only=forge')");
+    assert.equal(await page.run("document.querySelectorAll('.card.only').length"), 1);
+    await page.run('location.reload()');
+    await page.until("document.readyState === 'complete' && document.querySelectorAll('.bar').length === 3");
+    await clickOn(page, "[...document.querySelectorAll('.bar')].find((b) => b.getAttribute('aria-label').startsWith('e2e suite'))");
+    await page.until("document.querySelector('.drawer-body') && document.querySelector('.drawer-body').innerText.includes('Its log stays on forge')");
+    assert.match(await page.run("document.querySelector('.facts').innerText"), /Machine\s+forge/);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('machines at phone width: no sideways scroll', async () => {
+    const { page } = await open({ width: 360, height: 740, touch: true }, { fleet: demoFleet(Date.now()), ready: "document.querySelectorAll('.card').length === 3 && document.querySelectorAll('.bar').length > 10" });
+    assert.equal(await page.run('document.documentElement.scrollWidth'), 360);
+    await clickOn(page, "document.querySelectorAll('.card-open')[2]");
+    await page.until("!document.getElementById('drawer').hidden && document.activeElement.id === 'drawer-title'");
+    assert.equal(await page.run('document.documentElement.scrollWidth'), 360);
+    assert.deepEqual(page.problems, []);
   });
 
   await step('small screens: no sideways scroll, the drawer is a dialog over an inert board', async () => {

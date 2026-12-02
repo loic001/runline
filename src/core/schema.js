@@ -46,7 +46,7 @@ const EVIDENCE = {
 };
 const SOURCE = {
   id: need((v) => (isAdapterId(v) ? v : BAD)), label: need(short), status: need(oneOf(STATUSES)),
-  error: maybe(short), skipped: maybe(count, 0), readAt: need(time),
+  error: maybe(short), skipped: maybe(count, 0), readAt: need(time), machine: maybe(short),
 };
 const ENTRY = {
   id: need(id), at: maybe(time), tool: maybe(short), title: maybe(short),

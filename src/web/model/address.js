@@ -4,15 +4,18 @@ import { LOOKS } from './words.js';
 
 const YEAR = 366 * 24 * 3_600_000;
 
-export function writeAddress({ agent, attempt, plan, text, looks, run, view }) {
+/** `only`: the machine filter; `machine`: the machine open in the drawer. */
+export function writeAddress({ agent, attempt, plan, machine = null, text, looks, run, only = null, view }) {
   const out = new URLSearchParams();
   const set = (name, value) => value && out.set(name, value);
   set('agent', agent);
   set('attempt', attempt);
   set('plan', plan);
+  set('machine', machine);
   set('q', text);
   set('show', looks.join(','));
   set('run', run);
+  set('only', only);
   if (view) set('span', view.span === null ? 'all' : String(Math.round(view.span)));
   if (view?.end) set('end', String(Math.round(view.end)));
   return out.size ? `#${out}` : '';
@@ -21,8 +24,8 @@ export function writeAddress({ agent, attempt, plan, text, looks, run, view }) {
 export function readAddress(hash) {
   const all = new URLSearchParams(hash.slice(1));
   return {
-    agent: all.get('agent'), attempt: all.get('attempt'), plan: all.get('plan'),
-    text: all.get('q') ?? '', run: all.get('run'),
+    agent: all.get('agent'), attempt: all.get('attempt'), plan: all.get('plan'), machine: all.get('machine'),
+    text: all.get('q') ?? '', run: all.get('run'), only: all.get('only'),
     looks: (all.get('show') ?? '').split(',').filter((l) => LOOKS.includes(l)),
     view: readView(all.get('span'), all.get('end')),
   };

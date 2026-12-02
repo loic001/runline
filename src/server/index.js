@@ -24,7 +24,7 @@ const HEADERS = {
  * `readOnly`: no answer can be written, and the page shows no form.
  */
 export async function serve({ adapters, ctx, title, files, port, anyPort = false, beat, readOnly = false, ...pace }) {
-  const board = createBoard(adapters, ctx, pace);
+  const board = createBoard(adapters, ctx, pace); // pace may carry `fleet`, the machines
   const answers = readOnly ? null : createAnswers({ root: ctx.root, now: ctx.now });
   const detail = createDetail(board, adapters, ctx);
   const stream = createStream(board, { now: ctx.now, title, beat });

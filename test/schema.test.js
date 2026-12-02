@@ -9,7 +9,7 @@ const agent = { id: 'acme:a1', label: 'Build the dock' };
 test('a minimal snapshot is valid and every list is there', () => {
   const got = readSnapshot(snapshot());
   assert.deepEqual(got.problems, []);
-  assert.deepEqual(got.source, { id: 'acme', label: 'Acme', status: 'ok', error: null, skipped: 0, readAt: 1000 });
+  assert.deepEqual(got.source, { id: 'acme', label: 'Acme', status: 'ok', error: null, skipped: 0, readAt: 1000, machine: null });
   for (const kind of ['runs', 'agents', 'attempts', 'plans', 'tasks', 'needs', 'events']) assert.deepEqual(got[kind], []);
 });
 
