@@ -1,0 +1,8 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, yes]   #! run | write true or false, or quote the word
+tests: { full: npm test }
+guard:
+  blockHost: [x.example]   #! guard.blockHost | did you mean blockHosts?
+  protect: !!set [a]   #! protect | tags (!name) are not read

@@ -20,5 +20,7 @@ export function nearest(word, known) {
     const d = distance(low, candidate.toLowerCase());
     if (d < least) [best, least] = [candidate, d];
   }
-  return best !== null && least <= Math.max(1, Math.floor(Math.max(low.length, best.length) / 3)) ? best : null;
+  // one letter for a short word, two from four letters on, a third of a long one
+  const far = best === null ? 0 : Math.min(low.length, best.length) < 4 ? 1 : Math.max(2, Math.floor(best.length / 3));
+  return best !== null && least <= far ? best : null;
 }

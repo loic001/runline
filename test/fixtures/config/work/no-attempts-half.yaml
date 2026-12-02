@@ -1,0 +1,6 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+agents: { attempts: 2.5 }   #! agents.attempts | takes a whole number from 1 to 10

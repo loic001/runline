@@ -3,3 +3,6 @@
 export { distance, nearest } from './words.js';
 export { SECRET_SHAPES, SECRET_MESSAGE, looksSecret, shown } from './secret.js';
 export { parseYaml, toPlain } from './yaml.js';
+export { UNITS } from './units.js';
+export { formatProblem } from './shape.js';
+export { WORK_FILE, WORK_SHAPES, WORK_DEFAULTS, readWork } from './work-file.js';

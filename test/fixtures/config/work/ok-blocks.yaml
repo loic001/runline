@@ -1,0 +1,35 @@
+---
+# every list and map written as a block, words quoted
+version: 1
+project: "atlas"
+integration: 'release/2.x'
+run:
+- change: billing
+- change: search
+  waits:
+    "4.2": billing 2.4
+    1: billing 1.1
+- reports
+people:
+  - Ada
+  - "Linus T."
+tests:
+  full: "npm test -- --only=unit"
+  folders:
+    packages/db: npm test -w db
+    apps/api: TOKEN=$CI_TOKEN npm test -w api
+owners:
+  billing:
+    2: [packages/db]
+    2.1:
+      - apps/api/src/billing
+  search: {}
+numbered:
+  migrations:
+    folder: packages/db/migrations
+    name: NNNN_*.sql
+agents:
+  timeLimit: 90m
+guard:
+  removeEnv: []
+  blockHosts: ["*.payments.example", 10.0.0.9]

@@ -1,0 +1,7 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+---   #! | a second document
+version: 1

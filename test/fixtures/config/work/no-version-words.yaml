@@ -1,0 +1,5 @@
+version: "1"   #! version | runline reads version 1 of this file
+project: atlas
+integration: integ/main
+run: [billing]
+tests: { full: npm test }

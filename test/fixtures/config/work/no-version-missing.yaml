@@ -1,0 +1,4 @@
+project: atlas   #! version | is missing: the file begins with version: 1
+integration: integ/main
+run: [billing]
+tests: { full: npm test }

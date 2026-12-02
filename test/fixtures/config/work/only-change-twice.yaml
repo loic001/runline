@@ -1,0 +1,7 @@
+version: 1
+project: atlas
+integration: integ/main
+run:
+  - billing
+  - change: billing   #! run[2] | is listed twice
+tests: { full: npm test }

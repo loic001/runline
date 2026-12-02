@@ -1,0 +1,8 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing]
+tests:
+  full: |   #! full | text over several lines (| or >) is not read
+    npm test
+    npm run lint

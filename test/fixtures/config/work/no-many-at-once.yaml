@@ -1,0 +1,12 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+agents:
+  timeLimit: 2   #! agents.timeLimit | a number alone has no unit
+  attemps: 3   #! agents.attemps | did you mean attempts?
+guard:
+  blockHost: [api.payments.example]   #! guard.blockHost | did you mean blockHosts?
+  removeEnv: [sk-live-4f9a8b7c6d5e4f3a2b1c]   #! guard.removeEnv[1] | has the shape of a secret
+machine: alpha   #! machine | machines go in .runline/fleet.yaml

@@ -1,0 +1,9 @@
+version: 1
+project:   #! project | is empty
+integration: integ/main
+run:
+  -   #! run[1] | is empty
+  - change:   #! run[2].change | is empty
+tests:
+  full: ""   #! tests.full | takes a command on one line
+people: [""]   #! people[1] | takes a name

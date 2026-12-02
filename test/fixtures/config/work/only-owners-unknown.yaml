@@ -1,0 +1,8 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, search]
+tests: { full: npm test }
+owners:
+  serach:   #! owners.serach | is not a change that run lists, did you mean search?
+    "2": [packages/db]

@@ -1,0 +1,5 @@
+project: atlas
+version: 1   #! version | comes first
+integration: integ/main
+run: [billing]
+tests: { full: npm test }

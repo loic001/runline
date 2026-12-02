@@ -1,0 +1,5 @@
+version: 1
+project: atlas
+integration: integ/main        # finished work is merged here
+run: [billing, search]         # OpenSpec changes, in this order
+tests: { full: npm test }

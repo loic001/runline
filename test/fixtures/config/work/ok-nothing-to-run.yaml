@@ -1,0 +1,10 @@
+version: 1
+project: atlas
+integration: main
+run: []
+people: []
+tests: { full: make test, folders: {} }
+owners: {}
+numbered: {}
+agents: {}
+guard: {}

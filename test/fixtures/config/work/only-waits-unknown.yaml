@@ -1,0 +1,8 @@
+version: 1
+project: atlas
+integration: integ/main
+run:
+  - billing
+  - change: search
+    waits: { "4.2": biling 2.4 }   #! run[2].waits.4.2 | waits for a change that run does not list, did you mean billing?
+tests: { full: npm test }

@@ -1,0 +1,8 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+gaurd:   #! gaurd | runline does not know this key, did you mean guard?
+  protect: [.runline/]
+colour: blue   #! colour | runline does not know this key: here it reads version, project, integration, run, people, tests, owners, numbered, agents, guard

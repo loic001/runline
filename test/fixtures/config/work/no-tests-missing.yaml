@@ -1,0 +1,4 @@
+version: 1   #! tests | is missing
+project: atlas
+integration: integ/main
+run: [billing]

@@ -1,0 +1,4 @@
+version: 1   #! integration | is missing   #! run | is missing
+project: atlas
+tests:   #! tests.full | is missing
+  folders: { packages/db: npm test -w db }

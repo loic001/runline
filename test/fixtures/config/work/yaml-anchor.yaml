@@ -1,0 +1,5 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing]
+tests: &tests { full: npm test }   #! tests | anchors (&name) are not read

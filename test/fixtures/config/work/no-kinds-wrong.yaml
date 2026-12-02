@@ -1,0 +1,13 @@
+version: 1
+project: [atlas]   #! project | takes a name of lower case letters, digits and dashes, 24 at most, not a list
+integration: integ/main
+run: billing   #! run | takes a list of changes, not words
+people: Ada   #! people | takes a list of names, not words
+tests: npm test   #! tests | takes a map
+owners: [packages/db]   #! owners | takes a map
+agents:
+  attempts: three   #! agents.attempts | takes a whole number from 1 to 10, not words
+  rules: [a.md, b.md]   #! agents.rules | not a list
+guard:
+  removeEnv: PAYMENT_*   #! guard.removeEnv | takes a list
+  protect: { a: b }   #! guard.protect | takes a list

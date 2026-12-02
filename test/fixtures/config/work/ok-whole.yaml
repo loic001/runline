@@ -1,0 +1,31 @@
+version: 1
+project: atlas
+integration: integ/main
+
+run:                            # what to build, in order
+  - billing
+  - change: search
+    waits: { "4.2": billing 2.4 }   # search 4.2 starts after billing 2.4
+
+people: [Ada, Linus]            # a task that names one of them waits for a person
+
+tests:
+  full: npm test
+  folders:
+    packages/db: npm test -w db
+
+owners:                         # so two agents never touch the same folders
+  billing:
+    "2": [packages/db, apps/api/src/billing]
+numbered:                       # resources numbered in order, reserved per agent
+  migrations: { folder: packages/db/migrations, name: "NNNN_*.sql" }
+
+agents:
+  rules: .runline/rules.md      # given word for word to every agent
+  timeLimit: 2h
+  attempts: 3
+
+guard:                          # enforced by the runner and the merge, not only said
+  removeEnv: [PAYMENT_*, CLOUD_TOKEN]
+  blockHosts: [api.payments.example]
+  protect: [.runline/, openspec/config.yaml]

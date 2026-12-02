@@ -1,0 +1,7 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+agents:
+  timeLimit: 2   #! agents.timeLimit | a number alone has no unit (m for minutes, h for hours)

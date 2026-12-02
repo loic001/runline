@@ -1,0 +1,8 @@
+version: 1
+project: 42   #! project | not a number
+integration: integ/main
+run: [billing, 2024]   #! run[2] | not a number
+people: [Ada, true]   #! people[2] | not true or false
+tests: { full: npm test }
+agents:
+  attempts: 0   #! agents.attempts | takes a whole number from 1 to 10

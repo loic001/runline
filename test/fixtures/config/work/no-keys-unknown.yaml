@@ -1,0 +1,13 @@
+version: 1
+project: atlas
+integration: integ/main
+run:
+  - change: billing
+    wait: { "2": search 1 }   #! run[1].wait | did you mean waits?
+  - search
+tests: { full: npm test, folder: { a: b } }   #! tests.folder | did you mean folders?
+numbered:
+  migrations: { folder: db, name: NNNN.sql, start: 14 }   #! numbered.migrations.start | runline does not know this key: here it reads folder, name
+agents:
+  timelimit: 2h   #! agents.timelimit | did you mean timeLimit?
+  model: large   #! agents.model | runline does not know this key
