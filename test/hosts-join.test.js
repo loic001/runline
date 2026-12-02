@@ -107,3 +107,43 @@ test('machines and projects: entries keep both, and the time to finish counts th
   // One task at work on each machine: two lanes, for the plan, its project and all.
   assert.deepEqual([est.plans.get('openspec:pay').lanes, est.projects.get('pay').lanes, est.all.lanes], [2, 2, 2]);
 });
+
+test('a machine without runline.projects.json: its folder takes the project whose plans it holds, its agents count there', () => {
+  // Here, projects: ids say the project (openspec-pay:...), every entry carries it.
+  const ofPay = (snapshot) => {
+    const rename = (v) => (typeof v === 'string' ? v.replace(/^(claude|openspec):/, '$1-pay:') : v);
+    const out = { schema: 1, source: { ...snapshot.source, id: `${snapshot.source.id}-pay`, project: 'pay' } };
+    for (const [k, v] of Object.entries(snapshot)) {
+      if (!Array.isArray(v)) continue;
+      out[k] = v.map((e) => Object.fromEntries(Object.entries({ ...e, project: 'pay' }).map(([key, x]) => [key, ['id', 'agentId', 'runId', 'planId', 'taskId'].includes(key) ? rename(x) : x])));
+    }
+    return out;
+  };
+  const other = { schema: 1, source: { id: 'openspec-crm', label: 'OpenSpec, crm', status: 'ok', readAt: NOW, project: 'crm' }, plans: [{ id: 'openspec-crm:leads', title: 'leads', project: 'crm', place: 'main' }], tasks: [] };
+  const local = { name: 'mac', snapshots: [ofPay(claude('mac agent')), ofPay(openspec([false, false])), other] };
+  // forge-2 reads the same folder without the projects file: plain ids, no project.
+  const needs = { schema: 1, source: { id: 'needs', label: 'Notes', status: 'ok', readAt: NOW }, needs: [{ id: 'needs:abc-1', title: 'Lamp', question: 'q' }] };
+  const onReceipt = { ...claude('nico agent'), agents: [{ id: 'claude:a1', label: 'nico agent', runId: 'claude:run1', taskId: 'openspec:pay:1.2' }] };
+  const nico = { name: 'forge-2', snapshots: [onReceipt, openspec([true, false]), needs], reachable: true, error: null };
+  const s = merge(joinMachines({ local, remotes: [nico], now: NOW }), { now: NOW });
+  const agent = s.agents.find((a) => a.label === 'nico agent');
+  assert.deepEqual([agent.id, agent.project, agent.taskId, agent.state], ['forge-2--claude-pay:a1', 'pay', 'openspec-pay:pay:1.2', 'running']);
+  // Its plans join those of here: one plan, its tick counted once.
+  assert.deepEqual(s.plans.filter((p) => p.title === 'pay').map((p) => [p.id, p.project, p.done]), [['openspec-pay:pay', 'pay', 1]]);
+  assert.equal(s.needs.find((n) => n.title === 'Lamp').project, 'pay');
+  assert.equal(s.needs.find((n) => n.title === 'Lamp').id, 'forge-2--needs:abc-1');
+  assert.equal(s.sources.find((x) => x.id === 'forge-2--claude-pay').project, 'pay');
+  // The time to finish counts it: one task at work on each machine.
+  assert.equal(forecast(s, { now: NOW }).projects.get('pay').lanes, 2);
+});
+
+test('a machine without projects whose plans match no project, or two, is left as it is', () => {
+  const tagged = (snapshot, project) => ({ ...snapshot, source: { ...snapshot.source, id: `${snapshot.source.id}-${project}`, project }, plans: snapshot.plans.map((p) => ({ ...p, id: p.id.replace('openspec:', `openspec-${project}:`), project })), tasks: [] });
+  const two = [tagged(openspec([false, false]), 'pay'), tagged(openspec([false, false]), 'crm')];
+  const nico = { name: 'nico', snapshots: [claude('nico agent'), openspec([true, false])], reachable: true, error: null };
+  for (const local of [two, []]) {
+    const s = merge(joinMachines({ local: { name: 'mac', snapshots: local }, remotes: [nico], now: NOW }), { now: NOW });
+    const agent = s.agents.find((a) => a.label === 'nico agent');
+    assert.deepEqual([agent.id, agent.project ?? null], ['nico--claude:a1', null]);
+  }
+});

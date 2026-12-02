@@ -8,9 +8,13 @@
 //   ticked on any machine counts once, as for worktrees.
 // - Each source says which machine it came from. A machine that does not answer keeps
 //   its last snapshots, its sources in error: nobody of it is said at work.
+// - A machine that reads its folder without runline.projects.json sends no project. When
+//   the plans it holds are of one project here, and of no other, its folder is taken as
+//   that project: its ids and entries become those it would send with the file.
 
 import { SCHEMA, isAdapterId } from '../core/schema.js';
 import { SEPARATOR } from './config.js';
+import { intoProject } from '../projects/adapters.js';
 
 const OWN = ['runs', 'agents', 'attempts', 'needs', 'events'];
 const SHARED = ['plans', 'tasks'];
@@ -21,8 +25,9 @@ export function joinMachines({ local, remotes, now }) {
   if (!remotes.length) return local.snapshots;
   const out = local.snapshots.map((s) => mark(s, local.name));
   const home = new Map(out.filter((s) => isObject(s?.source)).map((s) => [s.source.id, s]));
+  const projectOf = plansOfProjects(local.snapshots);
   for (const remote of remotes) {
-    for (const [i, raw] of remote.snapshots.entries()) {
+    for (const [i, raw] of adopted(remote.snapshots, projectOf).entries()) {
       const { snapshot, shared, adapterId, label } = moved(raw, remote, i, now);
       out.push(snapshot);
       if (!shared.plans.length && !shared.tasks.length) continue;
@@ -37,6 +42,44 @@ export function joinMachines({ local, remotes, now }) {
     }
   }
   return out;
+}
+
+/** `<adapter>:<rest>` of a plan here -> its projects, from sources that carry one. */
+function plansOfProjects(snapshots) {
+  const of = new Map();
+  for (const s of snapshots) {
+    const project = s?.source?.project;
+    if (typeof project !== 'string' || !Array.isArray(s.plans)) continue;
+    const head = `${s.source.id}:`;
+    const base = s.source.id.endsWith(`-${project}`) ? s.source.id.slice(0, -project.length - 1) : s.source.id;
+    for (const p of s.plans) if (typeof p?.id === 'string' && p.id.startsWith(head)) {
+      const key = `${base}:${p.id.slice(head.length)}`;
+      of.set(key, new Set([...(of.get(key) ?? []), project]));
+    }
+  }
+  return of;
+}
+
+/**
+ * The snapshots of a machine that tells no project, in the one project here whose plans
+ * it holds. As it is when it tells one, when nothing matches, or when two projects do.
+ */
+function adopted(snapshots, projectOf) {
+  const valid = snapshots.filter((s) => isObject(s) && isObject(s.source));
+  if (!projectOf.size || valid.some((s) => s.source.project !== undefined)) return snapshots;
+  const found = new Set(valid.flatMap((s) => (Array.isArray(s.plans) ? s.plans : []).flatMap((p) => [...(projectOf.get(p?.id) ?? [])])));
+  if (found.size !== 1) return snapshots;
+  const [project] = found;
+  // The needs of the folder runline runs in keep their id, as runline does with the file.
+  const bases = valid.map((s) => s.source.id).filter((id) => isAdapterId(id) && id !== 'needs');
+  const known = new RegExp(`^(${bases.join('|')}):`); // adapter ids are letters, digits and dashes
+  const rename = (v) => (bases.length ? v.replace(known, `$1-${project}:`) : v);
+  return snapshots.map((s) => {
+    if (!isObject(s) || !isObject(s.source) || !isAdapterId(s.source.id)) return s;
+    const moved = intoProject(s, project, rename);
+    const id = s.source.id === 'needs' ? s.source.id : `${s.source.id}-${project}`;
+    return isAdapterId(id) ? { ...moved, source: { ...moved.source, id } } : s;
+  });
 }
 
 export const placeOn = (machine, place) => (place ? `${machine}: ${place}` : machine);

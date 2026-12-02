@@ -10,7 +10,7 @@ const ONCE = new Set(['runs', 'agents', 'attempts', 'needs', 'events']); // told
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Entries with the ids of the project and the project written in each. */
-function intoProject(snapshot, project, rename) {
+export function intoProject(snapshot, project, rename) {
   const out = { schema: snapshot.schema, source: { ...snapshot.source, project } };
   for (const kind of KINDS) {
     if (!Array.isArray(snapshot[kind])) continue;
