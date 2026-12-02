@@ -8,6 +8,7 @@ export const HELP = `runline: see where your coding agents are.
     --no-open          print the address, do not open a browser
     --json             print the state once and leave
     --read-only        no answer from the page, nothing written
+    --projects <file>  the projects to read (by default runline.projects.json here)
     --help, --version
 
 It reads, and answers on this machine only. It writes one file,
@@ -24,12 +25,13 @@ export function readArgs(args) {
       'no-open': { type: 'boolean', default: false },
       'read-only': { type: 'boolean', default: false },
       port: { type: 'string' },
+      projects: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', default: false },
     },
   });
   const { 'no-open': closed, 'read-only': readOnly, port, ...flags } = values;
-  return { ...flags, open: !closed, port: port === undefined ? null : readPort(port), readOnly };
+  return { ...flags, open: !closed, port: port === undefined ? null : readPort(port), readOnly, projects: flags.projects ?? null };
 }
 
 function readPort(text) {

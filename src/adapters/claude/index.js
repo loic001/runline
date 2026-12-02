@@ -9,6 +9,7 @@ import { clean, opaque } from '../lib/text.js';
 import { findGroups, projectName, projectsOf, scriptOf } from './find.js';
 import { readEnd, readJournal, readScript, unlisted } from './run.js';
 import { readActivity, readHead, readOpened, readTail } from './transcript.js';
+import { taskOf } from './task.js';
 import { placeOf, readWork } from './work.js';
 
 const RECENT = 7 * 24 * 3600_000;
@@ -103,7 +104,7 @@ export function claudeAdapter() {
     for (const [i, { id, agent, entry, transcript }] of read.entries()) {
       const agentId = `claude:${opaque(runId, entry?.key ?? id)}`;
       const label = entry?.label ?? (await description(agent)) ?? 'Agent';
-      if (!last.has(agentId)) out.agents.push({ id: agentId, label, runId, phaseId: entry?.phase ? opaque(entry.phase) : null });
+      if (!last.has(agentId)) out.agents.push({ id: agentId, label, runId, phaseId: entry?.phase ? opaque(entry.phase) : null, taskId: taskOf(transcript?.asked) });
       const again = entry && read.slice(i + 1).find((r) => r.entry?.key === entry.key);
       const restarted = again?.transcript?.startedAt >= transcript?.lastSignAt;
       const end = endOf(id, entry, transcript, over) ?? (over && !restarted ? cutOff(id, over, transcript, journal) : null);
@@ -151,7 +152,7 @@ export function claudeAdapter() {
       const transcript = group.alone ? first : await readTranscript(agent, ctx.signal);
       const agentId = `claude:${opaque(runId, agent.agentId)}`;
       const label = group.alone ? aloneLabel(folder, transcript?.asked) : (await description(agent)) ?? 'Agent';
-      out.agents.push({ id: agentId, label, runId });
+      out.agents.push({ id: agentId, label, runId, taskId: taskOf(transcript?.asked) });
       const end = transcript.end ?? null;
       const evidence = !end ? [] : [end.kind === 'stopped' ? end : { kind: 'result', at: end.at, summary: end.text }];
       add(out, { id: `${agentId}.1`, agentId, evidence }, transcript, agent);

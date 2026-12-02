@@ -15,11 +15,12 @@ const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const env = (home) => ({ PATH: process.env.PATH, HOME: home, USERPROFILE: home });
 
 test('options', () => {
-  const plain = { demo: false, json: false, open: true, port: null, readOnly: false, help: false, version: false };
+  const plain = { demo: false, json: false, open: true, port: null, readOnly: false, projects: null, help: false, version: false };
   assert.deepEqual(readArgs([]), plain);
   assert.deepEqual(readArgs(['--demo', '--port', '5000', '--no-open']), { ...plain, demo: true, port: 5000, open: false });
   assert.deepEqual(readArgs(['--json', '--port=0']), { ...plain, json: true, port: 0 });
   assert.deepEqual(readArgs(['--read-only']), { ...plain, readOnly: true });
+  assert.deepEqual(readArgs(['--projects', 'runline.projects.json']), { ...plain, projects: 'runline.projects.json' });
   assert.deepEqual([readArgs(['--help']).help, readArgs(['-h']).help, readArgs(['--version']).version], [true, true, true]);
 });
 

@@ -20,7 +20,7 @@ export const isId = (v) => id(v) !== BAD;
 const id = match(/^[a-z][a-z0-9-]{0,39}:(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._:-]{0,149}$/);
 export const isAdapterId = (v) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(v);
 // A project: a short name, as in `openspec store list`.
-export const isProject = (v) => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v);
+export const isProject = (v) => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,23}$/.test(v);
 const project = (v) => (isProject(v) ? v : BAD);
 const time = (v) => (Number.isFinite(v) && v >= 0 ? v : BAD);
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : BAD);
