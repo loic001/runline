@@ -95,6 +95,8 @@ test('every node keeps its line, every key the line it is written on', () => {
   assert.deepEqual([keyLine('version'), keyLine('run'), keyLine('guard'), keyLine('blockHosts', 'guard'), keyLine('timeLimit', 'agents')], [1, 5, 28, 30, 25]);
   assert.deepEqual([at('run', 0).line, at('run', 1).line, keyLine('waits', 'run', 1), keyLine('4.2', 'run', 1, 'waits')], [6, 7, 8, 8]);
   assert.deepEqual([at('people').line, at('people', 1).line, at('owners', 'billing', '2', 1).line], [10, 10, 19]);
+  // a map or a list written below its key is at the line of its key
+  assert.deepEqual([at('run').line, at('tests').line, at('tests', 'folders').line, at('owners', 'billing').line, root.line], [5, 12, 14, 18, 1]);
   assert.deepEqual([at('agents', 'attempts').kind, at('agents', 'attempts').value, at('agents', 'timeLimit').quoted, at('numbered', 'migrations', 'name').quoted], ['scalar', 3, false, true]);
 });
 

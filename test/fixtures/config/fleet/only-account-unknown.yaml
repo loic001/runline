@@ -1,0 +1,5 @@
+version: 1
+accounts: { main: subscription }
+machines:
+  alpha: { ssh: dev@10.0.0.11, root: /srv/atlas, account: mian, slots: 2 }   #! machines.alpha.account | is not an account of this file, did you mean main?
+  laptop: { local: true, account: spare }   #! machines.laptop.account | is not an account of this file

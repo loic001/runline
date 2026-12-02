@@ -15,7 +15,9 @@ export const EACH = 1000; // entries of each kind a machine may send, all its sn
 
 /** `[program, args]`, for spawn without a shell. */
 export function sshCommand(host) {
-  return ['ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '--', host.ssh, host.node ?? 'node', host.runline, '--json', '--metrics', '--root', host.root]];
+  // Without a path to runline (.runline/fleet.yaml allows it), the runline command of that machine.
+  const runline = host.runline ? [host.node ?? 'node', host.runline] : ['runline'];
+  return ['ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '--', host.ssh, ...runline, '--json', '--metrics', '--root', host.root]];
 }
 
 /** A reading that failed, with words for the page. */

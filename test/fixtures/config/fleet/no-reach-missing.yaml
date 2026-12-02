@@ -1,0 +1,8 @@
+version: 1
+machines:
+  alpha:   #! machines.alpha.ssh | is missing   #! machines.alpha.root | is missing
+    slots: 4   #! machines.alpha.account | is missing: a machine with slots names its account
+  beta: { local: false }   #! machines.beta.ssh | is missing   #! machines.beta.root | is missing
+  gamma:   #! machines.gamma.root | is missing
+    ssh: dev@10.0.0.13
+    node: /opt/node/bin/node   #! machines.gamma.runline | is missing: node goes with runline

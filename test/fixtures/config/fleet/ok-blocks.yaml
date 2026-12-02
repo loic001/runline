@@ -1,0 +1,24 @@
+version: 1
+coordinator: alpha
+accounts:
+  main:
+    kind: subscription
+  spare:
+    kind: api-key
+  third: api-key
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/atlas
+    account: spare
+    slots: 0
+    limits:
+      load: 27.5
+    only: []
+  laptop:
+    local: true
+    account: main
+    slots: 256
+    limits: {}
+    only:
+      - awake

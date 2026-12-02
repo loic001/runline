@@ -1,11 +1,15 @@
-// The machines to show: runline.hosts.json, or this machine alone.
-// What is written there ends up in an ssh command, which the other machine reads
-// with its shell: only plain names and paths are taken.
+// The machines to show: .runline/fleet.yaml, or the older runline.hosts.json, or this
+// machine alone. What is written there ends up in an ssh command, which the other
+// machine reads with its shell: only plain names and paths are taken.
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { UNITS, formatProblem, nearest, open } from '../work/core/index.js';
 
 export const HOSTS_FILE = 'runline.hosts.json';
+export const FLEET_FILE = '.runline/fleet.yaml';
+/** Said wherever the old file is read. */
+export const OLD_FORMAT = `${HOSTS_FILE} is the old format of the machines file: it is still read, and no work is placed from it. \`runline work init\` converts it to ${FLEET_FILE}.`;
 export const SEPARATOR = '--'; // between a machine and the source of an id: forge--claude:x
 const MOST = 32;
 const EVERY = 15; // seconds between two readings of another machine
@@ -37,9 +41,14 @@ export function readHosts(raw, hostname) {
   if (twice) throw new Error(`two machines are called ${twice}`);
   const locals = hosts.filter((h) => h.local);
   if (locals.length > 1) throw new Error(`only one machine can be local, not ${locals.map((h) => h.name).join(' and ')}`);
-  if (locals.length) return hosts;
+  return withHere(hosts, hostname);
+}
+
+/** The machine where runline runs is always in the list. */
+function withHere(hosts, hostname) {
+  if (hosts.some((h) => h.local)) return hosts;
   const here = aloneHosts(hostname)[0];
-  return [{ ...here, name: names.includes(here.name) ? 'here' : here.name }, ...hosts];
+  return [{ ...here, name: hosts.some((h) => h.name === here.name) ? 'here' : here.name }, ...hosts];
 }
 
 function readHost(entry, i) {
@@ -69,11 +78,168 @@ function readHost(entry, i) {
   return { name, local: false, ssh, root, runline, node, every };
 }
 
+// .runline/fleet.yaml: where work may run. The coordinator, the accounts as labels, and
+// per machine how to reach it, its account, its slots, its limits and when it may work.
+// It names no project, so one fleet serves many.
+
+const INSIDE = '(?!.*(?:^|/)\\.\\.(?:/|$))'; // no .. in a path
+/** The shapes of the words of the file. The same sources are in schemas/fleet.schema.json. */
+export const FLEET_SHAPES = {
+  name: `^(?!.*${SEPARATOR})${NAME.source.slice(1)}`,
+  ssh: SSH.source,
+  path: `^${INSIDE}${PATH.source.slice(1)}`,
+  node: `^${INSIDE}${NODE.source.slice(1)}`,
+  account: '^[a-z][a-z0-9-]{0,23}$',
+};
+export const ACCOUNT_KINDS = ['subscription', 'api-key'];
+export const ONLY = ['on-power', 'awake'];
+const P = Object.fromEntries(Object.entries(FLEET_SHAPES).map(([name, source]) => [name, new RegExp(source, 'u')]));
+
+const TOP = ['version', 'coordinator', 'accounts', 'machines'];
+const MACHINE = ['local', 'ssh', 'root', 'runline', 'node', 'account', 'slots', 'limits', 'only'];
+const IN_WORK = 'a project is named in its own .runline/work.yaml: the fleet file names none, so one fleet serves many projects';
+const ELSEWHERE = Object.fromEntries(['project', 'projects', 'integration', 'run', 'changes', 'people', 'tests', 'owners', 'numbered', 'agents', 'guard'].map((key) => [key, IN_WORK]));
+const TAKES = {
+  name: 'the name of a machine: a to z, digits and single dashes, 16 characters at most, beginning with a letter',
+  ssh: 'user@host or a host: letters, digits, dots, dashes, no space, quote or shell character',
+  root: 'an absolute path of letters, digits, dots, dashes and slashes',
+  runline: 'the absolute path of bin/runline.js there, letters, digits, dots, dashes and slashes',
+  node: 'node, or an absolute path to it',
+  account: 'the label of an account: lower case letters, digits and dashes, 24 at most. The login stays on the machine',
+  slots: 'a whole number of agents at once, 0 to 256',
+};
+
 /**
- * `file`: given by --hosts, which must then exist. Else runline.hosts.json in `root`, if any.
- * Gives `{ hosts, file }`; `file` is null for this machine alone.
+ * Reads the text of a fleet file. Gives `{ fleet, defaults, problems }`, as `readWork` does:
+ * `fleet` is null when there is any problem, and every problem is given.
+ * A machine carries `work`: false without slots, and then it is shown and never given work.
+ */
+export function readFleet(text, { file = FLEET_FILE } = {}) {
+  const s = open(text, file, { known: TOP, required: ['machines'], elsewhere: ELSEWHERE });
+  const { top } = s;
+  if (!top) return { fleet: null, defaults: [], problems: s.done(null).problems };
+  const defaults = [];
+  const byDefault = (key, value) => defaults.push({ key, value });
+
+  let before = s.count();
+  const accounts = {};
+  if (!top.has('accounts')) byDefault('accounts', 'none: no machine can be given work without one');
+  for (const entry of s.free(top.get('accounts'), 'accounts', P.account, 'a label of lower case letters, digits and dashes, 24 at most: the login stays on the machine', 'a map of accounts by their label') ?? []) {
+    const key = `accounts.${entry.key}`;
+    const kinds = ACCOUNT_KINDS.join(' or ');
+    if (entry.value.kind !== 'map') {
+      const kind = s.oneOf(entry.value, key, ACCOUNT_KINDS, kinds);
+      if (kind) accounts[entry.key] = { kind, monthlyCap: null };
+      continue;
+    }
+    const fields = s.map(entry.value, key, entry.line, { known: ['kind', 'monthlyCap'], required: ['kind'] });
+    const kind = s.oneOf(fields.get('kind'), `${key}.kind`, ACCOUNT_KINDS, kinds);
+    const capped = fields.has('monthlyCap') && kind === 'subscription';
+    if (capped) s.say(fields.line('monthlyCap'), `${key}.monthlyCap`, 'goes with kind: api-key: a subscription has no cap to write');
+    const monthlyCap = fields.has('monthlyCap') && !capped ? s.unit(fields.get('monthlyCap'), `${key}.monthlyCap`, 'money') : null;
+    if (kind) accounts[entry.key] = { kind, monthlyCap: monthlyCap ?? null };
+  }
+  const accountsRead = s.count() === before;
+
+  before = s.count();
+  const machines = [];
+  const entries = s.free(top.get('machines'), 'machines', P.name, 'a name: a to z, digits and single dashes, 16 characters at most, beginning with a letter', 'a map of machines by their name');
+  if (entries && !entries.length && s.count() === before) s.say(top.line('machines'), 'machines', 'lists no machine');
+  if (entries && entries.length > MOST) s.say(top.line('machines'), 'machines', `lists ${entries.length} machines, ${MOST} at most`);
+  for (const entry of entries ?? []) {
+    const key = `machines.${entry.key}`;
+    const fields = s.map(entry.value, key, entry.line, { known: MACHINE, elsewhere: { ...ELSEWHERE, name: 'the name of a machine is its key, written once' } });
+    if (!fields) continue;
+    const local = fields.has('local') ? s.truth(fields.get('local'), `${key}.local`, 'true or false') : false;
+    const machine = { name: entry.key, local: local === true, ssh: null, root: null, runline: null, node: null, line: entry.line };
+    if (local === true) {
+      for (const name of ['ssh', 'root', 'runline', 'node']) if (fields.has(name)) s.say(fields.line(name), `${key}.${name}`, `a local machine is read here, without ${name}`);
+    } else if (local === false) {
+      for (const [name, how] of [['ssh', 'how to reach the machine, as dev@10.0.0.11'], ['root', 'the folder to read there, as /srv/atlas']]) {
+        if (fields.has(name)) machine[name] = s.words(fields.get(name), `${key}.${name}`, name === 'ssh' ? P.ssh : P.path, TAKES[name]);
+        else s.say(entry.line, `${key}.${name}`, `is missing: ${how}`);
+      }
+      if (fields.has('runline')) machine.runline = s.words(fields.get('runline'), `${key}.runline`, P.path, TAKES.runline);
+      else {
+        byDefault(`${key}.runline`, 'the runline command of that machine');
+        if (fields.has('node')) s.say(fields.line('node'), `${key}.runline`, 'is missing: node goes with runline, the path of bin/runline.js there');
+      }
+      machine.node = fields.has('node') ? s.words(fields.get('node'), `${key}.node`, P.node, TAKES.node) : 'node';
+    }
+    machine.account = fields.has('account') ? s.words(fields.get('account'), `${key}.account`, P.account, TAKES.account) ?? null : null;
+    if (machine.account && accountsRead && !Object.hasOwn(accounts, machine.account)) {
+      const near = nearest(machine.account, Object.keys(accounts));
+      s.say(fields.line('account'), `${key}.account`, `is not an account of this file${near ? `, did you mean ${near}?` : ''}`, near);
+    }
+    machine.slots = fields.has('slots') ? s.number(fields.get('slots'), `${key}.slots`, { least: 0, most: 256 }, TAKES.slots) ?? null : null;
+    if (fields.has('slots') && !fields.has('account')) s.say(fields.line('slots'), `${key}.account`, 'is missing: a machine with slots names its account');
+    if (!fields.has('slots')) byDefault(`${key}.slots`, 'none: shown on the page, never given work');
+    machine.work = Number(machine.slots) > 0;
+    machine.limits = { load: null, freeMemory: null, freeDisk: null };
+    const limits = fields.has('limits') ? s.map(fields.get('limits'), `${key}.limits`, fields.line('limits'), { known: ['load', 'freeMemory', 'freeDisk'] }) : null;
+    if (limits?.has('load')) machine.limits.load = s.number(limits.get('load'), `${key}.limits.load`, { least: Number.MIN_VALUE, most: 1024, whole: false }, 'a load, as 28: a number above 0, without a unit') ?? null;
+    if (limits?.has('freeMemory')) machine.limits.freeMemory = s.unit(limits.get('freeMemory'), `${key}.limits.freeMemory`, 'memory') ?? null;
+    if (limits?.has('freeDisk')) machine.limits.freeDisk = s.unit(limits.get('freeDisk'), `${key}.limits.freeDisk`, 'share') ?? null;
+    if (!fields.has('limits') && machine.work) byDefault(`${key}.limits`, 'none written');
+    machine.only = [];
+    (fields.has('only') ? s.list(fields.get('only'), `${key}.only`, `a list of ${ONLY.join(', ')}`) ?? [] : []).forEach((item, i) => {
+      const when = s.oneOf(item, `${key}.only[${i + 1}]`, ONLY, ONLY.join(' or '));
+      if (when && machine.only.includes(when)) s.say(item.line, `${key}.only[${i + 1}]`, 'is written twice');
+      else if (when) machine.only.push(when);
+    });
+    if (!fields.has('only') && machine.work) byDefault(`${key}.only`, 'always: it may work whenever it answers');
+    const first = machines.find((m) => m.local);
+    if (machine.local && first) s.say(fields.line('local'), `${key}.local`, `only one machine can be local, ${first.name} already is`);
+    machines.push(machine);
+  }
+  const machinesRead = s.count() === before;
+
+  let coordinator = null;
+  if (!top.has('coordinator')) defaults.unshift({ key: 'coordinator', value: 'none: no work is placed until a machine is named coordinator' });
+  else {
+    coordinator = s.words(top.get('coordinator'), 'coordinator', P.name, TAKES.name) ?? null;
+    if (coordinator && machinesRead && entries && !machines.some((m) => m.name === coordinator)) {
+      const near = nearest(coordinator, machines.map((m) => m.name));
+      s.say(top.line('coordinator'), 'coordinator', `is not a machine of this file${near ? `, did you mean ${near}?` : ''}`, near);
+    }
+  }
+
+  const fleet = {
+    version: 1, coordinator, accounts,
+    machines: machines.map(({ name, local, ssh, root, runline, node, account, slots, work, limits, only }) => ({ name, local, ssh, root, runline, node, account, slots, work, limits, only })),
+  };
+  const { value, problems } = s.done(fleet);
+  return { fleet: value, defaults: value ? defaults : [], problems };
+}
+
+/** The machines of a fleet as the page reads them: the list `readHosts` gives. */
+export function fleetHosts(fleet, hostname) {
+  return withHere(fleet.machines.map(({ name, local, ssh, root, runline, node }) => (local
+    ? { name, local: true }
+    : { name, local: false, ssh, root, ...(runline && { runline }), node, every: EVERY })), hostname);
+}
+
+/**
+ * `file`: given by --hosts, which must then exist. Else .runline/fleet.yaml in `root`, else
+ * runline.hosts.json there, the old format, if any.
+ * Gives `{ hosts, file }`; `file` is null for this machine alone. With `fleet` when fleet.yaml
+ * was read, with `old`, words for the person, when the old file was.
  */
 export async function loadHosts({ root, file = null, hostname }) {
+  if (!file) {
+    const fleetPath = join(root, FLEET_FILE);
+    let yaml = null;
+    try {
+      yaml = await readFile(fleetPath, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw new Error(`${FLEET_FILE} cannot be read (${error.code ?? 'unknown error'})`);
+    }
+    if (yaml !== null) {
+      const { fleet, problems } = readFleet(yaml, { file: fleetPath });
+      if (!fleet) throw new Error(`${fleetPath} is refused, ${problems.length} problem${problems.length === 1 ? '' : 's'}:\n${problems.map(formatProblem).join('\n')}`);
+      return { hosts: fleetHosts(fleet, hostname), file: fleetPath, fleet };
+    }
+  }
   const path = file ?? join(root, HOSTS_FILE);
   let text;
   try {
@@ -89,7 +255,7 @@ export async function loadHosts({ root, file = null, hostname }) {
     throw new Error(`${path} is not JSON`);
   }
   try {
-    return { hosts: readHosts(raw, hostname), file: path };
+    return { hosts: readHosts(raw, hostname), file: path, old: OLD_FORMAT };
   } catch (error) {
     throw new Error(`${path}: ${error.message}`);
   }

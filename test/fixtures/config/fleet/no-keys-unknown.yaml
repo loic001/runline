@@ -1,0 +1,13 @@
+version: 1
+cordinator: alpha   #! cordinator | did you mean coordinator?
+acounts: { main: subscription }   #! acounts | did you mean accounts?
+accounts:
+  spare: { kind: api-key, monthlycap: 400 USD, login: ada }   #! accounts.spare.monthlycap | did you mean monthlyCap?   #! accounts.spare.login | runline does not know this key: here it reads kind, monthlyCap
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/atlas
+    slot: 4   #! machines.alpha.slot | did you mean slots?
+    name: alpha   #! machines.alpha.name | the name of a machine is its key
+    every: 30   #! machines.alpha.every | runline does not know this key
+    limits: { load: 28, freeRam: 16GB }   #! machines.alpha.limits.freeRam | runline does not know this key: here it reads load, freeMemory, freeDisk

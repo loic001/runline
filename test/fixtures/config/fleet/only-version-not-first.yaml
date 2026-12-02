@@ -1,0 +1,3 @@
+machines:
+  laptop: { local: true }
+version: 1   #! version | comes first

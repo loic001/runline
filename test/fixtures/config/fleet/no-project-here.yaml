@@ -1,0 +1,9 @@
+version: 1
+project: atlas   #! project | a project is named in its own .runline/work.yaml
+run: [billing]   #! run | a project is named in its own .runline/work.yaml
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/atlas
+    project: atlas   #! machines.alpha.project | a project is named in its own .runline/work.yaml
+    projects: [atlas]   #! machines.alpha.projects | a project is named in its own .runline/work.yaml

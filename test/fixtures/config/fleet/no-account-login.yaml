@@ -1,0 +1,9 @@
+version: 1
+accounts:
+  ada@atlas.example: subscription   #! accounts.ada@atlas.example | is not a label
+  main: paid   #! accounts.main | takes subscription or api-key
+  spare: { monthlyCap: 400 USD }   #! accounts.spare.kind | is missing
+  other: { kind: subscription, monthlyCap: 400 USD }   #! accounts.other.monthlyCap | goes with kind: api-key
+  fifth: subscripton   #! accounts.fifth | takes subscription or api-key, did you mean subscription?
+machines:
+  laptop: { local: true }

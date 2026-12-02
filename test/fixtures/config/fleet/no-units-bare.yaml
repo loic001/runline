@@ -1,0 +1,13 @@
+version: 1
+accounts:
+  main: subscription
+  spare: { kind: api-key, monthlyCap: 400 }   #! accounts.spare.monthlyCap | a number alone has no unit (USD, what the usage is counted in)
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/atlas
+    account: main
+    slots: 16
+    limits:
+      freeMemory: 16   #! machines.alpha.limits.freeMemory | a number alone has no unit (MB or GB)
+      freeDisk: 20   #! machines.alpha.limits.freeDisk | a number alone has no unit (% of the whole, 1% to 99%)

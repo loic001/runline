@@ -1,0 +1,6 @@
+version: 1
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/atlas
+    limits: { load: 0 }   #! machines.alpha.limits.load | takes a load, as 28

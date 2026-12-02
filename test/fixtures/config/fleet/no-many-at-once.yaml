@@ -1,0 +1,10 @@
+version: 1
+project: atlas   #! project | a project is named in its own .runline/work.yaml
+accounts:
+  spare: { kind: api-key, monthlyCap: 400 }   #! accounts.spare.monthlyCap | a number alone has no unit
+machines:
+  alpha:
+    ssh: dev@10.0.0.11; reboot   #! machines.alpha.ssh | takes user@host or a host
+    root: /srv/atlas
+    slot: 4   #! machines.alpha.slot | did you mean slots?
+    account: sk-live-4f9a8b7c6d5e4f3a2b1c   #! machines.alpha.account | has the shape of a secret

@@ -255,8 +255,9 @@ export function parseYaml(text) {
     const here = inline(rest, n, key);
     const next = L[i];
     if (here === null) {
-      if (next && next.indent > indent) return block(next.indent, depth + 1);
-      if (underKey && next && next.indent === indent && isItem(next.text)) return list(indent, depth + 1, true);
+      // A map or a list below its key is at the line of the key: that is where a person looks.
+      if (next && next.indent > indent) return { ...block(next.indent, depth + 1), line: n };
+      if (underKey && next && next.indent === indent && isItem(next.text)) return { ...list(indent, depth + 1, true), line: n };
       return scalar(n, null);
     }
     if (next && next.indent > indent) {

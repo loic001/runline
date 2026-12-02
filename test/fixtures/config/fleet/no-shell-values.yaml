@@ -1,0 +1,18 @@
+version: 1
+machines:
+  alpha:
+    ssh: "-oProxyCommand=touch /tmp/x"   #! machines.alpha.ssh | takes user@host or a host: letters, digits, dots, dashes, no space, quote or shell character
+    root: "/srv/atlas; reboot"   #! machines.alpha.root | takes an absolute path of letters, digits, dots, dashes and slashes
+    runline: "/opt/runline.js --hosts /tmp/x"   #! machines.alpha.runline | takes the absolute path of bin/runline.js there
+    node: "node --eval x"   #! machines.alpha.node | takes node, or an absolute path to it
+  beta:
+    ssh: dev@$(id)   #! machines.beta.ssh | takes user@host or a host
+    root: /srv/../etc   #! machines.beta.root | takes an absolute path
+  gamma:
+    ssh: "dev@'host'"   #! machines.gamma.ssh | takes user@host or a host
+    root: ~/atlas   #! machines.gamma.root | takes an absolute path
+  delta:
+    ssh: dev@10.0.0.14
+    root: /srv/atlas
+    runline: runline   #! machines.delta.runline | takes the absolute path of bin/runline.js there
+    node: nodejs   #! machines.delta.node | takes node, or an absolute path to it

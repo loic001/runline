@@ -1,0 +1,4 @@
+version: 1
+machines:
+  laptop: { local: true }
+  desk: { local: true }   #! machines.desk.local | only one machine can be local, laptop already is

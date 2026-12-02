@@ -1,0 +1,6 @@
+version: 1
+accounts: { main: subscription }
+machines:
+  alpha: { ssh: a, root: /srv, account: main, slots: -1 }   #! machines.alpha.slots | takes a whole number of agents at once, 0 to 256
+  beta: { ssh: b, root: /srv, account: main, slots: 2.5 }   #! machines.beta.slots | takes a whole number of agents at once, 0 to 256
+  gamma: { ssh: c, root: /srv, account: main, slots: 257 }   #! machines.gamma.slots | takes a whole number of agents at once, 0 to 256

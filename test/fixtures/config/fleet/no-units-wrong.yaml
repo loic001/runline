@@ -1,0 +1,11 @@
+version: 1
+accounts:
+  spare: { kind: api-key, monthlyCap: 400 EUR }   #! accounts.spare.monthlyCap | takes an amount with its currency, as 400 USD
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/atlas
+    limits:
+      load: 28%   #! machines.alpha.limits.load | takes a load, as 28
+      freeMemory: 16 GB   #! machines.alpha.limits.freeMemory | takes a size with its unit, as 512MB or 16GB
+      freeDisk: 20GB   #! machines.alpha.limits.freeDisk | takes a share with its sign, as 20%

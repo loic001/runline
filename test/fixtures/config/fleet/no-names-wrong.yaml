@@ -1,0 +1,7 @@
+version: 1
+coordinator: The Alpha   #! coordinator | takes the name of a machine
+machines:
+  Alpha: { local: true }   #! machines.Alpha | is not a name
+  a--b: { ssh: a, root: /srv }   #! machines.a--b | is not a name
+  a-very-long-machine-name: { ssh: a, root: /srv }   #! machines.a-very-long-machine-name | is not a name
+  "my box": { ssh: a, root: /srv }   #! machines.my box | is not a name

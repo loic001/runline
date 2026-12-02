@@ -1,0 +1,8 @@
+version: 1
+accounts: { main: subscription }
+machines:
+  laptop:
+    local: true
+    account: main
+    slots: 3
+    only: [on-power, awak, at-night, awake, awake]   #! machines.laptop.only[2] | takes on-power or awake, did you mean awake?   #! machines.laptop.only[3] | takes on-power or awake   #! machines.laptop.only[5] | is written twice

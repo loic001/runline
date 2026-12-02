@@ -1,0 +1,6 @@
+version: 1
+machines:
+  laptop:
+    local: true
+    ssh: dev@10.0.0.11   #! machines.laptop.ssh | a local machine is read here, without ssh
+    root: /srv/atlas   #! machines.laptop.root | a local machine is read here, without root

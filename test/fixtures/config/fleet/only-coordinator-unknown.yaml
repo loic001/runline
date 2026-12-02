@@ -1,0 +1,4 @@
+version: 1
+coordinator: alfa   #! coordinator | is not a machine of this file, did you mean alpha?
+machines:
+  alpha: { ssh: dev@10.0.0.11, root: /srv/atlas }

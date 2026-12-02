@@ -49,7 +49,10 @@ export async function main(args, { print, complain, onStop }) {
 
   let fleet;
   try {
-    fleet = options.demo ? demoFleet(Date.now(), Date.now, { projects: true }) : createFleet({ ...(await loadHosts({ root: ctx.root, file: options.hosts, hostname: hostname() })), root: ctx.root });
+    const loaded = options.demo ? null : await loadHosts({ root: ctx.root, file: options.hosts, hostname: hostname() });
+    fleet = loaded ? createFleet({ hosts: loaded.hosts, root: ctx.root }) : demoFleet(Date.now(), Date.now, { projects: true });
+    // runline.hosts.json is still read; the terminal says what replaces it.
+    if (loaded?.old) await complain(`${loaded.old}\n`);
   } catch (error) {
     await complain(`${error.message}\n`);
     return 2;

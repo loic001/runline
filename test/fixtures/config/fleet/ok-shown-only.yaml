@@ -1,0 +1,13 @@
+# machines to look at, none given work: no coordinator, no account
+version: 1
+machines:
+  alpha:
+    ssh: alpha
+    root: /srv/atlas
+    runline: /opt/runline/bin/runline.js
+    node: /opt/node/bin/node
+  beta:
+    ssh: "dev@[fd7a:115c::1]"
+    root: /srv/atlas
+    runline: /opt/runline/bin/runline.js
+    local: false

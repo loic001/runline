@@ -1,0 +1,4 @@
+version: 1
+machines:
+  alpha: { ssh: dev@10.0.0.11, root: /srv/atlas }
+  alpha: { local: true }   #! alpha | written twice, first on line 3

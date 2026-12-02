@@ -1,0 +1,11 @@
+version: 1
+coordinator: [alpha]   #! coordinator | takes the name of a machine
+accounts: [main]   #! accounts | takes a map of accounts by their label
+machines:
+  alpha: dev@10.0.0.11   #! machines.alpha | takes a map
+  laptop:
+    local: yes please   #! machines.laptop.local | takes true or false, not words
+    account: main
+    slots: "3"   #! machines.laptop.slots | takes a whole number of agents at once, 0 to 256, not words
+    limits: 28   #! machines.laptop.limits | takes a map
+    only: on-power   #! machines.laptop.only | takes a list

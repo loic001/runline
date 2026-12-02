@@ -1,0 +1,4 @@
+version: 1
+machines:
+  alpha: &reach { ssh: dev@10.0.0.11, root: /srv/atlas }   #! alpha | anchors (&name) are not read
+  beta: *reach   #! beta | aliases (*name) are not read
