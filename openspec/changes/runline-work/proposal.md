@@ -16,7 +16,7 @@ runline already sees every machine, its load, its agents and where the next task
 - Claude usage as a resource: one account per machine, declared in the machines file. Work slows before a limit and pauses at it until the reset. Accounts are never switched or pooled, and a second account on a machine is refused.
 - One merge at a time per project into its integration branch, with the full suite and a review, pushed only when both pass.
 - Everything specific to a project lives in that project's repository, in `.runline/work.yaml` and the files it names: the changes to run and their order, the people, folder owners, numbered resources such as migrations, test commands, the rules given to every agent, environment names to remove and hosts to block. runline ships the engine only, with no project's data.
-- The machines file `runline.hosts.json` gains one field, `work` (slots, limits, account). The page shows slots, items, leases, pacing and what `runline work` did, from the coordinator's status file, read like any other source.
+- Two config files, each with one job, in `.runline/`: `work.yaml` in the project (what to build, under which rules) and `fleet.yaml` where runline runs (machines, slots, limits, accounts as labels). Strict reading with helpful errors, `runline work check` and `init`, schemas for editors, never a secret as a value. `fleet.yaml` replaces `runline.hosts.json`, still read as the old format. The page shows slots, items, leases, pacing and what `runline work` did, from the coordinator's status file, read like any other source.
 - Control from any session or the phone through one command, `runline work ctl` (status, items, pause, resume, drain, retry, hold, log), applied in order and logged with who asked.
 
 ## Capabilities
@@ -28,7 +28,7 @@ runline already sees every machine, its load, its agents and where the next task
 - `work-usage`: Claude usage per account and machine, pacing before a limit, and the account rules
 - `work-merge`: merging finished items one at a time per project with the full suite, a review and the push
 - `work-control`: the `ctl` command, its order and log, and what the page shows of the work
-- `project-work-config`: `.runline/work.yaml` and the `work` field of the machines file, how they are read and refused
+- `project-work-config`: `.runline/work.yaml` and `.runline/fleet.yaml`, how they are read, checked, started and refused
 
 ### Modified Capabilities
 
@@ -37,7 +37,7 @@ None: runline has no specs yet. The page's read-only promise is kept and restate
 ## Impact
 
 - New code: `src/work/` (pure core for queue, placement, pacing; coordinator, machine agent, attempt runner, merge queue, ctl), `bin/runline.js` routes `work`, tests under `test/work/`, a fake fleet in the demo. Node 24 for `runline work` (built-in SQLite); the page keeps Node 22.
-- `src/hosts/config.js` accepts the `work` field. The page reads the coordinator's `status.json`.
+- `src/hosts/config.js` reads `.runline/fleet.yaml` (and the old `runline.hosts.json`); `schemas/` holds the two schemas. The page reads the coordinator's `status.json`.
 - README section "Run work on your machines", `docs/work.md`, entries in `docs/decisions.md`.
 - Projects that use it add `.runline/work.yaml`. For atlas this replaces `forge-lanes/run-lane.sh`, `lanes.json` and the shared `OPS.md` after a shadow run, and supersedes its plan `agent-orchestrator` (store atlas), whose decisions this change carries over.
 - Each machine keeps its own Claude login or API key, set up by a person. Nothing here copies or moves credentials.

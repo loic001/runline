@@ -6,7 +6,7 @@ Treat Claude usage as a resource like CPU, so a usage limit slows work instead o
 ## ADDED Requirements
 
 ### Requirement: One account per machine
-Each machine SHALL work with the one account declared in its `work` field, a subscription logged in on that machine or an API key with a cap; the system SHALL never switch, pool or copy accounts, and SHALL drain and report a machine where it finds a second account in use.
+Each machine SHALL work with the one account declared for it in `fleet.yaml`, a subscription logged in on that machine or an API key with a cap; the system SHALL never switch, pool or copy accounts, and SHALL drain and report a machine where it finds a second account in use.
 
 #### Scenario: Second account found
 - **WHEN** a machine's attempts report an account other than the declared one

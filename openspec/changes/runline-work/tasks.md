@@ -6,8 +6,11 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 
 - [ ] 1.1 Create `src/work/` with `core/` and a `runline work` route in `bin/runline.js` that prints its subcommands, and verify `runline work --help` lists coordinator, machine, sync, ctl
 - [ ] 1.2 Add a test that fails when `src/server` or `src/web` import anything from `src/work` but `src/work/core`, and verify it fails on a planted import and passes without it
-- [ ] 1.3 Read `.runline/work.yaml` with a strict reader (changes, people, owners, numbered, tests, integration, rules, removeEnv, blockHosts, protect), test first with fixtures, and verify an unknown field and each bad value are refused with words naming them
-- [ ] 1.4 Accept the `work` field in `runline.hosts.json` (slots, maxLoad, minFreeMemoryGB, minFreeDiskPercent, account) in `src/hosts/config.js`, test first, and verify an unknown key inside `work` is refused and a machine without `work` still reads as today
+- [ ] 1.3 Write the small YAML reader (maps, lists, scalars, comments, one-line maps and lists), test first, and verify anchors, tags, multi-line scalars and a second document are refused with their line
+- [ ] 1.3b Read `.runline/work.yaml` (version, project, integration, run, people, tests, owners, numbered, agents, guard), test first with fixtures, and verify the five-line file is accepted with its defaults named, and an unknown key, a bare number and a secret-shaped value are each refused with file, line, key and nearest key, all problems at once
+- [ ] 1.4 Read `.runline/fleet.yaml` (version, coordinator, accounts, machines with ssh or local, root, account, slots, limits, only) in `src/hosts/config.js`, test first, and verify a machine without slots is shown and given no work, a project name in it is refused, and `runline.hosts.json` alone still reads as today with the notice
+- [ ] 1.4b Write `runline work check` and `runline work init`, test first, and verify check prints every problem of both files and starts nothing, and init writes commented files from a fixture folder, converts an old machines file and never overwrites
+- [ ] 1.4c Ship `schemas/work.schema.json` and `schemas/fleet.schema.json`, and verify every fixture gets the same verdict from the reader and the schema
 - [ ] 1.5 Document both files in `docs/work.md` with an invented project, and verify the README example is parsed by a test
 
 ## 2. Queue
@@ -57,7 +60,7 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 
 ## 7. Moving atlas over
 
-- [ ] 7.1 Write atlas's `.runline/work.yaml` (changes and order from its loop, people, owners, numbered migrations, tests, rules with its five hard rules, `STRIPE_*`, `CF_API_TOKEN`, `CF_PROD_API_TOKEN` removed, Stripe hosts blocked, protected files) on a branch there, and verify `runline work ctl items` lists its open tasks with none waiting for a person among them
+- [ ] 7.1 Write atlas's `.runline/work.yaml` and the fleet's `.runline/fleet.yaml` with `runline work init` then by hand, verify `runline work check` passes on both, and for work.yaml: write it (changes and order from its loop, people, owners, numbered migrations, tests, rules with its five hard rules, `STRIPE_*`, `CF_API_TOKEN`, `CF_PROD_API_TOKEN` removed, Stripe hosts blocked, protected files) on a branch there, and verify `runline work ctl items` lists its open tasks with none waiting for a person among them
 - [ ] 7.2 Set up forge as coordinator and forge and forge-2 as machines (accounts: Loïc's subscription on forge, nico's on forge-2, each logged in there), and verify sync works from both and a second account is refused
 - [ ] 7.3 Shadow run for half a day beside the tmux lanes, placements printed only, and verify no item placed twice, none waiting for a person placed, placements match free folders
 - [ ] 7.4 Stop the tmux lanes at a quiet point and run the coordinator alone, and verify a day's tasks per hour against the 23 an hour of 2026-12-02 and no task skipped

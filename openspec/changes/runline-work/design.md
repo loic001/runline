@@ -30,9 +30,93 @@ The plan `agent-orchestrator` in the atlas store (2026-12-02) designed the same 
 
 **8. Attempt runner.** Worktree from the item's start commit; instructions written to a file; `claude -p "$(cat file)" --output-format stream-json < /dev/null` under a time limit; the stream is the log. On a machine that runs lane containers, inside the container. Proof of done is read from git and the test runner's recorded output, never from what the agent says.
 
-**9. Project rules are data.** `.runline/work.yaml` names: `changes` (order and cross-change deps), `people`, `owners` per change and group, `numbered` (folder and pattern, e.g. `packages/db/migrations` with `^(\d{4})_`), `tests` (per folder and full), `integration` branch, `rules` (a Markdown file given verbatim to every agent), `removeEnv` (glob names), `blockHosts`, `protect` (files the merge refuses). Strict reader, unknown fields refused with words, like `runline.hosts.json`. For atlas, its file carries today's hard rules: no Stripe request, live closed, no deploy, no message to people, no secret in commits.
+**9. Two config files, each with one job (Loïc, 2026-12-02: "un framework, avec des fichiers de config ultra propres").** Everything a person writes lives in `.runline/`, in YAML, and nothing else is configuration.
 
-**10. Usage.** Read from the stream Claude Code prints (tokens, cost, limit messages and reset times). The exact fields are recorded first on one small task (task 4.1) before pacing is built on them. One account per machine, named in `work.account`; the runner checks the account the stream reports against it.
+`.runline/work.yaml`, in the project's repository, says what to build and under which rules. The smallest valid file is five lines; every other section has a safe default.
+
+```yaml
+version: 1
+project: atlas
+integration: integ/main        # finished work is merged here
+run: [billing, search]         # OpenSpec changes, in this order
+tests: { full: npm test }
+```
+
+The whole of it, in six sections that read top to bottom as "what, who, how it is checked, who touches what, what agents are told, what is enforced":
+
+```yaml
+version: 1
+project: atlas
+integration: integ/main
+
+run:                            # what to build, in order
+  - billing
+  - change: search
+    waits: { "4.2": billing 2.4 }   # search 4.2 starts after billing 2.4
+
+people: [Ada, Linus]            # a task that names one of them waits for a person
+
+tests:
+  full: npm test
+  folders:
+    packages/db: npm test -w db
+
+owners:                         # so two agents never touch the same folders
+  billing:
+    "2": [packages/db, apps/api/src/billing]
+numbered:                       # resources numbered in order, reserved per agent
+  migrations: { folder: packages/db/migrations, name: "NNNN_*.sql" }
+
+agents:
+  rules: .runline/rules.md      # given word for word to every agent
+  timeLimit: 2h
+  attempts: 3
+
+guard:                          # enforced by the runner and the merge, not only said
+  removeEnv: [PAYMENT_*, CLOUD_TOKEN]
+  blockHosts: [api.payments.example]
+  protect: [.runline/, openspec/config.yaml]
+```
+
+`.runline/fleet.yaml`, in the folder runline runs in, says where work may run. It replaces `runline.hosts.json` and the `work` field planned for it.
+
+```yaml
+version: 1
+coordinator: alpha
+accounts:                       # labels only: logins stay on each machine
+  main: subscription
+  spare: { kind: api-key, monthlyCap: 400 USD }
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/atlas
+    account: main
+    slots: 16
+    limits: { load: 28, freeMemory: 16GB, freeDisk: 20% }
+  laptop:
+    local: true
+    account: main
+    slots: 3
+    only: [on-power, awake]
+  viewer:                       # no slots: shown on the page, never given work
+    ssh: dev@10.0.0.12
+    root: /srv/atlas
+```
+
+Rules that keep them clean:
+- One format, one folder, one job per file. Machines never appear in a project's file, a project never appears in the fleet file, so one fleet serves many projects.
+- No secret is ever a value. Files hold names of accounts, of environment variables and of files; a value that looks like a key is refused.
+- `version: 1` first. An unknown version, section or key is refused with the file, the line, the key and the nearest known key.
+- Units are written (`2h`, `16GB`, `20%`, `400 USD`); a bare number where a unit is expected is refused.
+- Keys are plain words in one case style; no abbreviation; the same word means the same thing in both files.
+- `runline work check` reads both files, prints every problem at once and what the coordinator would do with them, and starts nothing. `runline work init` writes both files with every section commented, from what it finds (OpenSpec changes, package test scripts, an existing `runline.hosts.json`).
+- A JSON Schema of each file ships in `schemas/`, so an editor completes and underlines while the person types. The reader and the schema are tested against the same fixtures.
+- YAML is read by a small reader of our own (maps, lists, strings, numbers, booleans, comments, one-line maps and lists): no anchors, no tags, no multi-line scalars, no second document. What it does not read is refused, never guessed. No runtime dependency is added.
+- `runline.hosts.json` is still read when no `fleet.yaml` exists, the page says it is the old format, and `init` converts it.
+
+Alternatives: one file for all (refused: a fleet belongs to a person, the work to a project); JSON (no comments, and these files are read by people first); a `work` field inside `runline.hosts.json` (the earlier choice, replaced).
+
+**10. Usage.** Read from the stream Claude Code prints (tokens, cost, limit messages and reset times). The exact fields are recorded first on one small task (task 4.1) before pacing is built on them. One account per machine, named in `fleet.yaml`; the runner checks the account the stream reports against it.
 
 **11. Merge per project.** One merger per project on the coordinator, dependency order, merge into `integration`, full suite, review agent, push when both pass, undo on red.
 
