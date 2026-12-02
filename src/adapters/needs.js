@@ -14,21 +14,29 @@ const CHOICE = 200; // characters of one choice
 /**
  * Needs of one file, with ids that follow the titles, and the choices of each.
  * `rank` keeps the order of the file, which ids do not.
- * `answers`: id -> `{ text, at }`, the last answer given to each.
+ * `question` binds an answer to what was asked: a hash of the title, the detail and
+ * the choices as shown, and of the place of the need among the needs that say exactly
+ * the same and of their number. When one of two equal needs goes, neither keeps an answer.
+ * `answers`: question -> `{ text, at }`, the last answer given to each.
  */
 export function toNeeds(id, text, answers = new Map()) {
   const { notes, unread } = parseNotes(text);
-  const times = new Map();
-  const needs = notes.map((n, rank) => {
+  const titles = new Map();
+  const shown = notes.map((n, rank) => {
     const name = opaque(n.title);
-    times.set(name, (times.get(name) ?? 0) + 1);
-    const needId = `${id}:${name}-${times.get(name)}`;
+    titles.set(name, (titles.get(name) ?? 0) + 1);
     const choices = [...new Set((n.choices ?? []).map((c) => clean(c, CHOICE)).filter(Boolean))];
-    const answer = answers.get(needId);
-    return {
-      id: needId, title: clean(n.title) ?? 'No title', detail: clean(n.detail, 4000), choices, rank,
-      answer: answer ? { text: clean(answer.text, 2000) ?? '', at: answer.at } : null,
-    };
+    const need = { id: `${id}:${name}-${titles.get(name)}`, title: clean(n.title) ?? 'No title', detail: clean(n.detail, 4000), choices, rank };
+    return { need, words: opaque(need.title, need.detail, choices) };
+  });
+  const same = new Map();
+  for (const { words } of shown) same.set(words, (same.get(words) ?? 0) + 1);
+  const seen = new Map();
+  const needs = shown.map(({ need, words }) => {
+    seen.set(words, (seen.get(words) ?? 0) + 1);
+    const question = opaque('question', words, seen.get(words), same.get(words));
+    const answer = answers.get(question);
+    return { ...need, question, answer: answer ? { text: clean(answer.text, 2000) ?? '', at: answer.at } : null };
   });
   return { needs, unread };
 }

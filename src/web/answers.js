@@ -5,8 +5,9 @@
 export function readAnswer(need, { pick, words }) {
   const text = (words ?? '').trim();
   const choice = /^\d+$/.test(pick ?? '') ? need.choices[Number(pick)] : undefined;
-  if (choice !== undefined) return { body: { id: need.id, choice } };
-  if (text) return { body: { id: need.id, text } };
+  // The question too: the server refuses the answer when its words changed since.
+  if (choice !== undefined) return { body: { id: need.id, question: need.question, choice } };
+  if (text) return { body: { id: need.id, question: need.question, text } };
   if (pick === 'own' || !need.choices.length) return { problem: 'Write your answer in the field.' };
   return { problem: 'Pick an answer, or write one.' };
 }
@@ -26,7 +27,7 @@ export function createAnswering({ store, send }) {
     mark(need.id, { state: 'sending' });
     const got = await send(body);
     if (got.status === 200 && got.answer) {
-      mark(need.id, { state: 'done', answer: { text: got.answer.text, at: got.answer.at } });
+      mark(need.id, { state: 'done', question: need.question, answer: { text: got.answer.text, at: got.answer.at } });
       form.reset();
     } else {
       mark(need.id, { state: 'error', why: got.why || (got.status ? `the server said ${got.status}.` : 'the server cannot be reached. Is runline still running?') });

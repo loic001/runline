@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAnswering, readAnswer } from '../../src/web/answers.js';
 
-const lamp = { id: 'needs:aaaa-1', title: 'Lamp', choices: ['Green', 'White'] };
-const pier = { id: 'needs:bbbb-1', title: 'Pier', choices: [] };
+const lamp = { id: 'needs:aaaa-1', question: 'qa', title: 'Lamp', choices: ['Green', 'White'] };
+const pier = { id: 'needs:bbbb-1', question: 'qb', title: 'Pier', choices: [] };
 
 test('what the form says becomes a choice, words, or a reason to write more', () => {
-  assert.deepEqual(readAnswer(lamp, { pick: '1', words: 'ignored' }), { body: { id: lamp.id, choice: 'White' } });
-  assert.deepEqual(readAnswer(lamp, { pick: 'own', words: ' Blue ' }), { body: { id: lamp.id, text: 'Blue' } });
-  assert.deepEqual(readAnswer(lamp, { pick: null, words: 'Blue' }), { body: { id: lamp.id, text: 'Blue' } });
-  assert.deepEqual(readAnswer(pier, { pick: null, words: 'North' }), { body: { id: pier.id, text: 'North' } });
+  assert.deepEqual(readAnswer(lamp, { pick: '1', words: 'ignored' }), { body: { id: lamp.id, question: 'qa', choice: 'White' } });
+  assert.deepEqual(readAnswer(lamp, { pick: 'own', words: ' Blue ' }), { body: { id: lamp.id, question: 'qa', text: 'Blue' } });
+  assert.deepEqual(readAnswer(lamp, { pick: null, words: 'Blue' }), { body: { id: lamp.id, question: 'qa', text: 'Blue' } });
+  assert.deepEqual(readAnswer(pier, { pick: null, words: 'North' }), { body: { id: pier.id, question: 'qb', text: 'North' } });
   assert.match(readAnswer(lamp, { pick: null, words: '' }).problem, /Pick an answer/);
   assert.match(readAnswer(lamp, { pick: 'own', words: '  ' }).problem, /Write your answer/);
   assert.match(readAnswer(pier, { pick: null, words: '' }).problem, /Write your answer/);
@@ -39,7 +39,7 @@ test('Apply sends once, says it is saving, then saved, and empties the form', as
   assert.equal(bodies.length, 1);
   finish({ status: 200, answer: { id: lamp.id, text: 'Green', at: 5 } });
   await going;
-  assert.deepEqual(store.get().sent[lamp.id], { state: 'done', answer: { text: 'Green', at: 5 } });
+  assert.deepEqual(store.get().sent[lamp.id], { state: 'done', question: 'qa', answer: { text: 'Green', at: 5 } });
   assert.equal(form.wasReset, true);
 });
 

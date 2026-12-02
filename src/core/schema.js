@@ -65,7 +65,7 @@ const SHAPES = {
   tasks: { id: need(id), planId: need(id), title: need(short), done: need(bool), place: maybe(short) },
   needs: {
     id: need(id), title: need(short), detail: maybe(long), since: maybe(time), agentId: maybe(id),
-    choices: maybe(listOf(short), []), answer: maybe(object(ANSWER)), rank: maybe(count),
+    choices: maybe(listOf(short), []), answer: maybe(object(ANSWER)), rank: maybe(count), question: maybe(short),
   },
   events: { id: need(id), kind: need(short), title: need(short), at: need(time), runId: maybe(id), agentId: maybe(id) },
 };

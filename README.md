@@ -62,7 +62,7 @@ Each list item of `runline.needs.md` that is not ticked waits for you. Lines bel
   ? Yes | No, wait | Later
 ```
 
-On the page, pick one, or write your own in the field, then press Apply. Runline adds one block to `runline.answers.md`, next to `runline.needs.md`: the id of the item, its title, your answer, the time. It never changes `runline.needs.md` nor any other file. The item then says `answered: Yes at 10:04:12`, and can be answered again: the last answer counts, older ones stay in the file. The file is created readable by you only.
+On the page, pick one, or write your own in the field, then press Apply. Runline adds one block to `runline.answers.md`, next to `runline.needs.md`: the id of the item, a hash of its words (`question:`), its title, your answer, the time. An answer belongs to those words: when the item changes, or an item of the same title takes its place, it is no longer answered. The same words written again later are the same question to runline: to ask again, change a word. It never changes `runline.needs.md` nor any other file. The item then says `answered: Yes at 10:04:12`, and can be answered again: the last answer counts, older ones stay in the file. The file is created readable by you only.
 
 Only the page that the terminal's address opened can write, and only that: the cookie, its own origin, a token of the page, a small JSON body, an item that is in the file now, one of its answers or one line of under 2000 characters. `--read-only` turns it off, and the page shows no form. The demo never writes.
 

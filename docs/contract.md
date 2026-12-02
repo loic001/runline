@@ -49,7 +49,7 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 | claude | `~/.claude/projects` of the last 7 days: workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. An agent is of this folder when it works in it or in one of its worktrees (`claude/work.js`: files written, folders gone to, then where it was started). Under a run that ended nobody is at work: who has no end there is cut, or unknown when a line of the journal is not understood. The name Claude gives to a folder is shared by several, so it counts only when no agent of the group tells where it works. A run that lost agents this way has no outcome. |
 | superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. A plan is known by its folder, its file and its title. A task is done when its last line is one of the two complete lines of the tool. |
 | ralph | `.claude/ralph-loop.local.md`, `loop/BLOCKED.md`, `loop/PROGRESS.md` | One agent per loop, needs, activity. |
-| needs | `runline.needs.md`, and `runline.answers.md` beside it | Needs: each list item not ticked, or a heading with a text. Lines `? A \| B \| C` below it give its `choices`. `rank` is its place in the file. `answer` is `{ text, at }`, the last block of its id in `runline.answers.md`, or null. A block that misses a field is counted in `skipped`. |
+| needs | `runline.needs.md`, and `runline.answers.md` beside it | Needs: each list item not ticked, or a heading with a text. Lines `? A \| B \| C` below it give its `choices`. `rank` is its place in the file. `question` is a hash of the title, the detail and the choices as shown, and of the place of the need among the needs that say exactly the same and of their number. `answer` is `{ text, at }`, the last block of its `question` in `runline.answers.md`, or null: an answer never passes to another question that took its id. A block that misses a field is counted in `skipped`. |
 
 - Claude records that an agent ended, rarely how well. A result without `status` gives `unknown`, reason `no-outcome`: show it as ended with nothing claimed, not as a problem.
 - Files of a Claude attempt are those seen in the last part of its transcript.
@@ -74,7 +74,7 @@ The address in the terminal, `/?token=...`, gives a cookie and goes to `/`. The 
 | `/api/attempts/:attemptId/entries/:entryId` | `{ schema, input, output }`, only for an entry already given in a list. |
 
 | `GET /api/token` | `{ token }`: a new token for this page, which it sends with its answers. `null` with `--read-only` or `--demo`: the page then shows no form. The last 64 tokens are kept. |
-| `POST /api/answer` | Appends one answer to `runline.answers.md`, gives `{ answer: { id, text, at } }`. |
+| `POST /api/answer` | Appends one answer to `runline.answers.md`, gives `{ answer: { id, question, text, at } }`. |
 
 Ids go through `encodeURIComponent`. 404: unknown, or gone. 502: the source could not be read.
 
@@ -91,8 +91,9 @@ The only write. `POST /api/answer` is taken only when all of this holds, else no
 | `Content-Type: application/json` (charset utf-8 allowed) | 415 |
 | `Content-Length` given, 8192 bytes at most, no `Transfer-Encoding` | 411, 413, 400 |
 | the cookie | 401 |
-| JSON, an object of exactly `{ id, choice }` or `{ id, text }` | 400 |
+| JSON, an object of exactly `{ id, question, choice }` or `{ id, question, text }`, `id` and `question` texts | 400 |
 | `id` is a need of `runline.needs.md` as it is now, read again for the answer | 404 |
+| `question` is the question of that need now, the one the page showed | 409 |
 | `choice` is one of its choices as the page shows them | 422 |
 | `text`, trimmed: not empty, under 2000 characters, no control characters, line breaks, separators or direction marks | 422 |
 
@@ -101,11 +102,12 @@ Answers are written one at a time, so blocks never mix. The file is opened to ap
 ```
 ## <title of the need>
 - id: needs:<opaque>-<n>
+- question: <opaque>
 - choice: <the choice>        or   - answer: <the words>
 - at: 2026-12-02T10:00:00.000Z
 ```
 
-The last block of an id is its answer; older ones stay. After an answer the needs source is read again at once.
+The last block of a question is its answer; older ones stay. A block without `question` is counted in `skipped`, not believed. After an answer the needs source is read again at once.
 
 Events of the stream:
 
@@ -127,5 +129,5 @@ The policy of the page (CSP): own files only, no inline script or style, no `sty
 - `Stopped, not resumed`: agents whose last attempt is cut, partial, blocked, or silent for more than an hour. An earlier cut is drawn paler.
 - Only what opens from the timeline moves the page. Counts in the legend are of the period, then of all.
 - The address keeps `agent`, `attempt`, `plan`, `q`, `show`, `run`, `span`, `end` after `#`.
-- A need of `runline.needs.md` has a form when the page got a token: a radio per choice, `In my words` with a field (or the field alone without choices), Apply. Writing in the field picks `In my words`. Enter in the field applies. Esc in it leaves it. A live line says `Saving…`, `Saved in runline.answers.md: …` or `Not saved: <why>`. `answered: <text> at <time>` shows the newest of the file and of what this page just sent. Needs of agents have no form: their answer would reach nobody. Needs without a time keep the order of their file.
+- A need of `runline.needs.md` has a form when the page got a token: a radio per choice, `In my words` with a field (or the field alone without choices), Apply. Writing in the field picks `In my words`. Enter in the field applies. Esc in it leaves it. A live line says `Saving…`, `Saved in runline.answers.md: …` or `Not saved: <why>`. `answered: <text> at <time>` shows the newest of the file and of what this page just sent for the same question. When the stream is late or lost, the form stays with what is written in it and the focus; its line says `Not connected, your answer is kept.` and Apply still tries. Needs of agents have no form: their answer would reach nobody. Needs without a time keep the order of their file.
 - `test/web/page.test.js` drives a real Chrome (`CHROME_PATH`, or the usual places) and is skipped without one.

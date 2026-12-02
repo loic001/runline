@@ -1,5 +1,7 @@
 // The answers given on the page, in runline.answers.md. The server only appends
 // to it; the needs adapter reads it back. One block per answer, the last one wins.
+// A block names the question it answers, a hash of its words, not only its id:
+// ids follow titles, and another question may take one.
 
 export const ANSWERS_FILE = 'runline.answers.md';
 export const HEADER = '# Answers\n\nWritten by runline, one block each time Apply is pressed. The last block of an item is its answer.\n';
@@ -18,11 +20,11 @@ export function freeTextProblem(text) {
 
 const oneLine = (text) => String(text).replace(/[\r\n\u2028\u2029]+/g, ' ').trim();
 
-/** `choice`: the text is one of the choices of the item, else it is free words. */
-export const answerBlock = ({ id, title, text, choice, at }) =>
-  `\n## ${oneLine(title)}\n- id: ${id}\n- ${choice ? 'choice' : 'answer'}: ${oneLine(text)}\n- at: ${new Date(at).toISOString()}\n`;
+/** `choice`: the text is one of the choices of the item, else it is free words. `question`: the hash of the need. */
+export const answerBlock = ({ id, question, title, text, choice, at }) =>
+  `\n## ${oneLine(title)}\n- id: ${id}\n- question: ${oneLine(question)}\n- ${choice ? 'choice' : 'answer'}: ${oneLine(text)}\n- at: ${new Date(at).toISOString()}\n`;
 
-/** Gives `{ answers: Map(id -> { text, at }), unread }`; a block that misses a field is counted. */
+/** Gives `{ answers: Map(question -> { id, text, at }), unread }`; a block that misses a field is counted. */
 export function readAnswers(text) {
   const answers = new Map();
   let unread = 0;
@@ -31,7 +33,7 @@ export function readAnswers(text) {
     if (!block) return;
     const at = Date.parse(block.at ?? '');
     const said = block.choice ?? block.answer;
-    if (block.id && said && Number.isFinite(at)) answers.set(block.id, { text: said, at });
+    if (block.id && block.question && said && Number.isFinite(at)) answers.set(block.question, { id: block.id, text: said, at });
     else unread += 1;
     block = null;
   };
@@ -40,7 +42,7 @@ export function readAnswers(text) {
       flush();
       block = {};
     }
-    const field = block && line.match(/^- (id|choice|answer|at): (.*)$/);
+    const field = block && line.match(/^- (id|question|choice|answer|at): (.*)$/);
     if (field) block[field[1]] = field[2].trim();
   }
   flush();

@@ -21,10 +21,11 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   t.after(() => browser.close());
   const opened = []; // also closed when a step fails
   t.afterEach(async () => { for (const done of opened.splice(0)) await done(); });
-  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', root = '/', readOnly = false, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
+  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', root = '/', readOnly = false, before = null, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
     const server = await serve({ adapters, ctx: { root, home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500, readOnly });
     const page = await browser.page(options);
     opened.push(async () => { await page.close(); await server.close(); });
+    if (before) await page.on('Page.addScriptToEvaluateOnNewDocument', { source: before });
     await page.go(server.address + hash);
     await page.until(ready);
     await page.run('new Promise((r) => setTimeout(r, 400))');
@@ -289,7 +290,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     await clickOn(page, "document.querySelector('form.answer .apply')");
     await page.until("document.querySelector('.answer-said')?.textContent.startsWith('Saved')");
     await page.until("document.querySelector('.need-answer')?.textContent.startsWith('answered: White at ')");
-    assert.match(readFileSync(join(root, 'runline.answers.md'), 'utf8'), /## Lamp\n- id: needs:\S+\n- choice: White\n/);
+    assert.match(readFileSync(join(root, 'runline.answers.md'), 'utf8'), /## Lamp\n- id: needs:\S+\n- question: [0-9a-f]{16}\n- choice: White\n/);
     assert.equal(statSync(join(root, 'runline.answers.md')).mode & 0o777, 0o600);
 
     // Keyboard only: the field of the second need, words, Enter.
@@ -304,6 +305,31 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     await page.key('Enter');
     await page.until("document.querySelector('.answer-said.bad')?.textContent === 'Not saved: Pick an answer, or write one.'");
     assert.equal(readFileSync(join(root, 'runline.answers.md'), 'utf8').match(/^## /gm).length, 2);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('a late or lost stream keeps the form, what is written in it and the focus', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'runline-answer-')));
+    opened.push(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(root, 'runline.needs.md'), '- Lamp\n  ? Green | White\n');
+    // The stream can be muted from the test, and told that it broke.
+    const before = `window.mute = false; window.sources = []; const Real = EventSource;
+      window.EventSource = class extends Real {
+        constructor(url) { super(url); sources.push(this); }
+        addEventListener(name, fn, more) { super.addEventListener(name, (e) => mute || fn(e), more); }
+      };`;
+    const { page } = await open({}, { adapters: [needsAdapter()], root, before, ready: "document.querySelectorAll('form.answer').length === 1" });
+    await page.run("window.field = document.querySelector('.answer-words'); field.focus()");
+    for (const c of 'Blue, later') await page.key(c);
+    await page.run('mute = true; sources.at(-1).onerror()');
+    await page.until("document.body.classList.contains('stale')");
+    await page.run('new Promise((r) => setTimeout(r, 300))');
+    assert.equal(await page.run("document.querySelector('.answer-words') === field && document.activeElement === field && field.value"), 'Blue, later');
+    assert.equal(await page.run("document.querySelector('.answer-said').textContent"), 'Not connected, your answer is kept.');
+    await page.run('mute = false');
+    await page.until("!document.body.classList.contains('stale')");
+    assert.equal(await page.run("document.querySelector('.answer-words') === field && document.activeElement === field && field.value"), 'Blue, later');
+    assert.equal(await page.run("document.querySelector('input[value=\"own\"]').checked"), true);
     assert.deepEqual(page.problems, []);
   });
 

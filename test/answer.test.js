@@ -36,8 +36,11 @@ async function setup(t, { readOnly = false, needs = NEEDS } = {}) {
     req.end(body);
   });
   const page = (await call('GET', 'api/token')).json().token;
-  const post = (body, headers = {}) => {
-    const text = typeof body === 'string' ? body : JSON.stringify(body);
+  // The question of the need as it is now, unless the test gives one: what the page sends.
+  const questionOf = async (id) => (await needsAdapter().read({ root, home: root, now: Date.now })).needs.find((x) => x.id === id)?.question ?? 'none';
+  const post = async (body, headers = {}) => {
+    const full = typeof body === 'string' || 'question' in body || !('id' in body) ? body : { ...body, question: await questionOf(body.id) };
+    const text = typeof full === 'string' ? full : JSON.stringify(full);
     return call('POST', 'api/answer', { origin: `http://127.0.0.1:${port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(text)), 'x-runline-token': page, ...headers }, text);
   };
   const ids = async () => {
@@ -65,10 +68,11 @@ test('a choice is appended to runline.answers.md, created for its owner only, an
   assert.equal(got.status, 200, got.text);
   const { answer } = got.json();
   assert.deepEqual([answer.id, answer.text], [lamp, 'White']);
+  assert.match(answer.question, /^[0-9a-f]{16}$/);
   assert.equal(statSync(answers).mode & 0o777, 0o600);
   const text = readFileSync(answers, 'utf8');
   assert.match(text, /^# Answers\n/);
-  assert.ok(text.endsWith(`\n## Lamp\n- id: ${lamp}\n- choice: White\n- at: ${new Date(answer.at).toISOString()}\n`), text);
+  assert.ok(text.endsWith(`\n## Lamp\n- id: ${lamp}\n- question: ${answer.question}\n- choice: White\n- at: ${new Date(answer.at).toISOString()}\n`), text);
   assert.equal(digest(join(root, 'runline.needs.md')), before);
 });
 
@@ -94,7 +98,7 @@ test('answers sent together are written one after the other, whole', async (t) =
   assert.equal(text.match(/^# Answers/gm).length, 1);
   const blocks = text.split('\n## ').slice(1);
   assert.equal(blocks.length, 20);
-  for (const block of blocks) assert.match(block, /^Lamp\n- id: \S+\n- answer: answer \d+ x{300}\n- at: \S+Z\n\n?$/);
+  for (const block of blocks) assert.match(block, /^Lamp\n- id: \S+\n- question: \S+\n- answer: answer \d+ x{300}\n- at: \S+Z\n\n?$/);
 });
 
 test('the page sees the answer in the stream', async (t) => {
@@ -146,6 +150,9 @@ test('every refusal leaves the files as they were', async (t) => {
     ['choice and words', post({ id: lamp, choice: 'Green', text: 'x' }), 400],
     ['neither', post({ id: lamp }), 400],
     ['more fields', post({ id: lamp, choice: 'Green', path: '/etc/passwd' }), 400],
+    ['no question', post(JSON.stringify({ id: lamp, choice: 'Green' })), 400],
+    ['a question that is not a text', post({ id: lamp, question: 7, choice: 'Green' }), 400],
+    ['the words of another question', post({ id: lamp, question: '0000000000000000', choice: 'Green' }), 409],
     ['control characters', post({ id: lamp, text: 'yes\u001b[31m' }), 422],
     ['a line break', post({ id: lamp, text: 'yes\nno' }), 422],
     ['empty words', post({ id: lamp, text: '   ' }), 422],
@@ -185,4 +192,15 @@ test('an existing file is only appended to', async (t) => {
   const [lamp] = await ids();
   assert.equal((await post({ id: lamp, choice: 'Green' })).status, 200);
   assert.match(readFileSync(answers, 'utf8'), /^# Mine\n\nkept\n\n## Lamp\n/);
+});
+
+test('an answer to words that changed under the same id is refused', async (t) => {
+  const { root, post, ids, answers } = await setup(t, { needs: '- Deploy?\n  ? Yes | No\n- Deploy?\n  ? Yes | No\n' });
+  const [first] = await ids();
+  const seen = (await needsAdapter().read({ root, home: root, now: Date.now })).needs[0].question;
+  writeFileSync(join(root, 'runline.needs.md'), '- Deploy?\n  ? Yes | No\n');
+  assert.equal((await ids())[0], first);
+  const got = await post({ id: first, question: seen, choice: 'Yes' });
+  assert.equal(got.status, 409, got.text);
+  assert.equal(existsSync(answers), false);
 });
