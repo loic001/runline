@@ -2,9 +2,9 @@
 // machine alone. What is written there ends up in an ssh command, which the other
 // machine reads with its shell: only plain names and paths are taken.
 
-import { access } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readCapped, unreadable } from './read.js';
+import { readCapped, unreadable, why as whyNot } from './read.js';
 import { UNITS, formatProblem, named, nearest, open, printable } from '../work/core/index.js';
 
 export const HOSTS_FILE = 'runline.hosts.json';
@@ -12,7 +12,7 @@ export const FLEET_FILE = '.runline/fleet.yaml';
 /** Said wherever the old file is read. */
 export const OLD_FORMAT = `${HOSTS_FILE} is the old format of the machines file: it is still read, and no work is placed from it. \`runline work init\` converts it to ${FLEET_FILE}.`;
 /** Said of an old file given by --hosts: init converts runline.hosts.json, not this one. */
-const oldGiven = (file) => `${file} is in the old format of the machines file: it is still read, and no work is placed from it.`;
+const oldGiven = (file) => `${printable(file)} is in the old format of the machines file: it is still read, and no work is placed from it.`;
 const STOPPED = 'The page shows this machine alone. No work is placed, and `runline work` stops, until the file is read.';
 export const SEPARATOR = '--'; // between a machine and the source of an id: forge--claude:x
 const MOST = 32;
@@ -257,8 +257,9 @@ export async function loadHosts({ root, file = null, hostname }) {
       }
     }
     if (why) {
-      const beside = await access(join(root, HOSTS_FILE)).then(() => ` ${HOSTS_FILE} beside it is not read in its place.`, () => '');
-      return { hosts: aloneHosts(hostname), file: fleetPath, problems: [...why, '', `${STOPPED}${beside}`].join('\n') };
+      // whether the old file is there is asked of its name: it is not opened
+      const beside = await lstat(join(root, HOSTS_FILE)).then(() => ` ${HOSTS_FILE} beside it is not read in its place.`, () => '');
+      return { hosts: aloneHosts(hostname), file: fleetPath, problems: [...why, '', `${STOPPED}${beside}`].map(printable).join('\n') };
     }
   }
   const path = file ?? join(root, HOSTS_FILE);
@@ -267,18 +268,18 @@ export async function loadHosts({ root, file = null, hostname }) {
     text = await readCapped(path);
   } catch (error) {
     if (!file && error.code === 'ENOENT') return { hosts: aloneHosts(hostname), file: null };
-    if (error.code === 'TOO_LONG') throw new Error(unreadable(path, error));
+    if (whyNot(error)) throw new Error(printable(unreadable(path, error)));
     throw new Error(`${file ? '--hosts' : HOSTS_FILE} cannot be read (${error.code ?? 'unknown error'})`);
   }
   let raw;
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new Error(`${path} is not JSON`);
+    throw new Error(`${printable(path)} is not JSON`);
   }
   try {
     return { hosts: readHosts(raw, hostname), file: path, old: file ? oldGiven(file) : OLD_FORMAT };
   } catch (error) {
-    throw new Error(`${path}: ${error.message}`);
+    throw new Error(printable(`${path}: ${error.message}`));
   }
 }

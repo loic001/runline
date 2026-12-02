@@ -5,6 +5,6 @@ export { SECRET_SHAPES, SECRET_ADDRESS, SECRET_ALONE, CONTROL, UNSEEN, ODD_EDGE,
 export { MAX_FILE, parseYaml, toPlain } from './yaml.js';
 export { UNITS } from './units.js';
 export { MAX_WORDS, MAX_KEY, formatProblem, named, open } from './shape.js';
-export { WORK_FILE, WORK_SHAPES, WORK_DEFAULTS, readWork } from './work-file.js';
+export { WORK_FILE, WORK_SHAPES, WORK_DEFAULTS, readWork, sameFolder } from './work-file.js';
 export { describeWork, describeFleet, describePlan, describeProblems } from './report.js';
 export { projectName, yamlWord, workYaml, fleetYaml } from './init.js';

@@ -2,12 +2,12 @@
 // folder holds: its OpenSpec changes, its test scripts, an old runline.hosts.json.
 // It never writes over a file: each is created only when nothing has its name.
 
-import { lstat, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { FLEET_FILE, HOSTS_FILE, aloneHosts, readHosts } from '../hosts/config.js';
-import { readCapped } from '../hosts/read.js';
-import { WORK_FILE, WORK_SHAPES, fleetYaml, projectName, workYaml } from './core/index.js';
+import { FLEET_FILE, HOSTS_FILE, aloneHosts, readFleet, readHosts } from '../hosts/config.js';
+import { isRegular, readCapped, why } from '../hosts/read.js';
+import { WORK_FILE, WORK_SHAPES, fleetYaml, printable, projectName, readWork, sameFolder, shown, workYaml } from './core/index.js';
 
 export const INIT_HELP = `runline work init: write ${WORK_FILE} and ${FLEET_FILE}, every section commented.
 
@@ -20,34 +20,55 @@ It never writes over a file: one that is there is left as it is, and it says so.
 `;
 
 const CHANGE = new RegExp(WORK_SHAPES.change, 'u');
-const FOLDER = new RegExp(WORK_SHAPES.folder, 'u');
 const json = (path) => readCapped(path).then(JSON.parse).catch(() => null);
 const folders = (path) => readdir(path, { withFileTypes: true }).then((entries) => entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort(), () => []);
-const isFile = (path) => readFile(path).then(() => true, () => false);
 const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const script = (pack) => (pack !== null && typeof pack === 'object' && pack.scripts !== null && typeof pack.scripts === 'object' && typeof pack.scripts.test === 'string');
+
+// What init writes, the reader must take: each thing found is first written alone and read back.
+const SMALLEST = { project: 'atlas', changes: [], full: 'npm test', folders: [] };
+const taken = (found) => readWork(workYaml({ ...SMALLEST, ...found })).problems.length === 0;
+/** Names for a note: the plain ones by their name, the others counted. */
+function namesOf(names) {
+  const plain = names.map(shown).filter(Boolean);
+  const rest = names.length - plain.length;
+  return [...plain, ...(rest ? [`${plain.length ? 'and ' : ''}${rest} that ${rest === 1 ? 'is not a plain name' : 'are not plain names'}`] : [])].join(', ');
+}
 
 /** What the folder holds for a work file, and what to tell of it. */
 async function findWork(root) {
   const notes = [];
   const changes = [];
   for (const name of await folders(join(root, 'openspec/changes'))) {
-    if (name === 'archive' || !(await isFile(join(root, 'openspec/changes', name, 'tasks.md')))) continue;
-    if (CHANGE.test(name)) changes.push(name);
-    else notes.push(`openspec/changes/${name.replace(/[^\x21-\x7e]/g, '?').slice(0, 60)} is left out: its name is not lower case letters, digits and dashes.`);
+    // a change has a tasks.md: whether it is there is asked, the file is not read
+    if (name === 'archive' || !(await isRegular(join(root, 'openspec/changes', name, 'tasks.md')))) continue;
+    if (CHANGE.test(name) && taken({ changes: [name] })) changes.push(name);
+    else notes.push(`openspec/changes/${shown(name) ?? '(a folder)'} is left out: its name is not lower case letters, digits and dashes.`);
   }
   if (!changes.length) notes.push('No change with a tasks.md was found in openspec/changes: list them under run.');
   const pack = await json(join(root, 'package.json'));
-  const full = typeof pack?.scripts?.test === 'string' ? 'npm test' : null;
+  const full = script(pack) ? 'npm test' : null;
   if (!full) notes.push('No test script was found in package.json: write tests.full, the file is refused without it.');
-  const suites = [];
-  const spaces = Array.isArray(pack?.workspaces) ? pack.workspaces : Array.isArray(pack?.workspaces?.packages) ? pack.workspaces.packages : [];
-  for (const space of spaces.filter((s) => typeof s === 'string')) {
+  const listed = Array.isArray(pack?.workspaces) ? pack.workspaces : Array.isArray(pack?.workspaces?.packages) ? pack.workspaces.packages : [];
+  // one key a folder, however often and however it is written
+  const spaces = new Set();
+  for (const space of listed.filter((one) => typeof one === 'string' && one.length <= 512)) {
     const inside = space.endsWith('/*') ? (await folders(join(root, space.slice(0, -2)))).map((name) => `${space.slice(0, -2)}/${name}`) : [space];
-    for (const folder of inside) {
-      if (FOLDER.test(folder) && typeof (await json(join(root, folder, 'package.json')))?.scripts?.test === 'string') suites.push([folder, `npm test -w ${folder}`]);
-    }
+    for (const folder of inside) spaces.add(sameFolder(folder));
   }
-  return { project: projectName(pack?.name ?? basename(root)), changes, full, folders: suites, notes };
+  const suites = [];
+  const refused = [];
+  for (const folder of spaces) {
+    if (!script(await json(join(root, folder, 'package.json')))) continue;
+    const suite = [folder, `npm test -w ${folder}`];
+    if (taken({ folders: [suite] })) suites.push(suite);
+    else refused.push(folder);
+  }
+  if (refused.length) notes.push(`${many(refused.length, 'workspace')} ${refused.length === 1 ? 'is' : 'are'} left out: the reader would refuse ${refused.length === 1 ? 'it as a key' : 'them as keys'} of tests.folders (${namesOf(refused)}).`);
+  const named = typeof pack?.name === 'string' && pack.name !== '';
+  if (pack !== null && typeof pack === 'object' && 'name' in pack && !named) notes.unshift('The name in package.json is not a word: the name of the folder is taken.');
+  const project = projectName(named ? pack.name : basename(root));
+  return { project: taken({ project }) ? project : 'project', changes, full, folders: suites, notes };
 }
 
 /** The machines for a fleet file: those of an old runline.hosts.json, or this one. Throws with words. */
@@ -56,7 +77,7 @@ async function findFleet(root, hostname) {
   try {
     text = await readCapped(join(root, HOSTS_FILE));
   } catch (error) {
-    if (error.code === 'TOO_LONG') throw new Error('it is longer than 256 KB');
+    if (why(error)) throw new Error(why(error));
     if (error.code !== 'ENOENT') throw new Error(`it cannot be read (${error.code ?? 'unknown error'})`);
     const [here] = aloneHosts(hostname);
     return { machines: [here], said: `this machine alone, ${here.name}.`, notes: ['It has no slots: it is shown, and given no work until you write coordinator, accounts and slots.'] };
@@ -71,11 +92,16 @@ async function findFleet(root, hostname) {
   // machine when none is local: the page does that again, it is not written.
   const read = readHosts(raw, hostname);
   const listed = (Array.isArray(raw) ? raw : raw.machines).map((entry) => entry.name);
-  const machines = read.filter((machine) => listed.includes(machine.name));
+  const mine = read.filter((machine) => listed.includes(machine.name));
+  // a name the old reader took and the new one refuses (constructor) is left out, and said
+  const machines = mine.filter((machine) => readFleet(fleetYaml({ machines: [machine] })).problems.length === 0);
+  const refused = mine.filter((machine) => !machines.includes(machine)).map((machine) => machine.name);
+  if (!machines.length) throw new Error('none of its machines has a name the reader takes');
   return {
     machines,
     said: `${many(machines.length, 'machine')} converted from ${HOSTS_FILE} (${machines.map((machine) => machine.name).join(', ')}).`,
     notes: [
+      ...(refused.length ? [`${many(refused.length, 'machine')} ${refused.length === 1 ? 'is' : 'are'} left out: the reader would refuse ${refused.length === 1 ? 'its name' : 'their names'} (${namesOf(refused)}).`] : []),
       'None has slots: they are shown, and given no work until you write coordinator, accounts and slots.',
       ...machines.filter((machine) => !machine.local && machine.every !== 15).map((machine) => `${machine.name} was read every ${machine.every} seconds: fleet.yaml reads every machine every 15 seconds.`),
       `${HOSTS_FILE} is no longer read now that ${FLEET_FILE} is there: remove it when you are sure.`,
@@ -85,7 +111,11 @@ async function findFleet(root, hostname) {
 
 /** Creates the file, or tells that something has its name. Never writes over, never through a link. */
 async function create(root, file, text) {
-  await mkdir(join(root, '.runline'), { recursive: true });
+  try {
+    await mkdir(join(root, '.runline'), { recursive: true });
+  } catch (error) {
+    throw new Error(`.runline cannot be created in this folder (${error.code ?? 'unknown error'}): nothing was written.`);
+  }
   try {
     await writeFile(join(root, file), text, { flag: 'wx', mode: 0o644 });
     return true;
@@ -139,10 +169,10 @@ export async function init(args, { print, complain, cwd, hostname }) {
       fleet = await findFleet(root, hostname);
     } catch (error) {
       // Machines a person listed are not replaced by a guess.
-      if (await isFile(join(root, FLEET_FILE))) out.push(there(FLEET_FILE));
+      if (await lstat(join(root, FLEET_FILE)).then(() => true, () => false)) out.push(there(FLEET_FILE));
       else {
         code = 1;
-        await complain(`${FLEET_FILE} is not written: ${HOSTS_FILE} cannot be converted (${error.message}). Correct it or remove it, then run init again.\n`);
+        await complain(printable(`${FLEET_FILE} is not written: ${HOSTS_FILE} cannot be converted (${error.message}). Correct it or remove it, then run init again.`) + '\n');
       }
     }
     if (fleet && (await create(root, FLEET_FILE, fleetYaml(fleet)))) {
@@ -150,10 +180,10 @@ export async function init(args, { print, complain, cwd, hostname }) {
       out.push(`Wrote ${FLEET_FILE}: ${fleet.said}`, ...fleet.notes.map((note) => `  ${note}`));
     } else if (fleet) out.push(there(FLEET_FILE));
   } catch (error) {
-    await complain(`${error.message}\n`);
-    code = 1;
+    await complain(`${printable(error.message)}\n`);
+    return 1;
   }
   out.push(wrote ? 'Then: runline work check' : 'Nothing was written.');
-  await print(`${out.join('\n')}\n`);
+  await print(`${out.map(printable).join('\n')}\n`);
   return code;
 }

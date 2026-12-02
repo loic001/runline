@@ -1,6 +1,7 @@
 // `runline work check`: reads .runline/work.yaml and .runline/fleet.yaml of a folder,
 // prints every problem of both, or what was read and what would be done. It only reads.
 
+import { lstat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { git } from '../adapters/lib/run.js';
@@ -45,7 +46,8 @@ const GOES_OUT = `Note: ${FLEET_FILE} is tracked by git, and this repository has
 
 /** Reads both files of `root`. Gives, for each, `{ value, defaults, problems }`, the problems as lines. */
 export async function readBoth(root) {
-  const [work, fleet, old] = await Promise.all([textOf(root, WORK_FILE), textOf(root, FLEET_FILE), textOf(root, HOSTS_FILE)]);
+  // whether the old machines file is there is asked of its name: it is not opened
+  const [work, fleet, old] = await Promise.all([textOf(root, WORK_FILE), textOf(root, FLEET_FILE), lstat(join(root, HOSTS_FILE)).then(() => ({}), () => ({ missing: true }))]);
   const absent = (file, more) => `${file} does not exist: ${more ?? '`runline work init` writes it'}`;
   const one = (found, file, read, more) => {
     if (found.missing) return { value: null, defaults: [], problems: [absent(file, more)], found: false };

@@ -155,8 +155,9 @@ test('it starts no work and writes nothing: the folder is as it was, and all it 
   const src = join(import.meta.dirname, '../../src');
   const source = (file) => readFileSync(join(src, file), 'utf8');
   const imports = (file) => [...source(file).matchAll(/from '([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(imports('work/check.js').filter((name) => name.startsWith('node:')).sort(), ['node:path', 'node:util']);
-  assert.deepEqual(imports('hosts/read.js'), ['node:fs/promises']);
+  assert.deepEqual(imports('work/check.js').filter((name) => name.startsWith('node:')).sort(), ['node:fs/promises', 'node:path', 'node:util']);
+  assert.deepEqual(imports('hosts/read.js'), ['node:fs', 'node:fs/promises']);
+  assert.deepEqual([...source('work/check.js').matchAll(/import \{([^}]*)\} from 'node:fs\/promises'/g)].map((m) => m[1].trim()), ['lstat'], 'of the files, check asks only whether one is there');
   assert.deepEqual(imports('hosts/config.js').filter((name) => name.startsWith('node:')).sort(), ['node:fs/promises', 'node:path']);
   assert.doesNotMatch(source('work/check.js') + source('hosts/read.js'), /writeFile|mkdir|spawn|exec|unlink|rename|createServer|fetch\(/);
   // The one program it starts is git, asked two things that write nothing.
@@ -227,4 +228,15 @@ test('from the terminal', (t) => {
   const bad = spawnSync(process.execPath, [BIN, 'work', 'check', '--root', root], { encoding: 'utf8', timeout: 20_000 });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /fleet\.yaml:2 {2}project: a project is named in its own/);
+});
+
+test('a pipe in the place of one of the files does not hang check: it is said not to be a regular file', async (t) => {
+  for (const file of ['.runline/work.yaml', '.runline/fleet.yaml', 'runline.hosts.json']) {
+    const root = place(t, { work: file.endsWith('work.yaml') ? null : WORK['ok-smallest'], fleet: file.endsWith('fleet.yaml') || file.endsWith('json') ? null : FLEET['ok-smallest'] });
+    execFileSync('mkfifo', [join(root, file)]);
+    const got = await Promise.race([check(root), new Promise((_, reject) => setTimeout(() => reject(new Error(`${file}: check hangs`)), 3000).unref())]);
+    assert.equal(got.code, 1, file);
+    if (!file.endsWith('json')) assert.match(got.err, new RegExp(`^${file.replaceAll('.', '\\.')} is not a regular file: it is not read\n`, 'm'), file);
+    else assert.match(got.err, /fleet\.yaml does not exist: /, 'the old file is not opened to say that it is there');
+  }
 });

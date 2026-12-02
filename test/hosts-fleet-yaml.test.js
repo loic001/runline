@@ -247,3 +247,65 @@ test('the board starts on .runline/fleet.yaml and says nothing; on a refused one
   assert.equal(other.started, true);
   assert.equal(other.err, 'other.json is in the old format of the machines file: it is still read, and no work is placed from it.\n');
 });
+
+const within = (ms, promise, what) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`${what}: no answer after ${ms} ms`)), ms).unref())]);
+
+test('only a regular file is read as a config file: a pipe, a folder or bytes that are no text never hang or pass', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { readCapped } = await import('../src/hosts/read.js');
+  const dir = mkdtempSync(join(tmpdir(), 'runline-fleet-'));
+  mkdirSync(join(dir, '.runline'));
+  execFileSync('mkfifo', [join(dir, FLEET_FILE)]);
+  const piped = await within(3000, loadHosts({ root: dir, hostname: 'box' }), 'a pipe named fleet.yaml');
+  assert.deepEqual(piped.hosts, [{ name: 'box', local: true }]);
+  assert.match(piped.problems, /fleet\.yaml is not a regular file: it is not read\n/);
+  await assert.rejects(within(3000, readCapped(join(dir, FLEET_FILE)), 'readCapped'), { code: 'NOT_A_FILE' });
+
+  const old = mkdtempSync(join(tmpdir(), 'runline-fleet-'));
+  execFileSync('mkfifo', [join(old, HOSTS_FILE)]);
+  await assert.rejects(within(3000, loadHosts({ root: old, hostname: 'box' }), 'a pipe named runline.hosts.json'), /runline\.hosts\.json is not a regular file: it is not read/);
+  await assert.rejects(within(3000, loadHosts({ root: tmpdir(), file: join(old, HOSTS_FILE), hostname: 'box' }), '--hosts a pipe'), /is not a regular file/);
+
+  const folder = mkdtempSync(join(tmpdir(), 'runline-fleet-'));
+  mkdirSync(join(folder, FLEET_FILE), { recursive: true });
+  assert.match((await loadHosts({ root: folder, hostname: 'box' })).problems, /is not a regular file/);
+
+  // a link to a regular file is read, as before; a link to a pipe is not
+  const linked = mkdtempSync(join(tmpdir(), 'runline-fleet-'));
+  mkdirSync(join(linked, '.runline'));
+  writeFileSync(join(linked, 'real.yaml'), fixture('ok-smallest').text);
+  const { symlinkSync, rmSync } = await import('node:fs');
+  symlinkSync(join(linked, 'real.yaml'), join(linked, FLEET_FILE));
+  assert.deepEqual((await loadHosts({ root: linked, hostname: 'box' })).hosts, [{ name: 'laptop', local: true }]);
+  rmSync(join(linked, FLEET_FILE));
+  symlinkSync(join(dir, FLEET_FILE), join(linked, FLEET_FILE));
+  assert.match((await within(3000, loadHosts({ root: linked, hostname: 'box' }), 'a link to a pipe')).problems, /is not a regular file/);
+
+  // bytes that are not UTF-8
+  const bytes = mkdtempSync(join(tmpdir(), 'runline-fleet-'));
+  mkdirSync(join(bytes, '.runline'));
+  writeFileSync(join(bytes, FLEET_FILE), Buffer.concat([Buffer.from('version: 1\nmachines: { laptop: { local: true } } # '), Buffer.from([0xff, 0xfe, 0xc3, 0x28]), Buffer.from('\n')]));
+  assert.match((await loadHosts({ root: bytes, hostname: 'box' })).problems, /fleet\.yaml is not valid UTF-8: it is not read\n/);
+  writeFileSync(join(bytes, HOSTS_FILE), Buffer.from([0x5b, 0xff, 0x5d]));
+  await assert.rejects(loadHosts({ root: tmpdir(), file: join(bytes, HOSTS_FILE), hostname: 'box' }), /is not valid UTF-8: it is not read/);
+});
+
+test('no path printed for the machines files carries a control character or one that is not seen', async () => {
+  const top = mkdtempSync(join(tmpdir(), 'runline-fleet-'));
+  const dir = join(top, 'odd\x1b[2J\x07\u202edir');
+  mkdirSync(join(dir, '.runline'), { recursive: true });
+  const clean = (text) => assert.doesNotMatch(text, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
+  writeFileSync(join(dir, FLEET_FILE), fixture('no-key-misspelled-machine').text);
+  const refused = await loadHosts({ root: dir, hostname: 'box' });
+  clean(refused.problems);
+  assert.match(refused.problems, /odd\?\[2J\?\?dir\/\.runline\/fleet\.yaml:5 {2}machines\.laptop\.slot/);
+  writeFileSync(join(dir, 'other.json'), JSON.stringify(OLD));
+  clean((await loadHosts({ root: dir, file: join(dir, 'other.json'), hostname: 'box' })).old);
+  for (const [name, text] of [['bad.json', '[{'], ['odd.json', '[{ "name": "a b" }]'], ['none.json', null]]) {
+    if (text !== null) writeFileSync(join(dir, name), text);
+    await assert.rejects(loadHosts({ root: dir, file: join(dir, name), hostname: 'box' }), (error) => {
+      clean(error.message);
+      return true;
+    });
+  }
+});
