@@ -1,0 +1,350 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": ".runline/work.yaml",
+  "description": "What runline work builds in a project, and under which rules. In the repository of the project. Only version, project, integration, run and tests.full are required. `runline work check` reads it the same way, and also checks what a schema cannot say: version comes first, a change is listed once, waits and owners name changes that run lists.",
+  "type": "object",
+  "required": [
+    "version",
+    "project",
+    "integration",
+    "run",
+    "tests"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "The version of this file: 1. It comes first.",
+      "const": 1
+    },
+    "project": {
+      "$ref": "#/$defs/project"
+    },
+    "integration": {
+      "$ref": "#/$defs/branch"
+    },
+    "run": {
+      "description": "What to build, in order: the OpenSpec changes, each by the name of its folder in openspec/changes.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/change"
+          },
+          {
+            "type": "object",
+            "required": [
+              "change"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "$ref": "#/$defs/change"
+              },
+              "waits": {
+                "description": "Tasks of this change that start after a task of another: { \"4.2\": billing 2.4 }.",
+                "type": "object",
+                "propertyNames": {
+                  "description": "The number of a task of this change, as 4.2.",
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/words"
+                    }
+                  ],
+                  "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}$"
+                },
+                "additionalProperties": {
+                  "description": "A change and a task, as billing 2.4.",
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/words"
+                    }
+                  ],
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,63} [0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}$"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "people": {
+      "description": "A task that names one of them waits for a person, and is left out of the queue.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/person"
+      }
+    },
+    "tests": {
+      "description": "How the work is checked.",
+      "type": "object",
+      "required": [
+        "full"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "full": {
+          "$ref": "#/$defs/command",
+          "description": "The command of the whole suite, as npm test."
+        },
+        "folders": {
+          "description": "The suite of one folder: packages/db: npm test -w db.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/folder"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/command"
+          }
+        }
+      }
+    },
+    "owners": {
+      "description": "Who touches what, so two agents never work in the same folders: by change, then by group of tasks, the folders that group may change.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/change"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "description": "The number of a group of tasks, as 2.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/words"
+            }
+          ],
+          "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,3})?$"
+        },
+        "additionalProperties": {
+          "description": "The folders this group may change.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/folder"
+          }
+        }
+      }
+    },
+    "numbered": {
+      "description": "What is numbered in order, as migrations, reserved per agent.",
+      "type": "object",
+      "propertyNames": {
+        "description": "A name of letters, digits and dashes, as migrations.",
+        "allOf": [
+          {
+            "$ref": "#/$defs/words"
+          }
+        ],
+        "pattern": "^[a-z][A-Za-z0-9-]{0,31}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "folder",
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "$ref": "#/$defs/folder",
+            "description": "The folder that holds the numbered files."
+          },
+          "name": {
+            "description": "The name of its files with NN where the number goes, as \"NNNN_*.sql\".",
+            "allOf": [
+              {
+                "$ref": "#/$defs/words"
+              }
+            ],
+            "pattern": "^[A-MO-Za-z0-9._*-]*N{2,}[A-MO-Za-z0-9._*-]*$"
+          }
+        }
+      }
+    },
+    "agents": {
+      "description": "What agents are told, how long an attempt may last, how many a task gets.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "description": "A file of the project, given word for word to every agent.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/words"
+            }
+          ],
+          "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*$"
+        },
+        "timeLimit": {
+          "description": "How long one attempt may last: a time with its unit, as 90m or 2h (m for minutes, h for hours). By default 2h.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/words"
+            }
+          ],
+          "pattern": "^[1-9][0-9]{0,3}[mh]$"
+        },
+        "attempts": {
+          "description": "How many attempts a task gets before it stops: 1 to 10. By default 3.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        }
+      }
+    },
+    "guard": {
+      "description": "What is enforced by the runner and the merge, not only said.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "removeEnv": {
+          "description": "Names taken out of the environment of agents. Names only, never a value.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/env"
+          }
+        },
+        "blockHosts": {
+          "description": "Hosts that agents and tests cannot reach.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/host"
+          }
+        },
+        "protect": {
+          "description": "Files and folders an agent cannot change. By default .runline/.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/glob"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "words": {
+      "description": "Words, never a secret: a value with the shape of a key, a token or a password is refused. Name the environment variable or the file that holds it.",
+      "type": "string",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "-----BEGIN [A-Z0-9 ]*PRIVATE KEY"
+          },
+          {
+            "pattern": "\\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)[-_][A-Za-z0-9_-]{8,}"
+          },
+          {
+            "pattern": "\\bsk-[A-Za-z0-9_-]{20,}"
+          },
+          {
+            "pattern": "\\b(?:gh[oprsu]_|github_pat_|glpat-|npm_|hf_|whsec_|shp(?:at|ss|ca|pa)_|dop_v1_|SG\\.|ya29\\.)[A-Za-z0-9_.-]{8,}"
+          },
+          {
+            "pattern": "\\bxox[a-z]-[A-Za-z0-9-]{8,}"
+          },
+          {
+            "pattern": "\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b"
+          },
+          {
+            "pattern": "\\bAIza[A-Za-z0-9_-]{20,}"
+          },
+          {
+            "pattern": "\\beyJ[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,}"
+          },
+          {
+            "pattern": "[a-z][a-z0-9+.-]*://[^\\s:@/]*:[^\\s@/]+@"
+          },
+          {
+            "pattern": "(?:[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Ss][Ss][Ww](?:[Oo][Rr])?[Dd]|[Kk][Ee][Yy])[A-Za-z0-9_]*=[^\\s$]"
+          },
+          {
+            "pattern": "\\b[0-9a-fA-F]{32,}\\b"
+          },
+          {
+            "pattern": "(?=[A-Za-z0-9+_=-]*[0-9])(?=[A-Za-z0-9+_=-]*[a-z])(?=[A-Za-z0-9+_=-]*[A-Z])[A-Za-z0-9+_=-]{40,}"
+          }
+        ]
+      }
+    },
+    "project": {
+      "description": "The name of the project: lower case letters, digits and dashes, 24 at most.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^[a-z][a-z0-9-]{0,23}$"
+    },
+    "branch": {
+      "description": "The branch finished work is merged into, as integ/main.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^(?!.*(?:\\.\\.|//))[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,98}[A-Za-z0-9_-])?$"
+    },
+    "change": {
+      "description": "The name of a change, as its folder in openspec/changes.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "person": {
+      "description": "A name.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^\\S(?:[^\\n\\r]{0,38}\\S)?$"
+    },
+    "command": {
+      "description": "A command on one line.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^\\S(?:[^\\n\\r]{0,498}\\S)?$"
+    },
+    "folder": {
+      "description": "A folder of the project: a path from its root, without ..",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*/?$"
+    },
+    "env": {
+      "description": "The name of an environment variable, as CLOUD_TOKEN or PAYMENT_*.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,99}\\*?$"
+    },
+    "host": {
+      "description": "The name of a host, as api.payments.example, without https:// or a path.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+    },
+    "glob": {
+      "description": "A file or a folder of the project, as openspec/config.yaml or .runline/.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._@+*-]+(?:/[A-Za-z0-9._@+*-]+)*/?$"
+    }
+  }
+}

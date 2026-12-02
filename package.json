@@ -16,6 +16,6 @@
     "./demo": "./src/demo/index.js",
     "./hosts": "./src/hosts/index.js"
   },
-  "files": ["bin", "src"],
+  "files": ["bin", "src", "schemas"],
   "scripts": { "test": "node --test \"test/**/*.test.js\"" }
 }

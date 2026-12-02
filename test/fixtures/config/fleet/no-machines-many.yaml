@@ -1,0 +1,35 @@
+version: 1
+machines:   #! machines | lists 33 machines, 32 at most
+  m1: { ssh: m1, root: /srv/atlas }
+  m2: { ssh: m2, root: /srv/atlas }
+  m3: { ssh: m3, root: /srv/atlas }
+  m4: { ssh: m4, root: /srv/atlas }
+  m5: { ssh: m5, root: /srv/atlas }
+  m6: { ssh: m6, root: /srv/atlas }
+  m7: { ssh: m7, root: /srv/atlas }
+  m8: { ssh: m8, root: /srv/atlas }
+  m9: { ssh: m9, root: /srv/atlas }
+  m10: { ssh: m10, root: /srv/atlas }
+  m11: { ssh: m11, root: /srv/atlas }
+  m12: { ssh: m12, root: /srv/atlas }
+  m13: { ssh: m13, root: /srv/atlas }
+  m14: { ssh: m14, root: /srv/atlas }
+  m15: { ssh: m15, root: /srv/atlas }
+  m16: { ssh: m16, root: /srv/atlas }
+  m17: { ssh: m17, root: /srv/atlas }
+  m18: { ssh: m18, root: /srv/atlas }
+  m19: { ssh: m19, root: /srv/atlas }
+  m20: { ssh: m20, root: /srv/atlas }
+  m21: { ssh: m21, root: /srv/atlas }
+  m22: { ssh: m22, root: /srv/atlas }
+  m23: { ssh: m23, root: /srv/atlas }
+  m24: { ssh: m24, root: /srv/atlas }
+  m25: { ssh: m25, root: /srv/atlas }
+  m26: { ssh: m26, root: /srv/atlas }
+  m27: { ssh: m27, root: /srv/atlas }
+  m28: { ssh: m28, root: /srv/atlas }
+  m29: { ssh: m29, root: /srv/atlas }
+  m30: { ssh: m30, root: /srv/atlas }
+  m31: { ssh: m31, root: /srv/atlas }
+  m32: { ssh: m32, root: /srv/atlas }
+  m33: { ssh: m33, root: /srv/atlas }

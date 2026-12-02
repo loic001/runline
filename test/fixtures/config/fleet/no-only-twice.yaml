@@ -1,0 +1,4 @@
+version: 1
+accounts: { main: subscription }
+machines:
+  laptop: { local: true, account: main, slots: 2, only: [awake, awake] }   #! machines.laptop.only[2] | is written twice

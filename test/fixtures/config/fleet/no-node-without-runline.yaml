@@ -1,0 +1,6 @@
+version: 1
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/atlas
+    node: /opt/node/bin/node   #! machines.alpha.runline | is missing: node goes with runline

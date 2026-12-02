@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": ".runline/fleet.yaml",
+  "description": "Where work may run: the coordinator, the accounts as labels, the machines. In the folder runline runs in. It names no project, so one fleet serves many. `runline work check` reads it the same way, and also checks what a schema cannot say: version comes first, the coordinator and the account of a machine are named in the file, one machine at most is local.",
+  "type": "object",
+  "required": [
+    "version",
+    "machines"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "The version of this file: 1. It comes first.",
+      "const": 1
+    },
+    "coordinator": {
+      "$ref": "#/$defs/name",
+      "description": "The machine that holds the queue. Without one, machines are shown and no work is placed."
+    },
+    "accounts": {
+      "description": "The accounts of the agents, as labels. Logins stay on each machine.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/account"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/kind"
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "$ref": "#/$defs/kind"
+              },
+              "monthlyCap": {
+                "description": "What an api-key may spend in a month: an amount with its currency, as 400 USD.",
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/words"
+                  }
+                ],
+                "pattern": "^[1-9][0-9]{0,6} USD$"
+              }
+            },
+            "not": {
+              "required": [
+                "monthlyCap"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "subscription"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "machines": {
+      "description": "The machines, by name: a to z, digits and single dashes, 16 characters at most.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/machine"
+      }
+    }
+  },
+  "$defs": {
+    "words": {
+      "description": "Words, never a secret: a value with the shape of a key, a token or a password is refused. Name the environment variable or the file that holds it.",
+      "type": "string",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "-----BEGIN [A-Z0-9 ]*PRIVATE KEY"
+          },
+          {
+            "pattern": "\\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)[-_][A-Za-z0-9_-]{8,}"
+          },
+          {
+            "pattern": "\\bsk-[A-Za-z0-9_-]{20,}"
+          },
+          {
+            "pattern": "\\b(?:gh[oprsu]_|github_pat_|glpat-|npm_|hf_|whsec_|shp(?:at|ss|ca|pa)_|dop_v1_|SG\\.|ya29\\.)[A-Za-z0-9_.-]{8,}"
+          },
+          {
+            "pattern": "\\bxox[a-z]-[A-Za-z0-9-]{8,}"
+          },
+          {
+            "pattern": "\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b"
+          },
+          {
+            "pattern": "\\bAIza[A-Za-z0-9_-]{20,}"
+          },
+          {
+            "pattern": "\\beyJ[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,}"
+          },
+          {
+            "pattern": "[a-z][a-z0-9+.-]*://[^\\s:@/]*:[^\\s@/]+@"
+          },
+          {
+            "pattern": "(?:[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Ss][Ss][Ww](?:[Oo][Rr])?[Dd]|[Kk][Ee][Yy])[A-Za-z0-9_]*=[^\\s$]"
+          },
+          {
+            "pattern": "\\b[0-9a-fA-F]{32,}\\b"
+          },
+          {
+            "pattern": "(?=[A-Za-z0-9+_=-]*[0-9])(?=[A-Za-z0-9+_=-]*[a-z])(?=[A-Za-z0-9+_=-]*[A-Z])[A-Za-z0-9+_=-]{40,}"
+          }
+        ]
+      }
+    },
+    "name": {
+      "description": "The name of a machine: a to z, digits and single dashes, 16 characters at most, beginning with a letter.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^(?!.*--)[a-z][a-z0-9-]{0,15}$"
+    },
+    "account": {
+      "description": "The label of an account: lower case letters, digits and dashes, 24 at most. Never a login.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^[a-z][a-z0-9-]{0,23}$"
+    },
+    "kind": {
+      "description": "subscription, or api-key.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "enum": [
+        "subscription",
+        "api-key"
+      ]
+    },
+    "only": {
+      "description": "When the machine may work. Without it, whenever it answers.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/words"
+          }
+        ],
+        "enum": [
+          "on-power",
+          "awake"
+        ]
+      }
+    },
+    "machine": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "local": {
+          "description": "true for the machine runline runs on. One at most.",
+          "type": "boolean"
+        },
+        "ssh": {
+          "description": "How to reach the machine: user@host, or a host of ~/.ssh/config. No space, quote or shell character.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/words"
+            }
+          ],
+          "pattern": "^(?:[A-Za-z0-9._][A-Za-z0-9._-]{0,63}@)?(?:[A-Za-z0-9][A-Za-z0-9._-]{0,252}|\\[[0-9A-Fa-f:.]{2,45}\\])$"
+        },
+        "root": {
+          "description": "The folder of the project there: an absolute path of letters, digits, dots, dashes and slashes.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/words"
+            }
+          ],
+          "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))\\/[A-Za-z0-9._/-]{0,500}$"
+        },
+        "runline": {
+          "description": "The absolute path of bin/runline.js there. Without it, the runline command of that machine.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/words"
+            }
+          ],
+          "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))\\/[A-Za-z0-9._/-]{0,500}$"
+        },
+        "node": {
+          "description": "node, or an absolute path to it. It goes with runline.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/words"
+            }
+          ],
+          "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))(?:node|\\/[A-Za-z0-9._/-]{0,500})$"
+        },
+        "account": {
+          "$ref": "#/$defs/account",
+          "description": "The label of the account its agents use, one of accounts."
+        },
+        "slots": {
+          "description": "How many agents at once: 0 to 256. Without slots, or with 0, the machine is shown and never given work.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256
+        },
+        "limits": {
+          "description": "Beyond them the machine takes nothing.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "load": {
+              "description": "The load above which it takes nothing, as 28.",
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1024
+            },
+            "freeMemory": {
+              "description": "The free memory under which it takes nothing: a size with its unit, as 512MB or 16GB.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/words"
+                }
+              ],
+              "pattern": "^[1-9][0-9]{0,5}(?:MB|GB)$"
+            },
+            "freeDisk": {
+              "description": "The free disk under which it takes nothing: a share with its sign, as 20%.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/words"
+                }
+              ],
+              "pattern": "^[1-9][0-9]?%$"
+            }
+          }
+        },
+        "only": {
+          "$ref": "#/$defs/only"
+        }
+      },
+      "dependentRequired": {
+        "slots": [
+          "account"
+        ],
+        "node": [
+          "runline"
+        ]
+      },
+      "oneOf": [
+        {
+          "required": [
+            "local"
+          ],
+          "properties": {
+            "local": {
+              "const": true
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "ssh"
+                ]
+              },
+              {
+                "required": [
+                  "root"
+                ]
+              },
+              {
+                "required": [
+                  "runline"
+                ]
+              },
+              {
+                "required": [
+                  "node"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "ssh",
+            "root"
+          ],
+          "properties": {
+            "local": {
+              "const": false
+            }
+          }
+        }
+      ]
+    }
+  }
+}

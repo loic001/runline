@@ -1,0 +1,5 @@
+version: 1
+accounts:
+  main: { kind: subscription, monthlyCap: 400 USD }   #! accounts.main.monthlyCap | goes with kind: api-key
+machines:
+  laptop: { local: true }
