@@ -108,7 +108,7 @@ run: [billing, search]         # OpenSpec changes, in this order
 tests: { full: npm test }
 ```
 
-`.runline/fleet.yaml`, in the folder runline runs in, says where work may run. It names no project, so one fleet serves many. It replaces `runline.hosts.json`, which is still read when there is no `fleet.yaml`, as the old format: the terminal says so, and no work is placed from it.
+`.runline/fleet.yaml`, in the folder runline runs in, says where work may run. It names no project, so one fleet serves many. It replaces `runline.hosts.json`, which is still read when there is no `fleet.yaml`, as the old format: the terminal says so, and no work is placed from it. A `fleet.yaml` that is refused does not stop the page: it shows this machine alone, the terminal prints every problem, and the old file is never read in its place. The file holds the addresses of your machines: think before you commit it.
 
 ```yaml
 # .runline/fleet.yaml
@@ -139,7 +139,7 @@ runline work init    write both files, every section commented, from what the fo
 runline work check   read both, print every problem with its file, line and key, or what was read
 ```
 
-An unknown key is refused with the nearest known one (`did you mean blockHosts?`), a number without its unit with the units it takes (`2h`, `16GB`, `20%`, `400 USD`), a value with the shape of a secret without printing it. `schemas/work.schema.json` and `schemas/fleet.schema.json` let an editor complete and underline while you type.
+An unknown key is refused with the nearest known one (`did you mean blockHosts?`), a number without its unit with the units it takes (`2h`, `16GB`, `20%`, `400 USD`), a value with the shape of a known key without printing it (best effort: `docs/work.md` says what it does not catch). `schemas/work.schema.json` and `schemas/fleet.schema.json` let an editor complete and underline while you type.
 
 ## States
 

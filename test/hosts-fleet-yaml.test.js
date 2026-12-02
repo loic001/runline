@@ -237,7 +237,7 @@ test('the board starts on runline.hosts.json as before, and the terminal says it
   assert.equal(got.err, `${OLD_FORMAT}\n`);
 });
 
-test('the board starts on .runline/fleet.yaml and says nothing; a refused one stops it with its problems', async (t) => {
+test('the board starts on .runline/fleet.yaml and says nothing; on a refused one it starts too, with this machine alone and the problems said', async (t) => {
   const good = await board(t, { [FLEET_FILE]: fixture('ok-smallest').text });
   assert.deepEqual([good.started, good.err], [true, '']);
   const bad = await board(t, { [FLEET_FILE]: fixture('no-key-misspelled-machine').text, [HOSTS_FILE]: '[{ "name": "laptop", "local": true }]' });

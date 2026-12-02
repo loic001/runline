@@ -65,16 +65,16 @@ guard:                          # enforced by the runner and the merge, not only
 | --- | --- | --- |
 | `version` | `1`, and it comes first | refused |
 | `project` | a name of lower case letters, digits and dashes, 24 at most | refused |
-| `integration` | the branch finished work is merged into | refused |
-| `run` | a list of changes, each the name of its folder in `openspec/changes`, in the order to build them. An item is a name, or `change` with `waits`: tasks of that change that start after a task of another, `"4.2": billing 2.4` | refused. An empty list is read: nothing is queued |
+| `integration` | the branch finished work is merged into: a name git takes, so not `HEAD`, no part that begins with a dot or a dash, no `.lock` at the end | refused |
+| `run` | a list of changes, each the name of its folder in `openspec/changes`, in the order to build them. An item is a name, or `change` with `waits`: tasks of that change that start after a task of another, `"4.2": billing 2.4`. The other change may be listed later. No task waits for itself, or in a circle, counting that a task comes after the ones before it in its change | refused. An empty list is read: nothing is queued |
 | `people` | a list of names. A task that names one of them waits for a person | nobody: no task waits for a person by name |
 | `tests` | `full`, the command of the whole suite, on one line; `folders`, the suite of one folder | `full` is required; without `folders` only the full suite is known |
-| `owners` | by change, then by group of tasks, the folders that group may change | no folder is owned |
+| `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, written once in a group | no folder is owned |
 | `numbered` | by name, a `folder` and the `name` of its files, with `NN` where the number goes | nothing is numbered |
 | `agents` | `rules`, a file of the project given word for word to every agent; `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10 | no rules, `2h`, `3` |
-| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change | nothing removed, no host blocked, `.runline/` protected |
+| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change | nothing removed, no host blocked, `.runline/` protected. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
 
-Folders and files are paths from the root of the project, never absolute, never with `..`. A change that `waits` or `owners` name must be listed in `run`, and a change is listed once.
+Folders and files are paths from the root of the project, never absolute, never with `..`, never beginning with a dash. A change that `waits` or `owners` name must be listed in `run`, and a change is listed once. `attempts` is a whole number, written without a decimal point.
 
 ## The fleet: `.runline/fleet.yaml`
 
@@ -105,7 +105,7 @@ machines:
 | Key | Takes | Without it |
 | --- | --- | --- |
 | `version` | `1`, and it comes first | refused |
-| `coordinator` | the name of the machine that holds the queue, one of `machines` | no work is placed; the machines are shown |
+| `coordinator` | the name of the machine that holds the queue, one of `machines`; it may have no slots | no work is placed; the machines are shown |
 | `accounts` | by label, `subscription` or `api-key`; or `kind` with `monthlyCap`, what an api-key may spend in a month. A label, never a login | no machine can be given work |
 | `machines` | by name (a to z, digits, single dashes, 16 at most), 1 to 32 of them | refused |
 
@@ -118,14 +118,16 @@ For each machine:
 | `root` | the folder of the project there, an absolute path | required, unless local |
 | `runline` | the absolute path of `bin/runline.js` there | the `runline` command of that machine |
 | `node` | `node`, or an absolute path to it; it goes with `runline` | `node` |
-| `account` | the label of the account its agents use, one of `accounts` | required with `slots` |
-| `slots` | how many agents at once, 0 to 256 | the machine is shown on the page and never given work. So is one with `0` |
+| `account` | the label of the account its agents use, one of `accounts` | required with `slots` above 0 |
+| `slots` | how many agents at once, 0 to 256, written without a decimal point | the machine is shown on the page and never given work. So is one with `0`, which needs no account |
 | `limits` | `load`, a number; `freeMemory`, with its unit; `freeDisk`, a share. Beyond them it takes nothing | none written |
 | `only` | `on-power`, `awake`: when it may work | whenever it answers |
 
-`ssh`, `root`, `runline` and `node` end in a command that the other machine reads with its shell. They take letters, digits, dots, dashes, slashes and `@` only: a space, a quote, a `;` or a `$` is refused before anything starts, exactly as in the older `runline.hosts.json`. Without a `local` machine, the one runline runs on is added under its hostname, shown only.
+`ssh`, `root`, `runline` and `node` end in a command that the other machine reads with its shell. They take letters, digits, dots, dashes, slashes and `@` only: a space, a quote, a `;` or a `$` is refused before anything starts, exactly as in the older `runline.hosts.json`. Without a `local` machine, the one runline runs on is added under its hostname, or as `here` when a machine of the file has that name, shown only.
 
-The page reads the machines from this file, as it read them from `runline.hosts.json`. A refused `fleet.yaml` stops runline with every problem, and the older file beside it is not read instead.
+The page reads the machines from this file, as it read them from `runline.hosts.json`. A refused or empty `fleet.yaml` does not stop the page: it shows the machine it runs on alone, and the terminal prints every problem. No work is placed and `runline work` stops until the file is read, and the older file beside it is never read in its place.
+
+The file holds the addresses of your machines. `runline work init` says so in its first line, and `runline work check` warns when git tracks the file in a repository that has a remote.
 
 ## Units are written
 
@@ -142,7 +144,7 @@ A bare number where a unit goes is refused, and the message names the units.
 
 ## Strict reading
 
-An unknown version, section or key, a value without its unit, a value with the shape of a secret, and YAML that is not read are all refused. Each problem comes with the file, the line, the key and, for a key that is not known, the nearest known one. Every problem of both files is given at once. A value is never printed: it may be the secret.
+An unknown version, section or key, a value without its unit, a value with the shape of a secret, a control character, and YAML that is not read are all refused. Each problem comes with the file, the line, the key and, for a key that is not known, the nearest known one. Every problem of both files is given at once. A problem never holds a value, nor any part of a line: it names the file, the line and the key, and a key is named only when it is a plain name. A file is read up to 256 KB, a line up to 1024 characters, a value up to 512.
 
 ```yaml
 # .runline/work.yaml, refused
@@ -184,7 +186,11 @@ machines:
 .runline/fleet.yaml:10  machines.alpha.slot: runline does not know this key, did you mean slots?
 ```
 
-What has the shape of a secret: known key formats (`sk-...`, `ghp_...`, `AKIA...`, a JWT), a private key, a password in an address, `NAME=value` where the name says secret, token, password or key, 32 hexadecimal characters, 40 random characters with digits and both cases. It reads shapes, not meaning: `TOKEN=$CI_TOKEN` in a test command is a name and is read; a short password that looks like a word is not seen.
+What has the shape of a secret, anywhere in a value: a known key format (the prefixes of providers, as `sk-...`, `ghp_...`, `AKIA...`; a signed token in three parts; a private key), and credentials in an address (`https://user:password@host`) or in an `Authorization:` header. And one thing more, only when it is the whole value of a field that is not a command: a long random token, 32 characters or more with digits and both cases.
+
+Test commands (`tests.full`, `tests.folders`) are checked for the known formats only, so `TOKEN="$CI_TOKEN" npm test`, `KEYCLOAK_URL=... npm test`, `pytest --keyspace=test` and `docker run img@sha256:...` are read. A commit id and a digest are not secrets. A `$NAME` is a name, not a value.
+
+This is best effort: it reads shapes, not meaning. It does not catch a password given by its place (`curl -u user:pass`, `--password x`, `PASSWORD=hunter2 npm test`), nor a key of a format it does not know written in a command. Do not rely on it to keep a secret out of the file.
 
 A refused project file stops that project only. A refused fleet file stops all placement.
 
@@ -194,10 +200,15 @@ The files are read by a small reader of runline's own, with no dependency. It re
 
 - anchors, aliases, merge keys and tags (`&name`, `*name`, `<<`, `!tag`);
 - text over several lines (`|`, `>`, or words that go on below their key);
-- a second document (`---` after the first), and directives;
+- a second document (a second `---`), and directives;
+- complex keys (`? key`), a key that begins with one of `? , [ ] { } & * ! | > % @`, and a bracket or a brace inside unquoted words of a one-line list or map;
+- control characters, and line breaks that are not line feeds (a lone carriage return, U+0085, U+2028, U+2029): the file is then not read at all;
+- keys named `__proto__`, `constructor` or `prototype`;
 - tabs;
 - a key written twice;
-- what two readers of YAML would read differently: `yes`, `no`, `on`, `off`, `True`, and numbers written `0015`, `0x1F`, `1e5`, `1_000`, `.5`, `1:30`. Quote them when they are words: `"0015"`.
+- what two readers of YAML would read differently: `yes`, `no`, `on`, `off`, `True`, numbers written `0015`, `0x1F`, `0b101`, `1e5`, `1_000`, `.5`, `1:30`, and dates written `2026-12-02`. Quote them when they are words: `"0015"`.
+
+In double quotes, `\\`, `\"`, `\n`, `\t`, `\xNN` and `\uNNNN` are read.
 
 ```yaml
 # .runline/work.yaml, refused
@@ -220,7 +231,7 @@ people: [Ada, yes]
 
 ## `runline work check`
 
-Reads both files of the folder (or of `--root <folder>`), and starts nothing. With problems, it prints every one of both files and ends with 1. With two valid files it prints what was read, the defaults applied and what would be done, and ends with 0:
+Reads both files of the folder (or of `--root <folder>`), and starts no work: all it runs is `git`, asked whether the fleet file is tracked and whether the repository has a remote. With problems, it prints every one of both files and ends with 1. With two valid files it prints what was read, the defaults applied and what would be done, and ends with 0:
 
 ```text
 $ runline work check
@@ -271,7 +282,7 @@ Writes both files in the folder (or in `--root <folder>`), every section with a 
 - `npm test` when `package.json` has a test script, and the suite of each workspace that has one;
 - the machines of an older `runline.hosts.json`, converted, or else the machine it runs on. None has slots: they are shown, and given no work until you write `coordinator`, `accounts` and `slots`.
 
-It never writes over a file. One that is there is left as it is, and init says so; run twice, it writes nothing. It says what is left to write: `integration` is set to `integ/main`, and a folder without a test script gets an empty `tests.full`, which `check` refuses until it is written. An old machines file that cannot be read is not converted, and `fleet.yaml` is then not written.
+It never writes over a file. One that is there is left as it is, and init says so; run twice, it writes nothing. It writes through no link, and in no folder that is not there. Every word it writes is one the reader reads back as itself: a project named `yes`, a change named `0015` or a workspace named `@scope/pkg` is written in quotes. It says what is left to write: `integration` is set to `integ/main`, and a folder without a test script gets an empty `tests.full`, which `check` refuses until it is written. An old machines file that cannot be read is not converted, and `fleet.yaml` is then not written.
 
 ## In the editor
 
@@ -281,11 +292,11 @@ It never writes over a file. One that is there is left as it is, and init says s
 # yaml-language-server: $schema=../../runline/schemas/work.schema.json
 ```
 
-The readers and the schemas are tested against the same fixtures, and against each valid fixture changed in one place at a time (`test/work/schemas.test.js`). A schema cannot say a rule between two places of a file: that `version` comes first, that a change is listed once, that `waits`, `owners`, `coordinator` and `account` name something the file lists, that one machine at most is local. Only `runline work check` tells those.
+The readers and the schemas are tested against the same fixtures, and against each valid fixture changed in one place at a time (`test/work/schemas.test.js`). A schema cannot say a rule between two places of a file, nor how a number is written: that `version` comes first, that a whole number has no decimal point (`3.0`), that a change is listed once, that `waits`, `owners`, `coordinator` and `account` name something the file lists, that no task waits in a circle, that a folder is owned once in a group, that one machine at most is local. Only `runline work check` tells those.
 
 ## The older `runline.hosts.json`
 
-It is still read, exactly as before, when there is no `.runline/fleet.yaml`, and with `--hosts <file>`. The terminal then says that it is the old format. No work is placed from it. `runline work init` converts it; `every` is not carried over: a fleet reads every machine every 15 seconds.
+It is still read, exactly as before, when there is no `.runline/fleet.yaml`, and with `--hosts <file>`. The terminal then says that it is the old format, naming the file. No work is placed from it. `runline work init` converts it; `every` is not carried over: a fleet reads every machine every 15 seconds.
 
 ## Not built yet
 

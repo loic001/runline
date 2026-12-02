@@ -92,7 +92,7 @@ test('the docs and what is new in the README name an invented project and fleet 
   for (const [name, text] of [['docs/work.md', DOCS], ['README.md, the two work files', section]]) {
     const all = (pattern) => [...new Set(text.match(pattern) ?? [])].sort();
     assert.deepEqual(all(/\b\d+\.\d+\.\d+\.\d+\b/g).filter((ip) => !/^10\.0\.0\.\d+$/.test(ip)), [], name);
-    assert.deepEqual(all(/[\w.-]+@[\w.-]+/g).filter((login) => !/^dev@10\.0\.0\.\d+$/.test(login) && login !== 'user@host'), [], name);
+    assert.deepEqual(all(/[\w.-]+@[\w.-]+/g).filter((login) => !/^dev@10\.0\.0\.\d+$/.test(login) && !['user@host', 'password@host', 'img@sha256'].includes(login)), [], name);
     assert.deepEqual(all(/\b[\w-]+(?:\.[\w-]+)*\.(?:com|io|net|org|dev|fr|ch)\b/g), [], name);
     assert.deepEqual(all(/\/(?:home|Users)\/[\w./-]+/g), [], name);
   }

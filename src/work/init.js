@@ -21,7 +21,7 @@ It never writes over a file: one that is there is left as it is, and it says so.
 
 const CHANGE = new RegExp(WORK_SHAPES.change, 'u');
 const FOLDER = new RegExp(WORK_SHAPES.folder, 'u');
-const json = (path) => readFile(path, 'utf8').then(JSON.parse).catch(() => null);
+const json = (path) => readCapped(path).then(JSON.parse).catch(() => null);
 const folders = (path) => readdir(path, { withFileTypes: true }).then((entries) => entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort(), () => []);
 const isFile = (path) => readFile(path).then(() => true, () => false);
 const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
