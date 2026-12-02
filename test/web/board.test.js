@@ -120,3 +120,23 @@ test('sources: an error, what was not understood, a reading that is late', () =>
   assert.match(sourceNotes(demo, [], NOW + 200_000).find((n) => n.label === 'Plans').text, /last read 3 min ago/i);
   assert.equal(sourceNotes({ ...demo, sources: [] }, ['claude'], NOW)[0].text, 'reading');
 });
+
+test('a need seen on several machines is one need, with where it was seen; the copy that can be answered stands for it', () => {
+  const need = (id, more = {}) => ({ id, question: `q ${id}`, title: 'Deploy on Friday?', detail: 'Three words more.', since: null, agentId: null, choices: ['Yes', 'No'], answer: null, rank: 0, ...more });
+  const machines = [{ name: 'mac', local: true }, { name: 'forge' }, { name: 'vps' }];
+  const sources = [{ id: 'needs', machine: 'mac' }, { id: 'forge--needs', machine: 'forge' }, { id: 'vps--ralph', machine: 'vps' }];
+  const state = {
+    ...demo, machines, sources,
+    needs: [
+      need('forge--needs:a-1', { rank: 0 }),
+      need('needs:a-1'),
+      need('vps--ralph:x', { detail: 'Three   words more.\n' }),
+      need('forge--needs:b-1', { title: 'Another', rank: 1 }),
+    ],
+  };
+  const { needs } = boardOf(state);
+  assert.deepEqual(needs.map((n) => [n.id, n.seen]), [['needs:a-1', ['mac', 'forge', 'vps']], ['forge--needs:b-1', ['forge']]]);
+  assert.deepEqual(needs[0].copies.map((c) => c.id), ['forge--needs:a-1', 'needs:a-1', 'vps--ralph:x']);
+  // One machine: nothing to say about where.
+  assert.deepEqual(boardOf({ ...demo, needs: [need('needs:a-1')] }).needs.map((n) => n.seen), [[]]);
+});

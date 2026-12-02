@@ -1,7 +1,7 @@
 // Everything the page shows, from the state and the filter. Pure.
 
 import { agentLook, crewWords, isLive, phaseLook } from './words.js';
-import { NO_FILTER, barsOf, countLooks, filterBars, lanesOf, marksOf } from './lanes.js';
+import { NO_FILTER, barsOf, countLooks, filterBars, lanesOf, machineOfSource, marksOf } from './lanes.js';
 import { stoppedGroups, withLater } from './stopped.js';
 import { span } from './time.js';
 
@@ -25,9 +25,26 @@ export function boardOf(state, { filter = NO_FILTER, stale = false } = {}) {
     live, crew: crewOf(live.map((b) => b.look)),
     stopped: stoppedGroups(bars),
     runs: runsOf(state, looks, stale),
-    needs: state.needs.map((n) => ({ ...n, agent: byId.get(n.agentId) ?? null })).toSorted(needOrder),
+    needs: needsOf(state, byId),
     plans: state.plans,
   };
+}
+
+/**
+ * One need per question: the same words seen on several machines (the same needs file
+ * read on each, or an agent's) are one, with `seen` (its machines, in the order of the
+ * file of machines) and `copies`. The copy that can be answered here stands for it.
+ */
+function needsOf(state, agents) {
+  const machineOf = machineOfSource(state);
+  const rank = new Map((state.machines ?? []).map((m, i) => [m.name, m.rank ?? i]));
+  const words = (n) => [n.title, n.detail ?? ''].map((t) => String(t).replace(/\s+/g, ' ').trim()).join('\n');
+  const groups = Map.groupBy(state.needs.toSorted(needOrder), words);
+  return [...groups.values()].map((copies) => {
+    const one = copies.find((n) => n.id.startsWith('needs:')) ?? copies[0];
+    const seen = [...new Set(copies.map((n) => machineOf(n.id)).filter(Boolean))].sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
+    return { ...one, agent: agents.get(one.agentId) ?? null, seen, copies };
+  });
 }
 
 /** The oldest first; needs of a file, which have no time, in the order of the file. */
