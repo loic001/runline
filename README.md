@@ -36,7 +36,7 @@ A task is ticked by any worktree where it has the same number and the same title
 
 Any of them can be missing. One that cannot be read is said so, and changes no other.
 
-It never starts, stops or writes anything in what it reads, never opens an env file, sends nothing outside, and answers on 127.0.0.1 only. It asks other machines, over ssh, only when `runline.hosts.json` lists them. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
+It never starts, stops or writes anything in what it reads, never opens an env file, sends nothing outside, and answers on 127.0.0.1 only. It asks other machines, over ssh, only when `.runline/fleet.yaml`, or the older `runline.hosts.json`, lists them. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
 
 ## Machines
 
@@ -92,6 +92,54 @@ On the page, a row of buttons at the top: `All projects`, then each, with what i
 ## When the work ends
 
 At the top, the project in view (or all): tasks done of all, `finishes ~18:40` with its P90, agents at work, stuck (no sign for 5 minutes or more) and what waits for you. Below, one row per plan: done, at work, stuck, `~18:40 (P90 21:10)`, the stuck first, then the latest finish; the plan opened says on how many tasks it rests and how sure it is. Measured, never guessed: a finished task lasts from the first sign of the agent asked `Task 2.3 of <change>` to the commit that ticked its box. Tasks that wait for a person (named in their title, or blocked in their lane file) are listed apart and never in the estimate. A thousand draws of the measured durations on the agents at work now give P50 and P90. Under 3 durations: `not enough finished tasks yet`. The whole method: `docs/estimates.md`.
+
+## The two work files
+
+`runline work` will run the tasks of a project on your machines. It is being built: today it reads its two files, and starts nothing. Both are YAML, in a folder `.runline/`, read strictly, and hold no secret. All of it: `docs/work.md`.
+
+`.runline/work.yaml`, in the repository of a project, says what to build and under which rules. Five lines are enough; the people, the owners of folders, the rules given to agents and what is enforced have defaults.
+
+```yaml
+# .runline/work.yaml
+version: 1
+project: atlas
+integration: integ/main        # finished work is merged here
+run: [billing, search]         # OpenSpec changes, in this order
+tests: { full: npm test }
+```
+
+`.runline/fleet.yaml`, in the folder runline runs in, says where work may run. It names no project, so one fleet serves many. It replaces `runline.hosts.json`, which is still read when there is no `fleet.yaml`, as the old format: the terminal says so, and no work is placed from it.
+
+```yaml
+# .runline/fleet.yaml
+version: 1
+coordinator: alpha
+accounts:                       # labels only: logins stay on each machine
+  main: subscription
+  spare: { kind: api-key, monthlyCap: 400 USD }
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/atlas
+    account: main
+    slots: 16
+    limits: { load: 28, freeMemory: 16GB, freeDisk: 20% }
+  laptop:
+    local: true
+    account: main
+    slots: 3
+    only: [on-power, awake]
+  viewer:                       # no slots: shown on the page, never given work
+    ssh: dev@10.0.0.12
+    root: /srv/atlas
+```
+
+```
+runline work init    write both files, every section commented, from what the folder holds; never over a file
+runline work check   read both, print every problem with its file, line and key, or what was read
+```
+
+An unknown key is refused with the nearest known one (`did you mean blockHosts?`), a number without its unit with the units it takes (`2h`, `16GB`, `20%`, `400 USD`), a value with the shape of a secret without printing it. `schemas/work.schema.json` and `schemas/fleet.schema.json` let an editor complete and underline while you type.
 
 ## States
 

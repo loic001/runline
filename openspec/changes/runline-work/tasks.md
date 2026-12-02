@@ -4,14 +4,17 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 
 ## 1. Config and the witness boundary
 
-- [ ] 1.1 Create `src/work/` with `core/` and a `runline work` route in `bin/runline.js` that prints its subcommands, and verify `runline work --help` lists coordinator, machine, sync, ctl
-- [ ] 1.2 Add a test that fails when `src/server` or `src/web` import anything from `src/work` but `src/work/core`, and verify it fails on a planted import and passes without it
-- [ ] 1.3 Write the small YAML reader (maps, lists, scalars, comments, one-line maps and lists), test first, and verify anchors, tags, multi-line scalars and a second document are refused with their line
-- [ ] 1.3b Read `.runline/work.yaml` (version, project, integration, run, people, tests, owners, numbered, agents, guard), test first with fixtures, and verify the five-line file is accepted with its defaults named, and an unknown key, a bare number and a secret-shaped value are each refused with file, line, key and nearest key, all problems at once
-- [ ] 1.4 Read `.runline/fleet.yaml` (version, coordinator, accounts, machines with ssh or local, root, account, slots, limits, only) in `src/hosts/config.js`, test first, and verify a machine without slots is shown and given no work, a project name in it is refused, and `runline.hosts.json` alone still reads as today with the notice
+- [x] 1.1 Create `src/work/` with `core/` and a `runline work` route in `bin/runline.js` that prints its subcommands, and verify `runline work --help` lists coordinator, machine, sync, ctl
+- [x] 1.2 Add a test that fails when `src/server` or `src/web` import anything from `src/work` but `src/work/core`, and verify it fails on a planted import and passes without it
+- [x] 1.3 Write the small YAML reader (maps, lists, scalars, comments, one-line maps and lists), test first, and verify anchors, tags, multi-line scalars and a second document are refused with their line
+- [x] 1.3b Read `.runline/work.yaml` (version, project, integration, run, people, tests, owners, numbered, agents, guard), test first with fixtures, and verify the five-line file is accepted with its defaults named, and an unknown key, a bare number and a secret-shaped value are each refused with file, line, key and nearest key, all problems at once
+- [x] 1.4 Read `.runline/fleet.yaml` (version, coordinator, accounts, machines with ssh or local, root, account, slots, limits, only) in `src/hosts/config.js`, test first, and verify a machine without slots is shown and given no work, a project name in it is refused, and `runline.hosts.json` alone still reads as today with the notice
+  - Note: the old format is said on the terminal and by `runline work check`; the page does not say it yet (group 6). "Given no work" is the `work: false` the reader gives such a machine: nothing places work before group 3.
 - [ ] 1.4b Write `runline work check` and `runline work init`, test first, and verify check prints every problem of both files and starts nothing, and init writes commented files from a fixture folder, converts an old machines file and never overwrites
+  - Open: check and init are written and tested (`test/work/check.test.js`, `test/work/init.test.js`). The spec also asks check to print the items that would be queued and the machines that would take them; the queue and the placement are groups 2 and 3, so today it prints the changes in order and the machines with slots, and says that the rest waits.
 - [ ] 1.4c Ship `schemas/work.schema.json` and `schemas/fleet.schema.json`, and verify every fixture gets the same verdict from the reader and the schema
-- [ ] 1.5 Document both files in `docs/work.md` with an invented project, and verify the README example is parsed by a test
+  - Open: both schemas are shipped in `schemas/` and tested (`test/work/schemas.test.js`). Not every fixture gets the same verdict: the `only-*` ones are refused by the reader alone, for rules between two places of a file, which a JSON Schema cannot say (`docs/decisions.md`, the two work files). To decide: accept that named difference, or take those rules out of the reader.
+- [x] 1.5 Document both files in `docs/work.md` with an invented project, and verify the README example is parsed by a test
 
 ## 2. Queue
 
