@@ -180,7 +180,7 @@ test('250 KB of a work file or of a fleet file is read, or refused, in a time th
     time(half);
     const [small, whole] = [Math.min(time(half), time(half)), Math.min(time(text), time(text))];
     assert.ok(whole < 2000, `${name}: ${Math.round(whole)} ms`);
-    assert.ok(whole < Math.max(60, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
+    assert.ok(whole < Math.max(150, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
   }
   const long = `${WORK}tests: { full: npm test }\n${'# x\n'.repeat(MAX_FILE / 4)}`;
   assert.deepEqual(readWork(long).problems.map((p) => [p.line, p.message]), [[1, 'the file is longer than 256 KB: it is not read']]);

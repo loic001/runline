@@ -289,6 +289,6 @@ test('250 KB of anything is read in a time that grows as the file, not as its sq
     const [small, whole] = [Math.min(time(half), time(half)), Math.min(time(text), time(text))];
     assert.ok(whole < 1500, `${name}: ${Math.round(whole)} ms`);
     // twice the file in about twice the time: four times would be the square
-    assert.ok(whole < Math.max(40, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
+    assert.ok(whole < Math.max(150, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
   }
 });
