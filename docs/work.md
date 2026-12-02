@@ -66,15 +66,15 @@ guard:                          # enforced by the runner and the merge, not only
 | `version` | `1`, and it comes first | refused |
 | `project` | a name of lower case letters, digits and dashes, 24 at most | refused |
 | `integration` | the branch finished work is merged into: a name git takes, so not `HEAD`, no part that begins with a dot or a dash, no `.lock` at the end | refused |
-| `run` | a list of changes, each the name of its folder in `openspec/changes`, in the order to build them. An item is a name, or `change` with `waits`: tasks of that change that start after a task of another, `"4.2": billing 2.4`. The other change may be listed later. No task waits for itself, or in a circle, counting that a task comes after the ones before it in its change | refused. An empty list is read: nothing is queued |
+| `run` | a list of changes, each the name of its folder in `openspec/changes`, in the order to build them. An item is a name, or `change` with `waits`: tasks of that change that start after a task of another, `"4.2": billing 2.4`. The other change may be listed later. The number of a task has one spelling: `4.2`, never `04.2` or `4.02`. No task waits for itself, or in a circle, counting that a task comes after the ones before it in its change | refused. An empty list is read: nothing is queued |
 | `people` | a list of names. A task that names one of them waits for a person | nobody: no task waits for a person by name |
 | `tests` | `full`, the command of the whole suite, on one line; `folders`, the suite of one folder | `full` is required; without `folders` only the full suite is known |
-| `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, written once in a group | no folder is owned |
+| `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, and a folder has one owner in the file: written once, in one group of one change. `Db` and `db` are two folders | no folder is owned |
 | `numbered` | by name, a `folder` and the `name` of its files, with `NN` where the number goes | nothing is numbered |
 | `agents` | `rules`, a file of the project given word for word to every agent; `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10 | no rules, `2h`, `3` |
 | `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change | nothing removed, no host blocked, `.runline/` protected. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
 
-Folders and files are paths from the root of the project, never absolute, never with `..`, never beginning with a dash. A change that `waits` or `owners` name must be listed in `run`, and a change is listed once. `attempts` is a whole number, written without a decimal point.
+Folders and files are paths from the root of the project, never absolute, never with `..`, and no part of them begins with a dash. A change that `waits` or `owners` name must be listed in `run`, and a change is listed once. `attempts` is a whole number, written without a decimal point.
 
 ## The fleet: `.runline/fleet.yaml`
 
@@ -144,7 +144,7 @@ A bare number where a unit goes is refused, and the message names the units.
 
 ## Strict reading
 
-An unknown version, section or key, a value without its unit, a value with the shape of a secret, a control character, and YAML that is not read are all refused. Each problem comes with the file, the line, the key and, for a key that is not known, the nearest known one. Every problem of both files is given at once. A problem never holds a value, nor any part of a line: it names the file, the line and the key, and a key is named only when it is a plain name. A file is read up to 256 KB, a line up to 1024 characters, a value up to 512.
+An unknown version, section or key, a value without its unit, a value with the shape of a secret, a control character, and YAML that is not read are all refused. Each problem comes with the file, the line, the key and, for a key that is not known, the nearest known one. Every problem of both files is given at once. A problem never holds a value, nor any part of a line: it names the file, the line and the key, and a key is named only when it is a plain name. A file is read up to 256 KB, a line up to 1024 characters, a value up to 512. It is read only when it is a regular file, or a link to one, and valid UTF-8: a pipe or a folder in its place is said, never waited for.
 
 ```yaml
 # .runline/work.yaml, refused
@@ -186,11 +186,18 @@ machines:
 .runline/fleet.yaml:10  machines.alpha.slot: runline does not know this key, did you mean slots?
 ```
 
-What has the shape of a secret, anywhere in a value: a known key format (the prefixes of providers, as `sk-...`, `ghp_...`, `AKIA...`; a signed token in three parts; a private key), and credentials in an address (`https://user:password@host`) or in an `Authorization:` header. And one thing more, only when it is the whole value of a field that is not a command: a long random token, 32 characters or more with digits and both cases.
+What has the shape of a secret, anywhere in a value, in a command too: a known key format, by the real shape of the keys (`sk_live_...` and its kin, `sk-ant-...`, `sk-proj-...`, `ghp_...`, `github_pat_...`, `glpat-...`, `npm_...`, `hf_...`, `whsec_...`, `xoxb-...`, `AKIA...`, `AIza...`, a signed token in three parts, a private key), and credentials in an `Authorization:` header. A word that only begins as a key does, `sk-something-long`, is a word.
 
-Test commands (`tests.full`, `tests.folders`) are checked for the known formats only, so `TOKEN="$CI_TOKEN" npm test`, `KEYCLOAK_URL=... npm test`, `pytest --keyspace=test` and `docker run img@sha256:...` are read. A commit id and a digest are not secrets. A `$NAME` is a name, not a value.
+Two things more, in a field that is not a command: credentials in an address (`https://user:password@host`), and a long random token that is the whole value, 32 characters or more with digits and both cases.
 
-This is best effort: it reads shapes, not meaning. It does not catch a password given by its place (`curl -u user:pass`, `--password x`, `PASSWORD=hunter2 npm test`), nor a key of a format it does not know written in a command. Do not rely on it to keep a secret out of the file.
+Test commands (`tests.full`, `tests.folders`) are checked for the known formats only, so `TOKEN="$CI_TOKEN" npm test`, `DATABASE_URL=postgres://postgres:postgres@localhost:5432/test npm test`, `pytest --keyspace=test` and `docker run img@sha256:...` are read. A commit id and a digest are not secrets. A `$NAME` is a name, not a value.
+
+This is best effort: it reads shapes, not meaning. Do not rely on it to keep a secret out of the file. It does not know, among others:
+
+- an AWS secret access key (only the id `AKIA...` is known), an Azure `AccountKey=...`;
+- the keys of SendGrid, Twilio, Shopify, DigitalOcean, and a Slack webhook address;
+- a password given by its place or its name: `curl -u user:pass`, `--password x`, `PASSWORD=x npm test`;
+- any key of a format it has no shape for, written in a command.
 
 A refused project file stops that project only. A refused fleet file stops all placement.
 
@@ -202,6 +209,9 @@ The files are read by a small reader of runline's own, with no dependency. It re
 - text over several lines (`|`, `>`, or words that go on below their key);
 - a second document (a second `---`), and directives;
 - complex keys (`? key`), a key that begins with one of `? , [ ] { } & * ! | > % @`, and a bracket or a brace inside unquoted words of a one-line list or map;
+- a key written without quotes that a reader of YAML would take for something else than words: `2`, `1.10`, `on`, `null`, `012`, `2026-01-01`. Write `"2"`, `"4.2"`;
+- characters that are not seen or that change the direction of the text (zero width, U+202A to U+202E, U+2066 to U+2069, a byte order mark inside the file), also in a comment;
+- a space that is not a plain space at the edge of a key or of a value;
 - control characters, and line breaks that are not line feeds (a lone carriage return, U+0085, U+2028, U+2029): the file is then not read at all;
 - keys named `__proto__`, `constructor` or `prototype`;
 - tabs;
@@ -282,7 +292,7 @@ Writes both files in the folder (or in `--root <folder>`), every section with a 
 - `npm test` when `package.json` has a test script, and the suite of each workspace that has one;
 - the machines of an older `runline.hosts.json`, converted, or else the machine it runs on. None has slots: they are shown, and given no work until you write `coordinator`, `accounts` and `slots`.
 
-It never writes over a file. One that is there is left as it is, and init says so; run twice, it writes nothing. It writes through no link, and in no folder that is not there. Every word it writes is one the reader reads back as itself: a project named `yes`, a change named `0015` or a workspace named `@scope/pkg` is written in quotes. It says what is left to write: `integration` is set to `integ/main`, and a folder without a test script gets an empty `tests.full`, which `check` refuses until it is written. An old machines file that cannot be read is not converted, and `fleet.yaml` is then not written.
+It never writes over a file. One that is there is left as it is, and init says so; run twice, it writes nothing. It writes through no link, and in no folder that is not there. Every word it writes is one the reader reads back as itself: a project named `yes`, a change named `0015` or a workspace named `@scope/pkg` is written in quotes. A workspace is written once however often it is listed, and what the reader would refuse (a folder named `constructor`, a path of more than 128 characters, a machine of that name) is left out and said. It reads regular files only, and asks whether a `tasks.md` is there without reading it. It says what is left to write: `integration` is set to `integ/main`, and a folder without a test script gets an empty `tests.full`, which `check` refuses until it is written. An old machines file that cannot be read is not converted, and `fleet.yaml` is then not written.
 
 ## In the editor
 
@@ -292,7 +302,7 @@ It never writes over a file. One that is there is left as it is, and init says s
 # yaml-language-server: $schema=../../runline/schemas/work.schema.json
 ```
 
-The readers and the schemas are tested against the same fixtures, and against each valid fixture changed in one place at a time (`test/work/schemas.test.js`). A schema cannot say a rule between two places of a file, nor how a number is written: that `version` comes first, that a whole number has no decimal point (`3.0`), that a change is listed once, that `waits`, `owners`, `coordinator` and `account` name something the file lists, that no task waits in a circle, that a folder is owned once in a group, that one machine at most is local. Only `runline work check` tells those.
+The readers and the schemas are tested against the same fixtures, and against each valid fixture changed in one place at a time (`test/work/schemas.test.js`). A schema cannot say a rule between two places of a file, nor how a number is written: that `version` comes first, that a whole number has no decimal point (`3.0`), that a change is listed once, that `waits`, `owners`, `coordinator` and `account` name something the file lists, that no task waits in a circle, that a folder has one owner, that one machine at most is local. Only `runline work check` tells those.
 
 ## The older `runline.hosts.json`
 
