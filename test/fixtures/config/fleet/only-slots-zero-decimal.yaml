@@ -1,0 +1,3 @@
+version: 1
+machines:
+  laptop: { local: true, slots: 0.0 }   #! machines.laptop.slots | written without a decimal point

@@ -91,7 +91,7 @@
   },
   "$defs": {
     "words": {
-      "description": "Words, never a secret and never a control character. A known key format (a provider prefix, a private key, credentials in an address or a header) is refused, and so is a long random token that is the whole value. Name the environment variable or the file that holds it.",
+      "description": "Words, never a secret, never a control character or one that is not seen, no odd space at an edge. A known key format (the real shapes of the keys of providers, a private key, credentials in a header) is refused; so are credentials in an address, and a long random token that is the whole value. Name the environment variable or the file that holds it.",
       "type": "string",
       "maxLength": 512,
       "not": {
@@ -100,13 +100,28 @@
             "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"
           },
           {
+            "pattern": "[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff\\ud800-\\udfff]"
+          },
+          {
+            "pattern": "^[\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]|[\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]$"
+          },
+          {
             "pattern": "-----BEGIN [A-Z0-9 ]*PRIVATE KEY"
           },
           {
-            "pattern": "\\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)[-_][A-Za-z0-9_-]{16,}"
+            "pattern": "\\b[spr]k_(?:live|test)_[0-9A-Za-z]{24,}"
           },
           {
-            "pattern": "\\bsk-[A-Za-z0-9_-]{20,}"
+            "pattern": "\\bsk-ant-[a-z0-9]{2,12}-(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{40,}"
+          },
+          {
+            "pattern": "\\bsk-proj-(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{40,}"
+          },
+          {
+            "pattern": "\\bsk-or-v1-[0-9a-f]{64}\\b"
+          },
+          {
+            "pattern": "\\bsk-(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Z])[A-Za-z0-9]{48}\\b"
           },
           {
             "pattern": "\\bgh[oprsu]_[A-Za-z0-9]{20,}"
@@ -139,10 +154,10 @@
             "pattern": "\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\."
           },
           {
-            "pattern": "[a-z][a-z0-9+.-]*://[^\\s:@/]*:[^\\s@/$][^\\s@/]*@"
+            "pattern": "[Aa]uthorization: *(?:[Bb]earer|[Bb]asic) +[A-Za-z0-9._~+/=-]{8,}"
           },
           {
-            "pattern": "[Aa]uthorization: *(?:[Bb]earer|[Bb]asic) +[A-Za-z0-9._~+/=-]{8,}"
+            "pattern": "[a-z][a-z0-9+.-]*://[^\\s:@/]*:[^\\s@/$][^\\s@/]*@"
           },
           {
             "pattern": "^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9+_=-]{32,}$"

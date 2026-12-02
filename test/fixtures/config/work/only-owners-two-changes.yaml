@@ -1,0 +1,10 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, search]
+tests: { full: npm test }
+owners:
+  billing:
+    "1": [packages/db]
+  search:
+    "1": [packages/db]   #! owners.search.1[1] | is the same folder as owners.billing.1[1]

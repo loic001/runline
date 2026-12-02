@@ -14,10 +14,10 @@ const TOP = join(import.meta.dirname, '../fixtures/config');
 // one: a scanner of secrets would stop on them. A fixture names them `__SK__`, `__GH__`, ...
 const whole = (...parts) => parts.join('');
 export const SECRETS = {
-  __SK__: whole('sk', '-live-', '4f9a8b7c6d5e', '4f3a2b1c'),
+  __SK__: whole('sk', '_live_', '4f9a8b7c6d5e', '4f3a2b1c0d9e'),
   __GH__: whole('gh', 'p_', 'a1B2c3D4e5F6g7H8', 'i9J0k1L2m3N4'),
   __AWS__: whole('AK', 'IA', 'ABCDEFGH', 'IJKLMNOP'),
-  __ANT__: whole('sk', '-ant-', 'api03-', '4f9a8b7c6d5e4f3a2b1c'),
+  __ANT__: whole('sk', '-ant-', 'api03-', '4f9a8b7c6d5eA4f3a2b1c', '0d9e8f7a6b5c4d3e2f1a0b9c'),
   __RANDOM__: whole('q7Zp2', 'Lm9Xw4Tn', '8Rb3Kd6Vf1Hs', '5Jc0Gy2Ua7Ee'),
   __URL__: whole('https://ada:', 'hunter2hunter2', '@api.payments.example'),
 };
@@ -52,8 +52,10 @@ export function assertMarked(assert, fixture, problems) {
 
 /** A value as YAML that the small reader reads: one key or item a line, every word quoted. */
 export function toYaml(value, indent = '') {
-  const inline = (v) => (v === null || typeof v !== 'object' ? JSON.stringify(v) : Array.isArray(v) ? (v.length ? null : '[]') : Object.keys(v).length ? null : '{}');
+  // every character that is not plain ASCII goes as an escape: the file itself holds none
+  const quote = (v) => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const inline = (v) => (v === null || typeof v !== 'object' ? quote(v) : Array.isArray(v) ? (v.length ? null : '[]') : Object.keys(v).length ? null : '{}');
   const below = (v, lead) => (inline(v) !== null ? ` ${inline(v)}\n` : `\n${toYaml(v, lead)}`);
   if (Array.isArray(value)) return value.map((item) => `${indent}-${below(item, `${indent}  `)}`).join('');
-  return Object.entries(value).map(([key, item]) => `${indent}${JSON.stringify(key)}:${below(item, `${indent}  `)}`).join('');
+  return Object.entries(value).map(([key, item]) => `${indent}${quote(key)}:${below(item, `${indent}  `)}`).join('');
 }

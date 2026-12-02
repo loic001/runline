@@ -19,6 +19,11 @@ const MARKS = '?,[]{}&*!|>%@`';
 const NO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const LINE_BREAK = /\r(?!\n)|[\x85\u2028\u2029]/;
 const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/;
+// What is not seen, or turns the text around: zero width, direction marks, a byte order mark inside the file.
+const UNSEEN = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+// Only the plain space is trimmed. Another one at an edge would be dropped by some readers and kept by others.
+const tidy = (text) => text.replace(/^ +| +$/g, '');
+const ODD_EDGE = /^\s|\s$/;
 const ODD_WORD = /^(?:y|n|yes|no|on|off|true|false|null)$/i;
 const BLOCK_TEXT = /^[|>][-+0-9]{0,2}$/;
 
@@ -41,6 +46,9 @@ const REFUSED = {
   escape: 'an escape that is not read: \\\\, \\", \\n, \\t, \\xNN and \\uNNNN are',
   noKey: 'a key cannot be named __proto__, constructor or prototype',
   noValue: 'a key without a value: write `key: value`',
+  typed: 'a key that readers of YAML take for a number, true, false or nothing: quote it',
+  edge: 'a space that is not a plain space at the edge of a key or of a value: remove it, or quote it',
+  unseen: 'a character that is not seen, or that changes the direction of the text: the line is not read',
   quote: 'a quoted text that does not end on its line',
   list: 'a list begins on its own line, or is written [a, b]',
   empty: 'an empty item between two commas',
@@ -114,7 +122,7 @@ function splitKey(text) {
   }
   if (text[0] === '[' || text[0] === '{') return null;
   const at = colonAt(text, 0, false);
-  return at < 0 ? null : { key: text.slice(0, at).trimEnd(), rest: text.slice(at + 1), plain: true };
+  return at < 0 ? null : { key: tidy(text.slice(0, at)), rest: text.slice(at + 1), plain: true };
 }
 
 /** The value of words written without quotes, or a refusal. */
@@ -136,6 +144,19 @@ function plain(text) {
   if (ODD_NUMBER.test(text)) refuse(REFUSED.number);
   if (DATE.test(text)) refuse(REFUSED.date);
   return text;
+}
+
+/** Why a key written without quotes is not read, or null: a mark first, an odd space, or what is no word for every reader. */
+function keyRefusal(key) {
+  if (key === '?' || key.startsWith('? ')) return REFUSED.ask;
+  if (MARKS.includes(key[0])) return REFUSED.key;
+  if (ODD_EDGE.test(key)) return REFUSED.edge;
+  try {
+    return typeof plain(key) === 'string' ? null : REFUSED.typed;
+  } catch (error) {
+    if (error instanceof Refused) return error.message;
+    throw error;
+  }
 }
 
 /**
@@ -176,6 +197,10 @@ export function parseYaml(text) {
     if (content === '') continue;
     if (CONTROL.test(content)) {
       drop(n, 'a control character: the line is not read');
+      continue;
+    }
+    if (UNSEEN.test(content)) {
+      drop(n, REFUSED.unseen);
       continue;
     }
     if (content[0] === '#') continue;
@@ -235,8 +260,9 @@ export function parseYaml(text) {
       if (flow && end > p && (s[end] === '[' || s[end] === '{')) refuse(REFUSED.bracket);
       end += 1;
     }
-    const words = s.slice(p, end).trimEnd();
+    const words = tidy(s.slice(p, end));
     if (words === '') refuse(REFUSED.empty);
+    if (ODD_EDGE.test(words)) refuse(REFUSED.edge);
     const read = plain(words);
     return { node: { ...scalar(n, read), ...(typeof read === 'number' && words.includes('.') && { decimal: true }) }, end };
   }
@@ -277,11 +303,13 @@ export function parseYaml(text) {
         if (s[colon] !== ':') colon = -1;
       } else {
         colon = colonAt(s, p, true);
-        key = s.slice(p, colon < 0 ? s.length : colon).split(/[,}\]]| #/)[0].trim();
-        if (key === '?' || key.startsWith('? ')) refuse(REFUSED.ask);
+        key = tidy(s.slice(p, colon < 0 ? s.length : colon).split(/[,}\]]| #/)[0]);
         if (key === '<<' && colon >= 0) refuse(REFUSED.merge);
+        if (/[[{]/.test(key.slice(1))) refuse(REFUSED.bracket);
+        if (key !== '' && colon >= 0 && keyRefusal(key)) refuse(keyRefusal(key));
+        if (key === '?' || key.startsWith('? ')) refuse(REFUSED.ask);
         if (key !== '' && MARKS.includes(key[0])) refuse(REFUSED.key);
-        if (/[[{]/.test(key)) refuse(REFUSED.bracket);
+        if (ODD_EDGE.test(key)) refuse(REFUSED.edge);
       }
       if (colon < 0 && key.includes(':')) refuse('a space is missing after a colon');
       if (colon < 0) refuse(ended(s, spaces(s, p + key.length)) && !/[,}]/.test(s.slice(p)) ? 'a map on one line that does not close: } is missing' : REFUSED.noValue);
@@ -354,9 +382,8 @@ export function parseYaml(text) {
       if (at > indent) drop(n, LESS);
       else if (isItem(words)) drop(n, 'a list item among the keys of a map');
       else if (!split || split.key === '') drop(n, words === '?' || words.startsWith('? ') ? REFUSED.ask : REFUSED.line);
-      else if (split.plain && (split.key === '?' || split.key.startsWith('? '))) drop(n, REFUSED.ask);
       else if (split.plain && split.key === '<<') drop(n, REFUSED.merge, '<<');
-      else if (split.plain && MARKS.includes(split.key[0])) drop(n, REFUSED.key);
+      else if (split.plain && keyRefusal(split.key)) drop(n, keyRefusal(split.key));
       else {
         add(node, split.key, n, valueAfter(split.rest, n, split.key, indent, depth, true));
         continue;
@@ -379,7 +406,7 @@ export function parseYaml(text) {
         i += 1;
         skipDeeper(indent);
       } else {
-        const body = words.slice(1).trimStart();
+        const body = words.slice(1).replace(/^ +/, '');
         if (body && body[0] !== '#' && (isItem(body) || splitKey(body))) {
           // a map or a list that begins on the line of its dash
           const column = indent + words.length - body.length;

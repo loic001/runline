@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ACCOUNT_KINDS, FLEET_SHAPES, ONLY, readFleet } from '../../src/hosts/config.js';
-import { CONTROL, MAX_KEY, MAX_WORDS, SECRET_ALONE, SECRET_SHAPES, UNITS, WORK_SHAPES, parseYaml, readWork, toPlain } from '../../src/work/core/index.js';
+import { CONTROL, MAX_KEY, MAX_WORDS, ODD_EDGE, SECRET_ADDRESS, SECRET_ALONE, SECRET_SHAPES, UNSEEN, UNITS, WORK_SHAPES, parseYaml, readWork, toPlain } from '../../src/work/core/index.js';
 import { SECRETS, fixtures, toYaml } from './fixtures.js';
 import { patternsOf, validate } from './json-schema.js';
 
@@ -25,7 +25,7 @@ const BETWEEN = [
   /^waits for itself$/,
   /^is in a circle of waits: /,
   /^is not a change that run lists$/,
-  /^is the same folder as item \d+ of this group$/,
+  /^is the same folder as owners\./,
   /^is not a machine of this file/,
   /^is not an account of this file/,
   /^only one machine can be local, /,
@@ -72,7 +72,7 @@ for (const file of ['work', 'fleet']) {
 }
 
 // Beyond the fixtures: every valid fixture, changed in one place at a time.
-const WRONG = [2, 0, -1, 2.5, true, null, 'x y;', 'Aa', '', '2h', [], {}, ['x y;'], { 'x y;': 1 }, SECRETS.__SK__, SECRETS.__RANDOM__, 'a\tb', 'x'.repeat(600), 3.5, '-x', './a', 'HEAD'];
+const WRONG = [2, 0, -1, 2.5, true, null, 'x y;', 'Aa', '', '2h', [], {}, ['x y;'], { 'x y;': 1 }, SECRETS.__SK__, SECRETS.__RANDOM__, 'a\tb', 'x'.repeat(600), 3.5, '-x', './a', 'HEAD', 'a\u202eb', '\u00a0a', '01', 'a/-b', SECRETS.__URL__];
 function* changed(value, path = []) {
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
@@ -122,12 +122,12 @@ for (const file of ['work', 'fleet']) {
 test('the schemas carry the very shapes of the readers: secrets, control characters, lengths, units, names', () => {
   const refused = (shape) => shape.not.anyOf.map((one) => one.pattern);
   for (const { schema } of Object.values(FILES)) {
-    assert.deepEqual(refused(schema.$defs.words), [CONTROL, ...SECRET_SHAPES, SECRET_ALONE]);
+    assert.deepEqual(refused(schema.$defs.words), [CONTROL, UNSEEN, ODD_EDGE, ...SECRET_SHAPES, SECRET_ADDRESS, SECRET_ALONE]);
     assert.equal(schema.$defs.words.maxLength, MAX_WORDS);
     assert.equal(schema.$defs.key.maxLength, MAX_KEY);
   }
-  // a command is checked for known key formats only
-  assert.deepEqual(refused(FILES.work.schema.$defs.commandWords), [CONTROL, ...SECRET_SHAPES]);
+  // a command is checked for known key formats only: not for credentials in an address, not for a random token
+  assert.deepEqual(refused(FILES.work.schema.$defs.commandWords), [CONTROL, UNSEEN, ODD_EDGE, ...SECRET_SHAPES]);
   const work = patternsOf(FILES.work.schema);
   const fleet = patternsOf(FILES.fleet.schema);
   for (const [name, source] of Object.entries(WORK_SHAPES)) assert.ok(work.includes(source), `work.schema.json has the shape of ${name}`);
@@ -135,7 +135,7 @@ test('the schemas carry the very shapes of the readers: secrets, control charact
   assert.ok(work.includes(UNITS.time.source));
   for (const unit of ['memory', 'share', 'money']) assert.ok(fleet.includes(UNITS[unit].source), unit);
   // and no shape of their own
-  const known = [CONTROL, SECRET_ALONE, ...SECRET_SHAPES, ...Object.values(WORK_SHAPES), ...Object.values(FLEET_SHAPES), ...Object.values(UNITS).map((unit) => unit.source)];
+  const known = [CONTROL, UNSEEN, ODD_EDGE, SECRET_ADDRESS, SECRET_ALONE, ...SECRET_SHAPES, ...Object.values(WORK_SHAPES), ...Object.values(FLEET_SHAPES), ...Object.values(UNITS).map((unit) => unit.source)];
   assert.deepEqual([...work, ...fleet].filter((source) => !known.includes(source)), []);
   assert.deepEqual(FILES.fleet.schema.$defs.only.items.enum, ONLY);
   assert.deepEqual(FILES.fleet.schema.$defs.kind.enum, ACCOUNT_KINDS);

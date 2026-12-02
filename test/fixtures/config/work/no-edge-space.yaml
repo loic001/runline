@@ -1,0 +1,6 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, search]
+tests: { full: npm test }
+people: ["\u00a0Ada", "Linus\u3000"]   #! people[1] | begins or ends with a space that is not a plain space   #! people[2] | begins or ends with a space that is not a plain space

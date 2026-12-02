@@ -1,0 +1,4 @@
+version: 1
+accounts: { main: "subscription\u200b" }   #! accounts.main | is not seen
+machines:
+  alpha: { ssh: "alpha\u202e", root: /srv/atlas }   #! machines.alpha.ssh | is not seen

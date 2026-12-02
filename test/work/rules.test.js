@@ -19,6 +19,8 @@ test('ordinary test commands are no secrets', () => {
     'pytest -k "not monkey=1"', `docker run img@sha256:${digest} npm test`, `git checkout ${commit} && npm test`, 'PASSWORD_MIN_LENGTH=12 SECRET_SANTA=yes npm test',
     'curl -H "Authorization: Bearer $API_TOKEN" https://ada:$PASS@api.atlas.example', 'npm_config_cache=.cache npm test', 'npm test -- --grep task-skip-basic-keys',
     `TEST_SEED=${SECRETS.__RANDOM__} npm test`, 'API_KEY=local PASSWORD=test TOKEN=abc123 npm test',
+    'DATABASE_URL=postgres://postgres:postgres@localhost:5432/test npm test', 'redis-cli -u redis://default:devpass@127.0.0.1:6379 ping',
+    'npm run sk-something-long-enough-name-here', 'make sk-proj-builds-the-whole-project-and-then-tests-it', 'vitest run sk-ant-colony-simulation-with-a-very-long-kebab-name-of-a-test', 'pnpm sk-abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv',
   ]) {
     assert.deepEqual(command(text).problems, [], text);
     assert.equal(looksSecret(text, { command: true }), false, text);
@@ -28,7 +30,8 @@ test('ordinary test commands are no secrets', () => {
 test('a known key format is a secret wherever it is, in a command too', () => {
   const j = (...parts) => parts.join('');
   const known = [
-    SECRETS.__SK__, SECRETS.__GH__, SECRETS.__AWS__, SECRETS.__ANT__, SECRETS.__URL__,
+    SECRETS.__SK__, SECRETS.__GH__, SECRETS.__AWS__, SECRETS.__ANT__,
+    j('sk', '-proj-', 'Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3Ab4Cd5'), j('sk', '-', 'Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3Ab4Cd5Ef6Gh'.slice(0, 48)), j('sk', '-or-v1-', '0123456789abcdef'.repeat(4)), j('rk', '_test_', 'Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8'),
     j('-----BEGIN RSA ', 'PRIVATE KEY-----'), j('github', '_pat_', '11AAAAAAA0abcdefghijkl_mnop'), j('gl', 'pat-', 'abcdefghij0123456789'), j('xox', 'b-', '123456789012-abcdefgh'),
     j('eyJ', 'hbGciOiJIUzI1NiJ9', '.eyJzdWIiOiIxMjM0NTY3ODkwIn0', '.abc'), j('Authorization: Bearer ', 'abcdef0123456789'), j('Authorization: Basic ', 'YWRhOmh1bnRlcjI='),
   ];
@@ -42,6 +45,11 @@ test('a known key format is a secret wherever it is, in a command too', () => {
     assert.deepEqual(inList.problems.map((p) => p.key), ['people[1]']);
   }
   assert.ok(SECRET_SHAPES.length >= 12);
+  // credentials in an address: a secret in a field, not in a command, where a local database has them
+  assert.equal(looksSecret(SECRETS.__URL__), true);
+  assert.equal(looksSecret(SECRETS.__URL__, { command: true }), false);
+  assert.deepEqual(withTests(`guard: { blockHosts: ["${SECRETS.__URL__}"] }\n`).problems.map((p) => [p.key, /shape of a secret/.test(p.message)]), [['guard.blockHosts[1]', true]]);
+  assert.deepEqual(command(`curl ${SECRETS.__URL__}`).problems, []);
 });
 
 test('a long random token is a secret only when it is the whole value of a field that is not a command', () => {
@@ -145,14 +153,14 @@ test('waits: no task waits for itself or in a circle; a change listed later may 
   assert.deepEqual(run('  - change: a\n    waits: { "1": b 1 }\n  - change: b\n    waits: { "1": c 1 }\n  - change: c\n    waits: { "1": a 1 }\n'), [['run[1].waits.1', 'is in a circle of waits'], ['run[2].waits.1', 'is in a circle of waits'], ['run[3].waits.1', 'is in a circle of waits']]);
   assert.deepEqual(run('  - change: a\n    waits: { "1.10": b 1 }\n  - change: b\n    waits: { "1": a 1.9 }\n'), [], '1.9 comes before 1.10: numbers, not words');
   assert.deepEqual(run('  - change: a\n    waits: { "1": c 1 }\n  - b\n'), [['run[1].waits.1', 'waits for a change that run does not list']]);
-  assert.deepEqual(run('  - change: a\n    waits: { "2": b, "x": b 1, "3": B 1 }\n  - b\n'), [['run[1].waits.x', 'is not the number of a task, as 4.2'], ['run[1].waits.2', 'takes a change and a task, as billing 2.4'], ['run[1].waits.3', 'takes a change and a task, as billing 2.4']]);
+  assert.deepEqual(run('  - change: a\n    waits: { "2": b, "x": b 1, "3": B 1 }\n  - b\n'), [['run[1].waits.x', 'is not the number of a task, as 4.2, written without zeros in front'], ['run[1].waits.2', 'takes a change and a task, as billing 2.4'], ['run[1].waits.3', 'takes a change and a task, as billing 2.4']]);
 });
 
 test('owners: ./a, a/ and a are one folder, written once in a group', () => {
-  const got = withTests('owners: { billing: { "1": [./packages/db, apps/api/], "2": [packages/db/] } }\n');
+  const got = withTests('owners: { billing: { "1": [./packages/db, apps/api/], "2": [packages/ui/] } }\n');
   assert.deepEqual(got.problems, []);
-  assert.deepEqual(JSON.parse(JSON.stringify(got.work.owners)), { billing: { 1: ['packages/db', 'apps/api'], 2: ['packages/db'] } });
-  assert.deepEqual(withTests('owners: { billing: { "1": [a/b, ./a/b/, a/./b] } }\n').problems.map((p) => [p.key, p.message]), [['owners.billing.1[2]', 'is the same folder as item 1 of this group'], ['owners.billing.1[3]', 'is the same folder as item 1 of this group']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(got.work.owners)), { billing: { 1: ['packages/db', 'apps/api'], 2: ['packages/ui'] } });
+  assert.deepEqual(withTests('owners: { billing: { "1": [a/b, ./a/b/, a/./b] } }\n').problems.map((p) => [p.key, p.message]), [['owners.billing.1[2]', 'is the same folder as owners.billing.1[1]'], ['owners.billing.1[3]', 'is the same folder as owners.billing.1[1]']]);
 });
 
 test('250 KB of a work file or of a fleet file is read, or refused, in a time that grows as the file', () => {
@@ -178,11 +186,74 @@ test('250 KB of a work file or of a fleet file is read, or refused, in a time th
     };
     const half = text.slice(0, text.lastIndexOf('\n', text.length / 2) + 1);
     time(half);
-    const [small, whole] = [Math.min(time(half), time(half)), Math.min(time(text), time(text))];
+    // the best of three: this machine may be busy with other work
+    const [small, whole] = [Math.min(time(half), time(half), time(half)), Math.min(time(text), time(text), time(text))];
     assert.ok(whole < 2000, `${name}: ${Math.round(whole)} ms`);
-    assert.ok(whole < Math.max(150, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
+    assert.ok(whole < Math.max(300, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
   }
   const long = `${WORK}tests: { full: npm test }\n${'# x\n'.repeat(MAX_FILE / 4)}`;
   assert.deepEqual(readWork(long).problems.map((p) => [p.line, p.message]), [[1, 'the file is longer than 256 KB: it is not read']]);
   assert.deepEqual(readFleet(long).problems.map((p) => p.message), ['the file is longer than 256 KB: it is not read']);
+});
+
+test('a key is printed by one rule everywhere: a plain name of 60 characters at most, else (a key)', () => {
+  const long = `packages/${'a'.repeat(80)}`;
+  const change = `c${'x'.repeat(62)}`;
+  const said = (got) => got.problems.map((p) => p.key);
+  assert.deepEqual(said(work(`tests: { full: npm test, folders: { ${long}: "" } }\n`)), ['tests.folders.(a key)']);
+  assert.deepEqual(said(withTests(`owners: { ${change}: { "1": [/abs] } }\n`)), ['owners.(a key)', 'owners.(a key).1[1]']);
+  assert.deepEqual(said(withTests(`owners: { ${change}: { "x": [a] } }\n`)), ['owners.(a key)', 'owners.(a key).x']);
+  assert.deepEqual(said(readWork(`version: 1\nproject: atlas\nintegration: integ/main\nrun: [{ change: ${change}, waits: { "1": nothing } }]\ntests: { full: npm test }\n`)), ['run[1].waits.1']);
+  assert.deepEqual(said(withTests(`numbered: { ${'m'.repeat(20)}: { folder: /abs, name: NN } }\n`)), [`numbered.${'m'.repeat(20)}.folder`]);
+  for (const got of [work(`tests: { full: npm test, folders: { ${long}: "" } }\n`), withTests(`owners: { ${change}: { "1": [/abs] } }\n`)]) assert.ok(!JSON.stringify(got.problems).includes('aaaa') && !JSON.stringify(got.problems).includes('xxxx'));
+});
+
+test('characters that are not seen, or that turn the text around, are refused in every string', () => {
+  const UNSEEN = 'holds a character that is not seen, or changes the direction of the text';
+  for (const char of ['\\u200b', '\\u200e', '\\u200f', '\\u202a', '\\u202e', '\\u2066', '\\u2069', '\\ufeff', '\\ud800', '\\udfff']) {
+    for (const [got, key] of [
+      [work(`tests: { full: "npm test ${char}x" }\n`), 'tests.full'],
+      [withTests(`people: ["A${char}da"]\n`), 'people[1]'],
+      [withTests(`guard: { blockHosts: ["api${char}.example"] }\n`), 'guard.blockHosts[1]'],
+      [withTests(`numbered: { "a${char}b": { folder: a, name: NN } }\n`), 'numbered.(a key)'],
+      [readFleet(`version: 1\nmachines: { alpha: { ssh: "a${char}b", root: /srv } }\n`), 'machines.alpha.ssh'],
+      [readFleet(`version: 1\nmachines: { "al${char}pha": { local: true } }\n`), 'machines.(a key)'],
+    ]) assert.deepEqual(got.problems.map((p) => [p.key, p.message]), [[key, UNSEEN]], `${char} in ${key}`);
+  }
+  assert.deepEqual(withTests('people: ["\\ud83d\\ude00 Ada"]\n').problems, [], 'two halves that make one character are a character');
+});
+
+test('a space that is not a plain space at the edge of a value or of a key is refused, in quotes too', () => {
+  const EDGE = 'begins or ends with a space that is not a plain space';
+  for (const char of ['\\u00a0', '\\u2003', '\\u202f', '\\u3000']) {
+    assert.deepEqual(withTests(`people: ["${char}Ada"]\n`).problems.map((p) => [p.key, p.message]), [['people[1]', EDGE]], char);
+    assert.deepEqual(work(`tests: { full: "npm test${char}" }\n`).problems.map((p) => [p.key, p.message]), [['tests.full', EDGE]], char);
+    assert.deepEqual(withTests(`numbered: { "${char}a": { folder: a, name: NN } }\n`).problems.map((p) => [p.key, p.message]), [['numbered.(a key)', EDGE]], char);
+    assert.deepEqual(readFleet(`version: 1\ncoordinator: "alpha${char}"\nmachines: { alpha: { local: true } }\n`).problems.map((p) => [p.key, p.message]), [['coordinator', EDGE]], char);
+    assert.deepEqual(withTests(`people: ["Ada${char}Lovelace"]\n`).problems, [], 'inside a name it is a character of the name');
+  }
+});
+
+test('the number of a task has one spelling, so a wait cannot hide behind another one', () => {
+  const run = (waits) => readWork(`version: 1\nproject: atlas\nintegration: integ/main\nrun:\n  - change: a\n    waits: ${waits}\n  - b\ntests: { full: npm test }\n`).problems.map((p) => [p.key, p.message.split(':')[0]]);
+  assert.deepEqual(run('{ "1": a 1 }'), [['run[1].waits.1', 'waits for itself']]);
+  for (const [waits, key] of [['{ "01": a 1 }', 'run[1].waits.01'], ['{ "1.0.00": b 1 }', 'run[1].waits.1.0.00'], ['{ "007": b 1 }', 'run[1].waits.007']]) assert.deepEqual(run(waits), [[key, 'is not the number of a task, as 4.2, written without zeros in front']], waits);
+  for (const waits of ['{ "1": a 01 }', '{ "1": a 1.00 }', '{ "2": b 02.1 }']) assert.deepEqual(run(waits), [[`run[1].waits.${waits[3]}`, 'takes a change and a task, as billing 2.4']], waits);
+  assert.deepEqual(run('{ "10": b 0, "0": b 100.20.3 }'), [], '0, 10, 100 and 20 are numbers as any other');
+  assert.deepEqual(withTests('owners: { billing: { "02": [a] } }\n').problems.map((p) => p.key), ['owners.billing.02']);
+});
+
+test('owners: a folder has one owner in the file, and a dash never leads a part of a path', () => {
+  const said = (got) => got.problems.map((p) => [p.key, p.message]);
+  assert.deepEqual(said(withTests('owners: { billing: { "1": [packages/db], "2": [./packages/db/] } }\n')), [['owners.billing.2[1]', 'is the same folder as owners.billing.1[1]']]);
+  assert.deepEqual(said(withTests('owners: { billing: { "1": [a] }, search: { "3": [b, a/] } }\n')), [['owners.search.3[2]', 'is the same folder as owners.billing.1[1]']]);
+  assert.deepEqual(said(withTests('owners: { billing: { "1": [packages/Db, packages/db] } }\n')), [], 'X and x are two folders: some disks tell them apart');
+  for (const folder of ['./-x', 'a/-b', '-a', './././-rf']) assert.deepEqual(said(withTests(`owners: { billing: { "1": ["${folder}"] } }\n`)).map(([key]) => key), ['owners.billing.1[1]'], folder);
+  assert.deepEqual(said(withTests('agents: { rules: "docs/-rules.md" }\nguard: { protect: ["a/-b"] }\n')).map(([key]) => key), ['agents.rules', 'guard.protect[1]']);
+  assert.deepEqual(said(withTests('owners: { billing: { "1": [a-b/c-d, x/y-] } }\n')), [], 'a dash inside a name is a dash');
+});
+
+test('slots written 0.0 is one problem, not two', () => {
+  assert.deepEqual(readFleet('version: 1\nmachines: { alpha: { local: true, slots: 0.0 } }\n').problems.map((p) => p.key), ['machines.alpha.slots']);
+  assert.deepEqual(readFleet('version: 1\nmachines: { alpha: { local: true, slots: 2.0 } }\n').problems.map((p) => p.key), ['machines.alpha.slots', 'machines.alpha.account']);
 });

@@ -1,0 +1,6 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, search]
+tests: { full: npm test }
+people: ["Ada\u202e", "Li\u200bnus", "\ufeffGrace", "Al\ud800an"]   #! people[1] | is not seen, or changes the direction of the text   #! people[2] | is not seen   #! people[3] | is not seen   #! people[4] | is not seen

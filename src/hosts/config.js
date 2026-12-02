@@ -5,7 +5,7 @@
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readCapped, unreadable } from './read.js';
-import { UNITS, formatProblem, nearest, open } from '../work/core/index.js';
+import { UNITS, formatProblem, named, nearest, open, printable } from '../work/core/index.js';
 
 export const HOSTS_FILE = 'runline.hosts.json';
 export const FLEET_FILE = '.runline/fleet.yaml';
@@ -131,7 +131,7 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
   const accounts = Object.create(null);
   if (!top.has('accounts')) byDefault('accounts', 'none: no machine can be given work without one');
   for (const entry of s.free(top.get('accounts'), 'accounts', P.account, 'a label of lower case letters, digits and dashes, 24 at most: the login stays on the machine', 'a map of accounts by their label') ?? []) {
-    const key = `accounts.${entry.key}`;
+    const key = named('accounts', entry.key);
     const kinds = ACCOUNT_KINDS.join(' or ');
     if (entry.value.kind !== 'map') {
       const kind = s.oneOf(entry.value, key, ACCOUNT_KINDS, kinds);
@@ -155,7 +155,7 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
   let firstLocal = null;
   // beyond the most that are read, the rest is not looked at
   for (const entry of (entries ?? []).slice(0, MOST + 1)) {
-    const key = `machines.${entry.key}`;
+    const key = named('machines', entry.key);
     const fields = s.map(entry.value, key, entry.line, { known: MACHINE, elsewhere: { ...ELSEWHERE, name: 'the name of a machine is its key, written once' } });
     if (!fields) continue;
     const local = fields.has('local') ? s.truth(fields.get('local'), `${key}.local`, 'true or false') : false;
@@ -181,7 +181,8 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
     }
     machine.slots = fields.has('slots') ? s.number(fields.get('slots'), `${key}.slots`, { least: 0, most: 256 }, TAKES.slots) ?? null : null;
     // slots: 0 takes no work, and needs no account
-    if (fields.has('slots') && machine.slots !== 0 && !fields.has('account')) s.say(fields.line('slots'), `${key}.account`, 'is missing: a machine with slots names its account');
+    const none = fields.get('slots')?.kind === 'scalar' && fields.get('slots').value === 0;
+    if (fields.has('slots') && !none && !fields.has('account')) s.say(fields.line('slots'), `${key}.account`, 'is missing: a machine with slots names its account');
     if (!fields.has('slots')) byDefault(`${key}.slots`, 'none: shown on the page, never given work');
     machine.work = Number(machine.slots) > 0;
     machine.limits = { load: null, freeMemory: null, freeDisk: null };

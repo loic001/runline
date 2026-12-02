@@ -3,7 +3,7 @@
 // who touches what (owners, numbered), what agents are told (agents), what is enforced (guard).
 // Only version, project, integration, run and tests.full are required.
 
-import { open } from './shape.js';
+import { named, open } from './shape.js';
 
 export const WORK_FILE = '.runline/work.yaml';
 
@@ -11,16 +11,17 @@ const SECTIONS = ['version', 'project', 'integration', 'run', 'people', 'tests',
 const IN_FLEET = 'machines go in .runline/fleet.yaml, which serves every project: the file of a project names none';
 const ELSEWHERE = Object.fromEntries(['machines', 'machine', 'coordinator', 'accounts', 'account', 'fleet', 'hosts', 'ssh', 'slots', 'limits'].map((key) => [key, IN_FLEET]));
 
-const INSIDE = '(?!-)(?!.*(?:^|/)\\.\\.(?:/|$))'; // never out of the project by .., never read as an option by a leading dash
+const INSIDE = '(?!.*(?:^|/)-)(?!.*(?:^|/)\\.\\.(?:/|$))'; // never out of the project by .., no part read as an option by a dash in front
+const NUMBER = '(?:0|[1-9][0-9]{0,2})'; // one spelling: no zero in front
 /** The shapes of the words of the file. The same sources are in schemas/work.schema.json. */
 export const WORK_SHAPES = {
   project: '^[a-z][a-z0-9-]{0,23}$',
   // a branch by the rules of git: not HEAD, no .., no //, no part that begins with a dot or a dash or ends in .lock, no / or dot at the end
   branch: '^(?!HEAD$)(?!/)(?!.*(?:\\.\\.|//|\\.lock(?:/|$)|(?:^|/)[.-]))[A-Za-z0-9._/-]{0,99}[A-Za-z0-9_-]$',
   change: '^[a-z0-9][a-z0-9-]{0,63}$',
-  task: '^[0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}$',
-  wait: '^[a-z0-9][a-z0-9-]{0,63} [0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}$',
-  group: '^[0-9]{1,3}(?:\\.[0-9]{1,3})?$',
+  task: `^${NUMBER}(?:\\.${NUMBER}){0,2}$`,
+  wait: `^[a-z0-9][a-z0-9-]{0,63} ${NUMBER}(?:\\.${NUMBER}){0,2}$`,
+  group: `^${NUMBER}(?:\\.${NUMBER})?$`,
   person: '^\\S(?:[^\\n\\r]{0,38}\\S)?$',
   command: '^\\S(?:[^\\n\\r]{0,498}\\S)?$',
   folder: `^${INSIDE}[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*/?$`,
@@ -137,8 +138,8 @@ export function readWork(text, { file = WORK_FILE } = {}) {
       const fields = s.map(item, key, item.line, { known: ['change', 'waits'], required: ['change'] });
       const change = s.words(fields.get('change'), `${key}.change`, P.change, TAKES.change);
       const waits = [];
-      for (const entry of s.free(fields.get('waits'), `${key}.waits`, P.task, 'the number of a task, as 4.2') ?? []) {
-        const after = s.words(entry.value, `${key}.waits.${entry.key}`, P.wait, 'a change and a task, as billing 2.4');
+      for (const entry of s.free(fields.get('waits'), `${key}.waits`, P.task, 'the number of a task, as 4.2, written without zeros in front') ?? []) {
+        const after = s.words(entry.value, named(`${key}.waits`, entry.key), P.wait, 'a change and a task, as billing 2.4');
         if (after) waits.push({ task: entry.key, after: { change: after.split(' ')[0], task: after.split(' ')[1] }, line: entry.line });
       }
       if (change) run.push({ change, waits, line: item.line, key });
@@ -197,25 +198,25 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     tests.full = s.words(testing.get('full'), 'tests.full', P.command, TAKES.command, { command: true });
     if (!testing.has('folders')) byDefault('tests.folders', 'none: only the full suite is known');
     for (const entry of s.free(testing.get('folders'), 'tests.folders', P.folder, 'a folder of the project (a path from its root, without ..)') ?? []) {
-      tests.folders[entry.key] = s.words(entry.value, `tests.folders.${entry.key}`, P.command, TAKES.command, { command: true });
+      tests.folders[entry.key] = s.words(entry.value, named('tests.folders', entry.key), P.command, TAKES.command, { command: true });
     }
   }
 
-  // owners: so two agents never touch the same folders
+  // owners: so two agents never touch the same folders. A folder has one owner in the file.
   const owners = map();
+  const owned = new Map();
   if (!top.has('owners')) byDefault('owners', 'none: no folder is owned');
   for (const entry of s.free(top.get('owners'), 'owners', P.change, TAKES.change) ?? []) {
-    const key = `owners.${entry.key}`;
+    const key = named('owners', entry.key);
     if (runRead && !listed.has(entry.key)) s.say(entry.line, key, 'is not a change that run lists');
     owners[entry.key] = map();
-    for (const group of s.free(entry.value, key, P.group, 'the number of a group of tasks, as 2') ?? []) {
-      const seen = new Map();
+    for (const group of s.free(entry.value, key, P.group, 'the number of a group of tasks, as 2, written without zeros in front') ?? []) {
       owners[entry.key][group.key] = [];
-      for (const folder of s.wordList(group.value, `${key}.${group.key}`, 'a list of folders', P.folder, TAKES.folder) ?? []) {
+      for (const folder of s.wordList(group.value, named(key, group.key), 'a list of folders', P.folder, TAKES.folder) ?? []) {
         const one = sameFolder(folder.value);
-        if (seen.has(one)) s.say(folder.line, folder.key, `is the same folder as item ${seen.get(one)} of this group`);
+        if (owned.has(one)) s.say(folder.line, folder.key, `is the same folder as ${owned.get(one)}`);
         else {
-          seen.set(one, Number(/\[(\d+)\]$/.exec(folder.key)[1]));
+          owned.set(one, folder.key);
           owners[entry.key][group.key].push(one);
         }
       }
@@ -226,7 +227,7 @@ export function readWork(text, { file = WORK_FILE } = {}) {
   const numbered = map();
   if (!top.has('numbered')) byDefault('numbered', 'none: nothing is numbered');
   for (const entry of s.free(top.get('numbered'), 'numbered', P.label, 'a name of letters, digits and dashes, as migrations') ?? []) {
-    const key = `numbered.${entry.key}`;
+    const key = named('numbered', entry.key);
     const fields = s.map(entry.value, key, entry.line, { known: ['folder', 'name'], required: ['folder', 'name'] });
     if (!fields) continue;
     numbered[entry.key] = {

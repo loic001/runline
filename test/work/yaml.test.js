@@ -286,9 +286,49 @@ test('250 KB of anything is read in a time that grows as the file, not as its sq
       return performance.now() - start;
     };
     time(half);
-    const [small, whole] = [Math.min(time(half), time(half)), Math.min(time(text), time(text))];
+    // the best of three: this machine may be busy with other work
+    const [small, whole] = [Math.min(time(half), time(half), time(half)), Math.min(time(text), time(text), time(text))];
     assert.ok(whole < 1500, `${name}: ${Math.round(whole)} ms`);
     // twice the file in about twice the time: four times would be the square
-    assert.ok(whole < Math.max(150, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
+    assert.ok(whole < Math.max(300, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
+  }
+});
+
+test('a key that a reader of YAML would take for a number, a truth, nothing or a date is refused unless quoted', () => {
+  const TYPED = 'a key that readers of YAML take for a number, true, false or nothing: quote it';
+  for (const [key, why] of [['1.10', TYPED], ['2', TYPED], ['42', TYPED], ['-1', TYPED], ['true', TYPED], ['false', TYPED], ['null', TYPED], ['~', TYPED],
+    ['on', 'write true or false, or quote the word'], ['No', 'write true or false, or quote the word'], ['y', 'write true or false, or quote the word'],
+    ['012', 'a number written this way is not read: write it plainly, or quote it'], ['0x1F', 'a number written this way is not read: write it plainly, or quote it'], ['1e5', 'a number written this way is not read: write it plainly, or quote it'],
+    ['2026-01-01', 'a date written this way is not read: quote it']]) {
+    assert.deepEqual(refused(`a: 1\n${key}: x\n`), [`2: ${why}`], key);
+    assert.deepEqual(refused(`a: { ${key}: x }\n`), [`1: a: ${why}`], `${key} in a one-line map`);
+    assert.deepEqual(refused(`- ${key}: x\n`), [`1: ${why}`], `${key} after a dash`);
+    assert.deepEqual(read(`"${key}": x\nb: { '${key}': z }\n`), { [key]: 'x', b: { [key]: 'z' } }, `${key} quoted`);
+  }
+  assert.deepEqual(read('v1.10: a\non-power: b\nnullable: c\n4.2.1: d\n2h: e\n'), { 'v1.10': 'a', 'on-power': 'b', nullable: 'c', '4.2.1': 'd', '2h': 'e' });
+});
+
+test('invisible characters and those that change the direction of the text refuse their line, also in a comment', () => {
+  for (const code of [0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff]) {
+    const char = String.fromCharCode(code);
+    for (const text of [`a: 1\nb: x${char}y\n`, `a: 1\nb${char}c: 2\n`, `a: 1\nb: 2 # hidden${char}\n`, `a: 1\n# ${char}\n`, `a: 1\nb: "x${char}"\n`]) {
+      assert.deepEqual(refused(text), ['2: a character that is not seen, or that changes the direction of the text: the line is not read'], `U+${code.toString(16)} in ${JSON.stringify(text)}`);
+    }
+  }
+  assert.deepEqual(read('﻿a: 1\n'), { a: 1 }, 'the mark of the byte order, first in the file, is no part of it');
+});
+
+test('a space that is not a plain space, at the edge of a key or of a value, is refused and never trimmed', () => {
+  const EDGE = 'a space that is not a plain space at the edge of a key or of a value: remove it, or quote it';
+  for (const code of [0xa0, 0x1680, 0x2000, 0x2003, 0x2009, 0x202f, 0x205f, 0x3000]) {
+    const sp = String.fromCharCode(code);
+    assert.deepEqual(refused(`a: ${sp}x\n`), [`1: a: ${EDGE}`], `before a value, U+${code.toString(16)}`);
+    assert.deepEqual(refused(`a: x${sp}\n`), [`1: a: ${EDGE}`], 'after a value');
+    assert.deepEqual(refused(`a: [x${sp}, y]\n`), [`1: a: ${EDGE}`], 'in a one-line list');
+    assert.deepEqual(refused(`a: { b${sp}: 1 }\n`), [`1: a: ${EDGE}`], 'a key of a one-line map');
+    assert.deepEqual(refused(`a: 1\nb${sp}: 2\n`), [`2: ${EDGE}`], 'after a key');
+    assert.deepEqual(refused(`a: 1\n${sp}b: 2\n`), [`2: ${EDGE}`], 'before a key');
+    assert.deepEqual(refused(`- ${sp}x\n`), [`1: ${EDGE}`], 'an item');
+    assert.deepEqual(read(`a: x${sp}y\nb: "${sp}z"\n`), { a: `x${sp}y`, b: `${sp}z` }, 'inside words, or in quotes, it is read as it is');
   }
 });

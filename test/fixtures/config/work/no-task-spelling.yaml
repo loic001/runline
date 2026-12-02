@@ -1,0 +1,11 @@
+version: 1
+project: atlas
+integration: integ/main
+run:
+  - change: billing
+    waits: { "04.2": search 1, "4.2": search 2.04, "4.20": search 01 }   #! run[1].waits.04.2 | is not the number of a task   #! run[1].waits.4.2 | takes a change and a task   #! run[1].waits.4.20 | takes a change and a task
+  - search
+tests: { full: npm test }
+owners:
+  billing:
+    "02": [packages/db]   #! owners.billing.02 | is not the number of a group of tasks

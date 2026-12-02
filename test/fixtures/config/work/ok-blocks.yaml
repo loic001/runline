@@ -8,7 +8,7 @@ run:
 - change: search
   waits:
     "4.2": billing 2.4
-    1: billing 1.1
+    "1": billing 1.1
 - reports
 people:
   - Ada
@@ -20,8 +20,8 @@ tests:
     apps/api: TOKEN=$CI_TOKEN npm test -w api
 owners:
   billing:
-    2: [packages/db]
-    2.1:
+    "2": [packages/db]
+    "2.1":
       - apps/api/src/billing
   search: {}
 numbered:

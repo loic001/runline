@@ -5,4 +5,4 @@ run: [billing, search]
 tests: { full: npm test }
 owners:
   billing:
-    "2": [packages/db, apps/api, ./packages/db/]   #! owners.billing.2[3] | is the same folder as item 1 of this group
+    "2": [packages/db, apps/api, ./packages/db/]   #! owners.billing.2[3] | is the same folder as owners.billing.2[1]

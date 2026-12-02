@@ -157,7 +157,7 @@ agents:
   timeLimit: 2
 guard:
   blockHost: [api.payments.example]
-  removeEnv: [sk-live-0000000000000000]
+  removeEnv: [AKIAIOSFODNN7EXAMPLE]
 ```
 
 ```text

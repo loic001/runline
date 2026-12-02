@@ -2,7 +2,7 @@
 // for a key that is not known, the nearest known one. All of them are gathered, none
 // stops the reading, and none ever carries a value: a value may be a secret.
 
-import { SECRET_MESSAGE, hasControl, looksSecret, printable, shown } from './secret.js';
+import { SECRET_MESSAGE, hasControl, hasOddEdge, hasUnseen, looksSecret, printable, shown } from './secret.js';
 import { UNITS } from './units.js';
 import { nearest } from './words.js';
 import { parseYaml } from './yaml.js';
@@ -16,6 +16,8 @@ const what = (node) => (node.kind === 'map' ? 'a map' : node.kind === 'list' ? '
   : node.value === null ? 'nothing' : typeof node.value === 'string' ? 'words' : typeof node.value === 'number' ? 'a number' : 'true or false');
 
 export const under = (key, name) => (key ? `${key}.${name}` : name);
+/** A key a person chose, as it goes in the key of a problem: the one rule of `shown`, for every key. */
+export const named = (key, name) => under(key, shown(name) ?? SAID);
 
 /** One line for the terminal: `file:line  key: message`. */
 export const formatProblem = ({ file, line, key, message }) => printable(`${file}:${line}  ${key ? `${key}: ` : ''}${message}`);
@@ -41,7 +43,9 @@ export function open(text, file, spec) {
   /** What is wrong with a text before its own shape is looked at, or null. Its length first: no pattern runs on a long one. */
   const refusal = (text, most, command) => (text.length > most ? `is longer than ${most} characters`
     : hasControl(text) ? 'holds a control character'
-      : looksSecret(text, { command }) ? SECRET_MESSAGE : null);
+      : hasUnseen(text) ? 'holds a character that is not seen, or changes the direction of the text'
+        : hasOddEdge(text) ? 'begins or ends with a space that is not a plain space'
+          : looksSecret(text, { command }) ? SECRET_MESSAGE : null);
 
   /** Words that match, or undefined after saying why not. A `command` is checked for known key formats only. */
   function words(node, key, pattern, takes, { command = false } = {}) {
@@ -123,7 +127,7 @@ export function open(text, file, spec) {
     return node.entries.filter((entry) => {
       const why = refusal(entry.key, MAX_KEY, false);
       if (why) say(entry.line, under(key, SAID), why);
-      else if (!pattern.test(entry.key)) say(entry.line, under(key, shown(entry.key) ?? SAID), `is not ${isNot}`);
+      else if (!pattern.test(entry.key)) say(entry.line, named(key, entry.key), `is not ${isNot}`);
       else return true;
       return false;
     });
