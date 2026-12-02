@@ -98,3 +98,10 @@ Loïc: "est-ce que c'est sur mon Mac ou est-ce que non, c'est en remote ? Il fau
 | A card opens the machine; its own `Only its agents` filters; `m` goes through the machines. | Opening and filtering are two gestures: one click doing both would hide agents behind a drawer. |
 
 Not done: reading Windows memory (it gives the free memory of Node), the history across restarts, sending a task from the page (runline stays read only).
+
+## 2026-12-02, review of the machines
+
+| Finding | Done | Why, and what is left |
+| --- | --- | --- |
+| Answers of other machines are not limited in size: up to 64 MB each, any number of entries, joined, merged and diffed in full every 2 s. Reproduced by `test/hosts-ssh.test.js`: 31 machines of 2,000 agents each took 19 s to publish. | Fixed. An answer is 8 MB at most (a real one is about 1 MB for 200 agents). `readAnswer` keeps at most 1,000 entries of each kind per machine, all its snapshots together; what it drops is added to `skipped` of the snapshot's source. The merge no longer scans every attempt for each agent, every agent for each run, every task for each plan: grouped once, it was the square of the entries. | 31 machines at the cap publish in about 300 to 600 ms on this Mac, depending on its load; the test checks that the time grows as the number of machines (31 machines under 16 times 4), not as its square, since a fixed bound fails on a busy machine. A machine with more than 1,000 agents shows only the first 1,000 and says so under Sources. The 32 buffers of 8 MB can still be held at once, 256 MB at worst. |
+| The next task could go to a busy machine rather than an ok one: the room counts only load and RAM, so a machine busy by its disk (under 10 % free) or by memory pressure warn won, and its reason hid it. Reproduced by `test/machines.test.js`. | Fixed. An ok machine goes before a busy one, then the most room. A busy machine chosen says why: `a has the most room, though it is busy (6 % of the disk free): ...`. | Disk and pressure still do not enter the room itself: between two busy machines, the one with more processor and memory wins. |

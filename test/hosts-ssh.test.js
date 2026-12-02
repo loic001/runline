@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { readHosts } from '../src/hosts/config.js';
-import { pull, readAnswer, sshCommand } from '../src/hosts/ssh.js';
+import { EACH, MOST, pull, readAnswer, sshCommand } from '../src/hosts/ssh.js';
+import { diff, merge } from '../src/core/index.js';
+import { joinMachines } from '../src/hosts/join.js';
 
 const [, FORGE] = readHosts([{ name: 'mac', local: true }, { name: 'forge', ssh: 'ubuntu@10.0.0.11', root: '/home/ubuntu/atlas/app', runline: '/home/ubuntu/runline/bin/runline.js' }], 'x');
 const ANSWER = JSON.stringify({ schema: 1, kind: 'machine', now: 5, metrics: { cores: 4 }, snapshots: [{ schema: 1, source: { id: 'git' } }] });
@@ -81,4 +83,65 @@ test('an answer too long is cut, not kept in memory', async () => {
 test('at most 32 snapshots are taken from a machine', () => {
   const many = { schema: 1, kind: 'machine', snapshots: Array.from({ length: 40 }, () => ({})) };
   assert.equal(readAnswer(JSON.stringify(many)).snapshots.length, 32);
+});
+
+/** A valid answer of `n` agents, each with an attempt and an event, as a broken machine could send. */
+function crowded(n) {
+  const agents = [];
+  const attempts = [];
+  const events = [];
+  for (let i = 0; i < n; i += 1) {
+    agents.push({ id: `claude:a${i}`, label: `agent ${i}` });
+    attempts.push({ id: `claude:a${i}.1`, agentId: `claude:a${i}`, startedAt: 1000 + i, lastSignAt: 2000 + i });
+    events.push({ id: `claude:e${i}`, kind: 'commit', title: 'x', at: 1000 + i, agentId: `claude:a${i}` });
+  }
+  const snapshot = { schema: 1, source: { id: 'claude', label: 'Claude Code', status: 'ok', readAt: 5000, skipped: 3 }, agents, attempts, events };
+  return { schema: 1, kind: 'machine', metrics: { cores: 4 }, snapshots: [snapshot, { ...snapshot, source: { ...snapshot.source, id: 'other', skipped: 0 } }] };
+}
+
+test('a machine sends at most a few MB: a real answer is far smaller', async () => {
+  assert.ok(MOST <= 8 * 1024 * 1024, `MOST is ${MOST}`);
+  const fake = fakeSpawn({ out: 'x'.repeat(MOST + 1), hang: true });
+  await assert.rejects(pull(FORGE, { start: fake.start }), /too long/);
+});
+
+test('each kind of entry is capped for the whole machine, what is dropped is counted', () => {
+  const { snapshots } = readAnswer(JSON.stringify(crowded(EACH + 500)));
+  const [first, second] = snapshots;
+  assert.equal(first.agents.length, EACH);
+  assert.equal(first.attempts.length, EACH);
+  assert.equal(second.agents.length, 0); // the budget is for the machine, not for each snapshot
+  assert.equal(first.source.skipped, 3 + 3 * 500);
+  assert.equal(second.source.skipped, 3 * (EACH + 500));
+  assert.equal(snapshots.reduce((n, s) => n + s.agents.length + s.attempts.length + s.events.length, 0), 3 * EACH);
+  // A snapshot without a source is still cut, and stays unreadable later.
+  const odd = readAnswer(JSON.stringify({ schema: 1, kind: 'machine', snapshots: [{ agents: crowded(EACH + 1).snapshots[0].agents }] }));
+  assert.equal(odd.snapshots[0].agents.length, EACH);
+});
+
+test('32 machines that each send too much publish in a time that grows with them, not with its square', () => {
+  const answer = JSON.stringify(crowded(8000));
+  assert.ok(answer.length < MOST);
+  const now = 10_000;
+  // The second publish of `count` machines at the cap, the fastest of three: the page may share the processor.
+  const timed = (count) => {
+    const remotes = Array.from({ length: count }, (_, i) => ({ name: `vps-${i}`, snapshots: readAnswer(answer).snapshots, reachable: true, error: null }));
+    const publish = (older) => {
+      const next = merge(joinMachines({ local: { name: 'mac', snapshots: [] }, remotes, now }), { now });
+      diff(older, next);
+      return next;
+    };
+    const first = publish(merge([], { now }));
+    let best = Infinity;
+    for (let run = 0; run < 3; run += 1) {
+      const began = performance.now();
+      assert.equal(publish(first).agents.length, count * EACH);
+      best = Math.min(best, performance.now() - began);
+    }
+    return best;
+  };
+  const few = timed(4);
+  const all = timed(31);
+  // 31 is 7.75 times 4: about 8 times longer when linear, about 30 when every agent scanned every attempt.
+  assert.ok(all < few * 16, `4 machines ${Math.round(few)} ms, 31 machines ${Math.round(all)} ms`);
 });

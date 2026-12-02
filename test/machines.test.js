@@ -69,7 +69,7 @@ test('where to send the next task: the most room among machines that answer and 
   const vps = { name: 'vps', reachable: false, metrics: metrics({ load: 0, free: 32 }) };
   assert.deepEqual(nextMachine([mac, forge, vps]), { name: 'forge', why: 'forge has the most room: load 4 for 16 cores, 41 GB of RAM available.' });
   assert.equal(nextMachine([mac, vps]).name, 'mac');
-  assert.match(nextMachine([mac, vps]).why, /^mac is the only one with room: load 9 for 12 cores/);
+  assert.match(nextMachine([mac, vps]).why, /^mac is the only one with room, though it is busy \(22 % of the RAM available\): load 9 for 12 cores/);
   const full = { ...mac, metrics: metrics({ load: 20 }) };
   assert.deepEqual(nextMachine([full, vps]), { name: null, why: 'Every machine that answers is saturated: wait, or free one.' });
   assert.deepEqual(nextMachine([vps]), { name: null, why: 'No machine answers yet.' });
@@ -79,4 +79,21 @@ test('where to send the next task: the most room among machines that answer and 
   const b = { name: 'a-box', reachable: true, metrics: metrics({ cores: 32, load: 0, free: 32 }) };
   assert.equal(nextMachine([a, b]).name, 'a-box');
   assert.equal(nextMachine([a, { ...b, metrics: metrics({ cores: 8, load: 0, free: 32 }) }]).name, 'a-box');
+});
+
+test('an ok machine goes before a busy one, whatever their room; a busy one chosen says why', () => {
+  // A has room by load and RAM, but 6 % of its disk free; B is ok.
+  const a = { name: 'a', reachable: true, metrics: metrics({ cores: 8, load: 0.5, ram: 16, free: 12, disk: 0.06 }) };
+  const b = { name: 'b', reachable: true, metrics: metrics({ cores: 8, load: 4, ram: 16, free: 8, disk: 0.5 }) };
+  assert.equal(machineLook(a).look, 'busy');
+  assert.equal(machineLook(b).look, 'ok');
+  assert.equal(nextMachine([a, b]).name, 'b');
+  assert.equal(nextMachine([b, a]).name, 'b');
+  const warned = { ...a, metrics: metrics({ cores: 8, load: 0.5, ram: 16, free: 12, pressure: 'warn' }) };
+  assert.equal(nextMachine([warned, b]).name, 'b');
+  // Only busy machines: the one with the most room, and the reason it is busy.
+  assert.deepEqual(nextMachine([a, warned]), {
+    name: 'a', why: 'a has the most room, though it is busy (6 % of the disk free): load 0.5 for 8 cores, 12 GB of RAM available.',
+  });
+  assert.equal(nextMachine([warned]).why, 'a is the only one with room, though it is busy (memory pressure warn): load 0.5 for 8 cores, 12 GB of RAM available.');
 });

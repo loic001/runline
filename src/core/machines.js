@@ -62,14 +62,16 @@ export function machineLook({ reachable, metrics }) {
   if (!reachable) return { look: 'unreachable', why: 'It does not answer.' };
   if (!metrics) return { look: 'reading', why: 'Not read yet.' };
   for (const look of ['saturated', 'busy']) {
-    const over = RULES.flatMap(([name, of, beyond, say]) => {
-      const v = of(metrics);
-      return v !== null && beyond(v, LIMITS[look][name]) ? [say(v, metrics)] : [];
-    });
+    const over = overLimits(metrics, look);
     if (over.length) return { look, why: `${capital(over.join(', '))}.` };
   }
   return { look: 'ok', why: 'Below every limit.' };
 }
+
+const overLimits = (metrics, look) => RULES.flatMap(([name, of, beyond, say]) => {
+  const v = of(metrics);
+  return v !== null && beyond(v, LIMITS[look][name]) ? [say(v, metrics)] : [];
+});
 
 /**
  * Room left, 0 to 1: the scarcer of the processor and the memory, each measured
@@ -85,7 +87,9 @@ export function headroom(metrics) {
 }
 
 /**
- * Where to send the next task: the reachable machine, not saturated, with the most room.
+ * Where to send the next task: the reachable machine, not saturated, ok before
+ * busy (room counts only the processor and the memory, not the disk nor the
+ * pressure that make a machine busy), then with the most room.
  * `machines`: `{ name, reachable, metrics }`. Gives `{ name, why }`, or `{ name: null, why }`.
  */
 export function nextMachine(machines) {
@@ -97,11 +101,13 @@ export function nextMachine(machines) {
     if (!reached.length) return { name: null, why: 'No machine answers yet.' };
     return { name: null, why: 'Every machine that answers is saturated: wait, or free one.' };
   }
-  const best = open.toSorted((a, b) => b.room - a.room || freeCores(b.metrics) - freeCores(a.metrics) || a.name.localeCompare(b.name))[0];
+  const busy = (m) => (m.look === 'busy' ? 1 : 0);
+  const best = open.toSorted((a, b) => busy(a) - busy(b) || b.room - a.room || freeCores(b.metrics) - freeCores(a.metrics) || a.name.localeCompare(b.name))[0];
   const m = best.metrics;
   const ram = m.ram.available >= 1e9 ? `${round(m.ram.available / 1e9)} GB of RAM available` : `${percent(ramFree(m))} of the RAM available`;
   const most = open.length > 1 ? 'has the most room' : 'is the only one with room';
-  return { name: best.name, why: `${best.name} ${most}: load ${round(m.load[0])} for ${m.cores} cores, ${ram}.` };
+  const though = best.look === 'busy' ? `, though it is busy (${overLimits(m, 'busy').join(', ')})` : '';
+  return { name: best.name, why: `${best.name} ${most}${though}: load ${round(m.load[0])} for ${m.cores} cores, ${ram}.` };
 }
 
 const freeCores = (m) => m.cores - m.load[0];

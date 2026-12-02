@@ -12,14 +12,17 @@ export function merge(snapshots, options) {
   for (const r of reads) dropOrphans(r);
   const all = Object.fromEntries(KINDS.map((kind) => [kind, reads.flatMap((r) => r[kind])]));
   const has = Object.fromEntries(KINDS.map((kind) => [kind, new Set(all[kind].map((e) => e.id))]));
-  const refusedOf = new Map(reads.map((r) => [r.source.id, r.refused]));
-  const refused = (kind, id) => refusedOf.get(sourceOfId(id))[kind].filter((v) => v === id).length;
+  const refusedOf = new Map(reads.map((r) => [r.source.id, Object.fromEntries(Object.entries(r.refused).map(([kind, ids]) => [kind, counts(ids)]))]));
+  const refused = (kind, id) => refusedOf.get(sourceOfId(id))[kind].get(id) ?? 0;
   const link = (kind, id) => (has[kind].has(id) ? id : null);
   const sourceOk = new Map(reads.map((r) => [r.source.id, r.source.status === 'ok']));
 
+  // Grouped once: a scan per agent, run or plan grows as the square of what 32 machines send.
+  const attemptsOf = Map.groupBy(all.attempts, (t) => t.agentId);
+  const tasksOf = Map.groupBy(all.tasks, (t) => t.planId);
   const attempts = [];
   const agents = all.agents.map((agent) => {
-    const own = all.attempts.filter((t) => t.agentId === agent.id).sort(byTime);
+    const own = [...(attemptsOf.get(agent.id) ?? [])].sort(byTime);
     const context = { ...options, sourceOk: sourceOk.get(sourceOfId(agent.id)) };
     const told = own.map((t, i) => ({
       ...t, number: i + 1, ...attemptState(t, { ...context, nextStartedAt: own[i + 1]?.startedAt ?? null }),
@@ -31,13 +34,14 @@ export function merge(snapshots, options) {
       state: agentState([...(refused('agents', agent.id) ? ['unknown'] : []), ...told.map((t) => t.state)]),
     };
   });
+  const agentsOf = Map.groupBy(agents, (a) => a.runId);
   const runs = all.runs.map((run) => {
-    const own = agents.filter((a) => a.runId === run.id);
+    const own = agentsOf.get(run.id) ?? [];
     const starts = own.map((a) => a.startedAt).filter((t) => t !== null);
     return withPhases({ ...run, startedAt: run.startedAt ?? (starts.length ? Math.min(...starts) : null) }, own, refused('runs', run.id) > 0);
   });
   const plans = all.plans.map((plan) => {
-    const own = all.tasks.filter((t) => t.planId === plan.id);
+    const own = tasksOf.get(plan.id) ?? [];
     return { ...plan, done: own.filter((t) => t.done).length, total: own.length + refused('plans', plan.id) };
   });
   const linked = (e) => ({ ...e, agentId: link('agents', e.agentId), ...('runId' in e && { runId: link('runs', e.runId) }) });
@@ -51,6 +55,7 @@ export function merge(snapshots, options) {
 }
 
 const sourceOfId = (id) => id.split(':')[0];
+const counts = (ids) => ids.reduce((n, id) => n.set(id, (n.get(id) ?? 0) + 1), new Map());
 
 function read(raw, i, now) {
   try {
