@@ -129,3 +129,14 @@ test('the outcome of a run is one of three, or not known', () => {
   assert.deepEqual(['completed', 'killed', 'failed', undefined].map((o) => read(o).runs[0].outcome), ['completed', 'killed', 'failed', null]);
   assert.equal(read('fine').runs.length, 0);
 });
+
+test('a need may carry its choices and its last answer; a bad answer drops the need', () => {
+  const got = readSnapshot(snapshot({ needs: [
+    { id: 'acme:n1', title: 'Lamp' },
+    { id: 'acme:n2', title: 'Pier', choices: ['Yes', 'No'], answer: { text: 'Yes', at: 5 } },
+    { id: 'acme:n3', title: 'Bad', choices: [1] },
+    { id: 'acme:n4', title: 'Bad', answer: { text: 'x' } },
+  ] }));
+  assert.deepEqual(got.needs.map((n) => [n.id, n.choices, n.answer]), [['acme:n1', [], null], ['acme:n2', ['Yes', 'No'], { text: 'Yes', at: 5 }]]);
+  assert.equal(got.source.skipped, 2);
+});

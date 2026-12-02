@@ -99,3 +99,60 @@ test('what opens the browser works once, and for some seconds only', () => {
   assert.equal(guard.opens(request({ cookie: undefined, 'sec-fetch-site': 'cross-site' }, { url: `/?once=${again}` })), false);
   assert.equal(opens(again), true);
 });
+
+// Writing an answer: one route, POST only there, and only when it is on.
+const writer = createGuard({ port: 5000, token: TOKEN, session: SESSION, nonce: 'nonce', writes: true });
+const page = writer.pageToken();
+const answer = (headers = {}, more = {}) => writer.refusal(request({
+  origin: 'http://127.0.0.1:5000', 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'content-length': '40', 'x-runline-token': page, ...headers,
+}, { method: 'POST', url: '/nonce/api/answer', ...more }))?.status ?? 'allowed';
+
+test('an answer is posted with the cookie, its own origin, the token of the page, JSON and a small body', () => {
+  assert.equal(answer(), 'allowed');
+  assert.equal(answer({ 'content-type': 'application/json; charset=utf-8', 'sec-fetch-site': undefined }), 'allowed');
+  assert.equal(answer({ 'content-length': '8192' }), 'allowed');
+});
+
+test('an answer without the cookie, or with a wrong one, is refused', () => {
+  for (const cookie of [undefined, '', `runline-5000=${SESSION}x`, `runline-5000=${TOKEN}`]) assert.equal(answer({ cookie }), 401, String(cookie));
+});
+
+test('an answer from another origin, another site or without an origin is refused', () => {
+  for (const origin of [undefined, 'null', 'http://evil.test', 'http://localhost:5000', 'http://127.0.0.1:5001', 'https://127.0.0.1:5000', ['http://127.0.0.1:5000', 'http://127.0.0.1:5000']]) assert.equal(answer({ origin }), 403, String(origin));
+  for (const site of ['cross-site', 'same-site', 'none']) assert.equal(answer({ 'sec-fetch-site': site }), 403, site);
+  assert.equal(answer({ host: 'evil.test' }), 403);
+});
+
+test('an answer without the token of a page, or with a wrong one, is refused', () => {
+  for (const given of [undefined, '', 'x', `${page}x`, page.slice(1), TOKEN, SESSION, [page, page]]) assert.equal(answer({ 'x-runline-token': given }), 403, String(given));
+  const other = createGuard({ port: 5000, token: TOKEN, session: SESSION, nonce: 'nonce', writes: true });
+  assert.equal(other.refusal(request({ origin: 'http://127.0.0.1:5000', 'content-type': 'application/json', 'content-length': '2', 'x-runline-token': page }, { method: 'POST', url: '/nonce/api/answer' }))?.status, 403);
+});
+
+test('each page has its own token, and the oldest are forgotten', () => {
+  const g = createGuard({ port: 5000, token: TOKEN, session: SESSION, nonce: 'nonce', writes: true });
+  const first = g.pageToken();
+  assert.notEqual(first, g.pageToken());
+  for (let i = 0; i < 70; i += 1) g.pageToken();
+  const asks = (key) => g.refusal(request({ origin: 'http://127.0.0.1:5000', 'content-type': 'application/json', 'content-length': '2', 'x-runline-token': key }, { method: 'POST', url: '/nonce/api/answer' }))?.status ?? 'allowed';
+  assert.deepEqual([asks(first), asks(g.pageToken())], [403, 'allowed']);
+});
+
+test('an answer that is not JSON, too big, without a length, or chunked is refused', () => {
+  for (const type of [undefined, '', 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data', 'application/jsonx', ['application/json', 'application/json']]) assert.equal(answer({ 'content-type': type }), 415, String(type));
+  assert.equal(answer({ 'content-length': '8193' }), 413);
+  assert.equal(answer({ 'content-length': '99999999999' }), 413);
+  assert.equal(answer({ 'content-length': undefined }), 411);
+  assert.equal(answer({ 'content-length': 'x' }), 400);
+  assert.equal(answer({ 'transfer-encoding': 'chunked' }), 400);
+});
+
+test('POST anywhere else, or any other method there, is refused as before', () => {
+  for (const url of ['/nonce/api/answer/', '/nonce/api/answer?x=1', '/nonce/api/stream', '/nonce/web/', '/api/answer']) assert.equal(answer({}, { url }), 405, url);
+  for (const method of ['PUT', 'PATCH', 'DELETE', 'post']) assert.equal(answer({}, { method }), 405, method);
+});
+
+test('read only: no route takes a POST, and no page gets a token', () => {
+  assert.equal(guard.pageToken(), null);
+  assert.equal(guard.refusal(request({ origin: 'http://127.0.0.1:5000', 'content-type': 'application/json', 'content-length': '2', 'x-runline-token': page }, { method: 'POST', url: '/nonce/api/answer' }))?.status, 405);
+});

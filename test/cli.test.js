@@ -15,10 +15,11 @@ const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const env = (home) => ({ PATH: process.env.PATH, HOME: home, USERPROFILE: home });
 
 test('options', () => {
-  const plain = { demo: false, json: false, open: true, port: null, help: false, version: false };
+  const plain = { demo: false, json: false, open: true, port: null, readOnly: false, help: false, version: false };
   assert.deepEqual(readArgs([]), plain);
   assert.deepEqual(readArgs(['--demo', '--port', '5000', '--no-open']), { ...plain, demo: true, port: 5000, open: false });
   assert.deepEqual(readArgs(['--json', '--port=0']), { ...plain, json: true, port: 0 });
+  assert.deepEqual(readArgs(['--read-only']), { ...plain, readOnly: true });
   assert.deepEqual([readArgs(['--help']).help, readArgs(['-h']).help, readArgs(['--version']).version], [true, true, true]);
 });
 
@@ -37,7 +38,7 @@ test('the browser is opened without a shell', () => {
 
 test('--help and --version', () => {
   const help = spawnSync(process.execPath, [BIN, '--help'], { encoding: 'utf8' });
-  for (const name of ['--demo', '--port', '--no-open', '--json']) assert.ok(help.stdout.includes(name), name);
+  for (const name of ['--demo', '--port', '--no-open', '--json', '--read-only', 'runline.answers.md']) assert.ok(help.stdout.includes(name), name);
   assert.deepEqual([help.status, help.stderr], [0, '']);
   assert.equal(spawnSync(process.execPath, [BIN, '--version'], { encoding: 'utf8' }).stdout, `${PACKAGE.version}\n`);
 });
@@ -80,10 +81,36 @@ test('--demo serves the page at the address it prints, and stops on a signal', a
   const page = await get(at, { cookie });
   assert.deepEqual([page.statusCode, page.headers['content-type']], [200, 'text/html; charset=utf-8']);
   assert.equal((await get(new URL('../core/index.js', at), { cookie })).statusCode, 200);
+  const token = await get(new URL('../api/token', at), { cookie });
+  assert.equal(token.statusCode, 200); // the demo is never written to
   const stream = await get(new URL('../api/stream', at), { cookie });
   stream.on('error', () => {});
   child.kill('SIGINT');
   assert.deepEqual(await once(child, 'exit'), [0, null]);
+});
+
+async function tokenOf(t, args) {
+  const { folder, home } = workplace(t);
+  const child = spawn(process.execPath, [BIN, '--no-open', '--port', '0', ...args], { cwd: folder('work'), env: env(home), stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => child.kill('SIGKILL'));
+  let text = '';
+  child.stdout.on('data', (d) => { text += d; });
+  while (!/token=[\w-]{43}/.test(text)) await once(child.stdout, 'data');
+  const address = text.match(/http:\S+/)[0];
+  const ask = (url, headers = {}) => new Promise((resolve, reject) => request(url, { headers, agent: false }, async (res) => {
+    let body = '';
+    for await (const part of res) body += part;
+    resolve({ res, body });
+  }).on('error', reject).end());
+  const { res } = await ask(address);
+  const cookie = res.headers['set-cookie'][0].split(';')[0];
+  return JSON.parse((await ask(new URL('../api/token', new URL(res.headers.location, address)), { cookie })).body).token;
+}
+
+test('answers can be written, but not with --read-only nor --demo', async (t) => {
+  assert.match(await tokenOf(t, []), /^[\w-]{43}$/);
+  assert.equal(await tokenOf(t, ['--read-only']), null);
+  assert.equal(await tokenOf(t, ['--demo']), null);
 });
 
 test('a port already in use is told in one line', async (t) => {

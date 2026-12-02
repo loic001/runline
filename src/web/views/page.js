@@ -61,7 +61,7 @@ function page(m) {
       h('div', { class: 'agents' },
         liveList({ live: board.live, crew: board.crew, now, status, pending: m.pending, failed: bad, act }),
         stoppedList({ stopped: board.stopped, now, expanded: s.expanded, act })),
-      needsList({ needs: board.needs, now, pending: m.pending, failed: bad, act })),
+      needsList({ needs: board.needs, now, pending: m.pending, failed: bad, act, answering: { on: Boolean(s.token) && !m.stale, sent: s.sent } })),
     timeline({ ...m, failed: bad, filter: s.filter, selected: s.detail?.attemptId ?? null, kin: s.hover?.agentId ?? s.agent, pick: s.pick, manyRuns: new Set(m.lanes.map((l) => l.runId)).size > 1 }),
     planGrid({ plans: board.plans, act }),
     foot({ notes: m.notes, worktrees: m.state.events.filter((e) => e.kind === 'worktree') }),

@@ -30,7 +30,9 @@ export async function main(args, { print, complain, onStop }) {
   if (options.json) return said(print(`${JSON.stringify(await readOnce(sources, ctx), null, 2)}\n`));
 
   try {
-    const server = await start({ adapters: sources, root: ctx.root, title: options.demo ? 'Demo' : undefined, port: options.port, open: options.open, print });
+    // The demo answers nothing: its needs are invented, and the folder may be any.
+    const readOnly = options.readOnly || options.demo;
+    const server = await start({ adapters: sources, root: ctx.root, title: options.demo ? 'Demo' : undefined, port: options.port, open: options.open, readOnly, print });
     onStop(() => server.close());
     return null;
   } catch (error) {

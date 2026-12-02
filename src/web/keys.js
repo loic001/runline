@@ -7,12 +7,15 @@ export function attachKeys(target, act) {
   target.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     const typing = e.target.closest('input, textarea, select');
-    if (e.key === 'Escape') return typing ? act.leaveSearch(e.target) : act.close();
+    if (e.key === 'Escape') return typing ? leave(e.target, act) : act.close();
     if (typing) return;
     const done = press(e, act);
     if (done) e.preventDefault();
   });
 }
+
+/** Escape empties the search; out of another field it only leaves it. */
+const leave = (field, act) => (field.id === 'search' ? act.leaveSearch(field) : field.blur());
 
 function press(e, act) {
   const arrow = ARROWS[e.key];

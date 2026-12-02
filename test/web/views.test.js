@@ -238,3 +238,62 @@ test('stopped before anything was read', () => {
   const text = textOf(header({ title: null, status: 'lost', readAt: null, now: NOW, bad: [] }));
   assert.match(text, /Reading stopped\. Trying again/);
 });
+
+const lamp = { id: 'needs:aaaa-1', title: 'Lamp', detail: 'Green or white.', since: null, agent: null, choices: ['Green', 'White'], answer: null };
+const pier = { id: 'needs:bbbb-1', title: 'Pier', detail: null, since: null, agent: null, choices: [], answer: null };
+const inputs = (v, type) => findAll(v, (n) => n.tag === 'input' && n.props.type === type);
+
+test('needs: each of runline.needs.md gets its choices, a field of its own and Apply', () => {
+  const v = needsList({ needs: [lamp, pier], now: NOW, act, answering: { on: true, sent: {} } });
+  const forms = findAll(v, (n) => n.tag === 'form');
+  assert.equal(forms.length, 2);
+  const radios = inputs(forms[0], 'radio');
+  assert.deepEqual(radios.map((r) => r.props.value), ['0', '1', 'own']);
+  assert.equal(new Set(radios.map((r) => r.props.name)).size, 1);
+  assert.match(textOf(forms[0]), /Green.*White.*In my words/s);
+  assert.equal(inputs(forms[1], 'radio').length, 0);
+  for (const form of forms) {
+    const [field] = inputs(form, 'text');
+    assert.equal(field.props.maxlength, 1999);
+    assert.ok(field.props['aria-label']);
+    assert.equal(findAll(form, (n) => n.tag === 'button' && n.props.type === 'submit' && textOf(n) === 'Apply').length, 1);
+    assert.equal(findAll(form, (n) => n.props.role === 'status').length, 1);
+    assert.ok(findAll(form, (n) => n.tag === 'legend').length);
+  }
+});
+
+test('needs: Apply hands the form to the page, which sends it', () => {
+  const v = needsList({ needs: [lamp], now: NOW, act, answering: { on: true, sent: {} } });
+  const [form] = findAll(v, (n) => n.tag === 'form');
+  let stopped = false;
+  form.props.onsubmit({ preventDefault: () => { stopped = true; }, currentTarget: 'the form' });
+  assert.equal(stopped, true);
+  assert.deepEqual(calls.pop(), ['answer', lamp, 'the form']);
+});
+
+test('needs: read only, or a need of an agent, has no form', () => {
+  assert.equal(findAll(needsList({ needs: [lamp], now: NOW, act, answering: { on: false, sent: {} } }), (n) => n.tag === 'form').length, 0);
+  assert.equal(findAll(needsList({ needs: [lamp], now: NOW, act }), (n) => n.tag === 'form').length, 0);
+  assert.equal(findAll(needsList({ needs: board.needs, now: NOW, act, answering: { on: true, sent: {} } }), (n) => n.tag === 'form').length, 0);
+});
+
+test('needs: the last answer is shown, and can be given again', () => {
+  const at = NOW - 60_000;
+  const v = needsList({ needs: [{ ...lamp, answer: { text: 'White', at } }], now: NOW, act, answering: { on: true, sent: {} } });
+  assert.match(textOf(v), new RegExp(`answered: White at ${new Date(at).toTimeString().slice(0, 8)}`));
+  assert.equal(findAll(v, (n) => n.tag === 'form').length, 1);
+  // Just sent, newer than the stream: the page shows it before the file is read again.
+  const sent = { [lamp.id]: { state: 'done', answer: { text: 'Green', at: NOW } } };
+  assert.match(textOf(needsList({ needs: [{ ...lamp, answer: { text: 'White', at } }], now: NOW, act, answering: { on: true, sent } })), /answered: Green.*Saved/s);
+});
+
+test('needs: what is said while sending, when refused, and when saved', () => {
+  const say = (state) => {
+    const v = needsList({ needs: [lamp], now: NOW, act, answering: { on: true, sent: { [lamp.id]: state } } });
+    const [status] = findAll(v, (n) => n.props.role === 'status');
+    return [textOf(status), status.props.class];
+  };
+  assert.match(say({ state: 'sending' })[0], /Saving/);
+  assert.deepEqual(say({ state: 'error', why: 'This choice is not one of the question.' }), ['Not saved: This choice is not one of the question.', 'answer-said bad']);
+  assert.match(say({ state: 'done', answer: { text: 'Green', at: NOW } })[0], /Saved in runline\.answers\.md/);
+});

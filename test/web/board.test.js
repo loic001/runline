@@ -101,6 +101,12 @@ test('the strips show who is at work, also in a run without steps', () => {
   assert.deepEqual(strips([dead, ['a', null, 10, 0, 'running']]), [], 'work that belongs to no run');
 });
 
+test('needs of a file keep the order of the file, after those that have a time', () => {
+  const at = (rank, id, since = null) => ({ id, title: id, detail: null, since, agentId: null, choices: [], answer: null, rank });
+  const state = { ...demo, needs: [at(2, 'needs:a-1'), at(null, 'x:old', 5), at(0, 'needs:b-1'), at(1, 'needs:c-1')] };
+  assert.deepEqual(boardOf(state).needs.map((n) => n.id), ['x:old', 'needs:b-1', 'needs:c-1', 'needs:a-1']);
+});
+
 test('needs name the agent that waits, the oldest first', () => {
   const { needs } = boardOf(demo);
   assert.deepEqual(needs.map((n) => [n.title.slice(0, 6), n.agent.label]), [['Send t', 'map layers'], ['Choose', 'tide alerts']]);

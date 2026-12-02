@@ -46,6 +46,23 @@ summary .need-title { display: inline; }
 .need-begin { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; color: var(--soft); margin-top: 2px; }
 .need .long { color: var(--soft); padding: 6px 0 4px; max-height: 14em; overflow: auto; }
 .need-meta { display: flex; gap: 12px; color: var(--soft); font-size: 12px; margin-top: 2px; }
+.need-meta:empty { display: none; }
+.need-answer { color: var(--go); font-size: 12px; margin-top: 3px; }
+.answer { margin-top: 8px; }
+.answer fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.answer-choice { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; padding: 2px 0; }
+.answer-choice input { margin: 0; accent-color: var(--go); }
+.answer-own { flex: 1 1 100%; }
+.answer-words { flex: 1 1 auto; min-width: 0; padding: 4px 7px; border: 1px solid var(--faint); border-radius: 3px; background: var(--paper); }
+.answer-words:hover { border-color: var(--done); }
+.answer > fieldset > .answer-words { flex-basis: 100%; }
+.answer-go { display: flex; gap: 12px; align-items: baseline; margin-top: 6px; }
+.apply { flex: none; padding: 3px 12px; border: 1px solid var(--ink); border-radius: 3px; font-weight: 600; }
+.apply:hover { background: var(--wash); }
+.apply[aria-disabled="true"] { color: var(--soft); border-color: var(--faint); cursor: default; }
+.answer-said { color: var(--go); font-size: 12px; }
+.answer-said.bad { color: var(--cut); }
+.hide { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .plans { margin-top: 34px; }
 .plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px 40px; }

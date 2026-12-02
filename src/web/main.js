@@ -1,6 +1,7 @@
 // The page: what is known, what is chosen, and the drawing of both.
 
 import { createActions } from './actions.js';
+import { createAnswering } from './answers.js';
 import { connect } from './connection.js';
 import { createDetail } from './detail.js';
 import { createDom } from './dom.js';
@@ -21,6 +22,7 @@ const store = createStore({
   known: NOTHING, link: 'live', beat: 0, width: 0, page: innerWidth,
   filter: { ...NO_FILTER, text: chosen.text, looks: chosen.looks, run: chosen.run }, view: chosen.view,
   agent: chosen.agent, plan: chosen.plan, marks: null, detail: null, logFilter: 'all', expanded: new Set(),
+  token: null, sent: {}, // answers: the token of this page, null when read only; what was sent
   hover: null, pick: null, focusNext: innerWidth < NARROW && (chosen.agent || chosen.plan) ? { drawer: true } : null,
 }, (fn) => (document.hidden ? setTimeout(fn, 200) : requestAnimationFrame(fn)));
 
@@ -28,6 +30,7 @@ let drawn = {};
 const dom = createDom({ onWidth: (width) => store.set({ width, page: innerWidth }) });
 const detail = createDetail({ get, read: () => store.get().detail, write: (d) => store.set({ detail: d }) });
 const act = createActions({ store, detail, model: () => drawn, dom });
+act.answer = createAnswering({ store, send });
 dom.ready(act);
 
 /** Everything the views need, from the store. Pure but for the clock. */
@@ -104,6 +107,21 @@ async function get(path) {
     return { status: res.status, body: res.ok ? await res.json() : null };
   } catch {
     return { status: 0, body: null };
+  }
+}
+
+// Answers: only a page that got its token shows the forms.
+get('../api/token').then(({ body }) => store.set({ token: typeof body?.token === 'string' ? body.token : null }));
+
+async function send(body) {
+  try {
+    const res = await fetch('../api/answer', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-runline-token': store.get().token }, body: JSON.stringify(body),
+    });
+    if (res.ok) return { status: res.status, answer: (await res.json()).answer };
+    return { status: res.status, why: (await res.text()).slice(0, 300) };
+  } catch {
+    return { status: 0 };
   }
 }
 

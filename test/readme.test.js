@@ -52,5 +52,5 @@ test('two adapters of one name are refused', async () => {
 });
 
 test('the README tells what is read, every state and every key', () => {
-  for (const word of ['best effort', '~/.claude/projects', 'runline --demo', 'done', 'partial', 'blocked', 'cut', 'quiet', 'unknown', 'ended', 'Esc']) assert.ok(README.includes(word), word);
+  for (const word of ['best effort', '~/.claude/projects', 'runline --demo', 'done', 'partial', 'blocked', 'cut', 'quiet', 'unknown', 'ended', 'Esc', 'runline.answers.md', '--read-only', 'Apply']) assert.ok(README.includes(word), word);
 });

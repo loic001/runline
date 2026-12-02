@@ -1,9 +1,11 @@
-// The local server: this machine only, GET only, nothing without the cookie.
+// The local server: this machine only, nothing without the cookie. GET only, but for
+// one route that appends an answer to runline.answers.md, off with `readOnly`.
 
 import { createServer } from 'node:http';
+import { createAnswers } from './answer.js';
 import { createBoard } from './board.js';
 import { createDetail } from './detail.js';
-import { createGuard, newToken } from './guard.js';
+import { BODY, createGuard, newToken } from './guard.js';
 import { safe } from './safe.js';
 import { createStream } from './stream.js';
 
@@ -17,9 +19,13 @@ const HEADERS = {
   'x-frame-options': 'DENY',
 };
 
-/** Gives `{ address, invite, port, close }`. `address` holds the token; `invite()` gives one that works once. */
-export async function serve({ adapters, ctx, title, files, port, anyPort = false, beat, ...pace }) {
+/**
+ * Gives `{ address, invite, port, close }`. `address` holds the token; `invite()` gives one that works once.
+ * `readOnly`: no answer can be written, and the page shows no form.
+ */
+export async function serve({ adapters, ctx, title, files, port, anyPort = false, beat, readOnly = false, ...pace }) {
   const board = createBoard(adapters, ctx, pace);
+  const answers = readOnly ? null : createAnswers({ root: ctx.root, now: ctx.now });
   const detail = createDetail(board, adapters, ctx);
   const stream = createStream(board, { now: ctx.now, title, beat });
   const token = newToken();
@@ -42,6 +48,9 @@ export async function serve({ adapters, ctx, title, files, port, anyPort = false
     const [path, query] = cut(req.url.slice(guard.base.length - 1), '?');
     const file = files.get(path);
     if (file) return void res.writeHead(200, { 'content-type': file.type }).end(file.body);
+    if (req.method === 'POST') return answerOf(req, res);
+    // Not through `safe`: the token is a long random string, which it would hide.
+    if (path === '/api/token') return void res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify({ token: guard.pageToken() }));
     if (path === '/api/stream') {
       if (stream.full()) return say(res, 503, 'Too many pages are open.');
       return stream.add(res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' }));
@@ -51,6 +60,21 @@ export async function serve({ adapters, ctx, title, files, port, anyPort = false
     const found = await look(path, new URLSearchParams(query), gone.signal);
     if (!found) return say(res, 404, 'Not found.');
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(safe(found)));
+  }
+
+  /** The guard let only POST api/answer through, and only when answers are on. */
+  async function answerOf(req, res) {
+    const body = await readBody(req);
+    if (!body) return say(res.setHeader('connection', 'close'), 413, 'The answer is too long.');
+    let done;
+    try {
+      done = await answers.take(body);
+    } catch {
+      return say(res, 500, 'The answer could not be written.');
+    }
+    if (done.status) return say(res, done.status, done.why);
+    board.refresh('needs');
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(safe(done)));
   }
 
   function look(path, query, signal) {
@@ -68,7 +92,7 @@ export async function serve({ adapters, ctx, title, files, port, anyPort = false
     return listen(server, 0);
   });
   const taken = server.address().port;
-  guard = createGuard({ port: taken, token });
+  guard = createGuard({ port: taken, token, writes: Boolean(answers) });
 
   return {
     port: taken,
@@ -88,6 +112,18 @@ const say = (res, status, text) => {
   if (status === 405) res.setHeader('allow', 'GET');
   res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' }).end(text);
 };
+
+/** The body, or null when it is longer than it may be. */
+async function readBody(req) {
+  const parts = [];
+  let size = 0;
+  for await (const part of req) {
+    size += part.length;
+    if (size > BODY) return null;
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
 
 const cut = (text, mark) => {
   const at = text.indexOf(mark);

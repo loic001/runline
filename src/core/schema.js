@@ -52,6 +52,7 @@ const ENTRY = {
   id: need(id), at: maybe(time), tool: maybe(short), title: maybe(short),
   durationMs: maybe(time), ok: maybe(bool), more: maybe(bool, false),
 };
+const ANSWER = { text: need(long), at: need(time) };
 const OPENED = { input: maybe(long), output: maybe(long) };
 const SHAPES = {
   runs: { id: need(id), title: need(short), phases: maybe(listOf(object(PHASE)), []), startedAt: maybe(time), endedAt: maybe(time), outcome: maybe(oneOf(RUN_OUTCOMES)) },
@@ -62,7 +63,10 @@ const SHAPES = {
   },
   plans: { id: need(id), title: need(short), place: maybe(short) },
   tasks: { id: need(id), planId: need(id), title: need(short), done: need(bool), place: maybe(short) },
-  needs: { id: need(id), title: need(short), detail: maybe(long), since: maybe(time), agentId: maybe(id) },
+  needs: {
+    id: need(id), title: need(short), detail: maybe(long), since: maybe(time), agentId: maybe(id),
+    choices: maybe(listOf(short), []), answer: maybe(object(ANSWER)), rank: maybe(count),
+  },
   events: { id: need(id), kind: need(short), title: need(short), at: need(time), runId: maybe(id), agentId: maybe(id) },
 };
 

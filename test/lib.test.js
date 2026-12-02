@@ -124,6 +124,21 @@ test('notes: a ticked item below a heading does not hide, and loose text is coun
   assert.deepEqual(parseNotes('loose\n\n- [x] a\n\nloose too\n<!-- c\n - d -->\n'), { notes: [], unread: 2 });
 });
 
+test('notes: lines that begin with "? " give the choices of their item, and are not its detail', () => {
+  assert.deepEqual(parseNotes('- Lamp\n  Green or white.\n  ? Green | White |  | Green\n  ? Later\n- Pier\n  ? Yes|No\n- Name\n').notes, [
+    { title: 'Lamp', detail: 'Green or white.', choices: ['Green', 'White', 'Later'] },
+    { title: 'Pier', detail: null, choices: ['Yes', 'No'] },
+    { title: 'Name', detail: null },
+  ]);
+});
+
+test('notes: choices under a heading make it a note; a "?" without a space, or not indented below an item, is not a choice', () => {
+  assert.deepEqual(parseNotes('# Needs\n\n## Deploy\n? Now | Later\n\n- Ask\n  ?Odd\n').notes, [
+    { title: 'Deploy', detail: null, choices: ['Now', 'Later'] }, { title: 'Ask', detail: '?Odd' },
+  ]);
+  assert.deepEqual(parseNotes('- Ask\n? Yes | No\n'), { notes: [{ title: 'Ask', detail: null }], unread: 1 });
+});
+
 test('opaque ids are stable and do not show what they name', () => {
   assert.equal(opaque('a', 'b'), opaque('a', 'b'));
   assert.notEqual(opaque('a', 'b'), opaque('ab', ''));

@@ -23,3 +23,26 @@ test('the id follows the title, not the line', async () => {
   assert.equal(after[1], before[1]);
   assert.equal(new Set(after).size, 3);
 });
+
+test('choices are given with the need, cleaned like any text', async () => {
+  const place = copy('needs/good', 'choices');
+  writeFileSync(join(place, 'runline.needs.md'), '- Lamp\n  Green or white.\n  ? Green | White | KEY=sk_live_aaaaaaaaaaaaaaaaaaaaaaaa\n- Pier\n');
+  const { needs } = await needsAdapter().read(ctx(place));
+  assert.deepEqual(needs.map((n) => [n.title, n.detail, n.choices, n.rank]), [['Lamp', 'Green or white.', ['Green', 'White', 'KEY=[hidden]'], 0], ['Pier', null, [], 1]]);
+  assert.equal(needs[0].answer, null);
+});
+
+test('the last answer of runline.answers.md is read back, for the needs that are still there', async () => {
+  const place = copy('needs/good', 'answered');
+  writeFileSync(join(place, 'runline.needs.md'), '- Lamp\n  ? Green | White\n- Pier\n');
+  const [lamp, pier] = (await needsAdapter().read(ctx(place))).needs;
+  writeFileSync(join(place, 'runline.answers.md'), [
+    '# Answers', '', `## Lamp\n- id: ${lamp.id}\n- choice: Green\n- at: 2026-12-02T10:00:00.000Z`,
+    `## Lamp\n- id: ${lamp.id}\n- choice: White\n- at: 2026-12-02T10:05:00.000Z`,
+    '## Gone\n- id: needs:0000000000000000-1\n- answer: x\n- at: 2026-12-02T10:00:00.000Z', '## Broken\n- id: x', '',
+  ].join('\n'));
+  const snapshot = await needsAdapter().read(ctx(place));
+  assert.deepEqual(snapshot.needs.map((n) => n.answer), [{ text: 'White', at: Date.parse('2026-12-02T10:05:00.000Z') }, null]);
+  assert.equal(snapshot.needs[1].id, pier.id);
+  assert.equal(snapshot.source.skipped, 1);
+});

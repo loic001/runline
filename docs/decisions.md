@@ -48,3 +48,24 @@ Fifteen findings. All were right. Each has a test that fails on the code before,
 | Focus, small screen | Always in on opening, back on closing. A live region says what opened on a wide page. | Also when the address opens the drawer. |
 | Words out of the left edge | Before the bar only when it fits; else the side with more room, without the note, then with an ellipsis. | |
 | A run filter nobody sees | A chip with its name, and `Clear the filters` whenever a filter is on. | |
+
+## 2026-12-02, answers from the page
+
+Loïc: "que ce soit interactif et que je puisse répondre en 2, 3 questions ou un champ ouvert, et puis apply". The first write of runline, kept narrow.
+
+| Decision | Why |
+| --- | --- |
+| Choices are lines `? A \| B \| C` below the item, several lines add up, duplicates once. Without `? ` lines nothing changes: `parseNotes` gives `choices` only when there are some. | Written by hand in the same file, readable as Markdown. A `?` without a space stays text, so old files read the same. |
+| Answers go to `runline.answers.md` beside `runline.needs.md`, appended, never to the needs file. | The person's file stays theirs; an agent can read the answers without a parser of ours. Ticking the item was not done: that edits a file written by hand. |
+| One block per answer; the last block of an id wins; older ones stay. `choice:` or `answer:` tells which. | History for free, and a block cannot mix with another: writes are serialized and each is one `write`. |
+| The id of a need is checked against the file as it is now, read again for each answer. | The board may be older than the file, or not read at all when no page streams. |
+| A choice must equal a choice as shown (cleaned, redacted). | That is what the person clicked. |
+| Free words: one line, trimmed, under 2000 characters, no control characters, no line or paragraph separators, no direction marks. | A line break would let words forge a block. Direction marks hide what is written. |
+| `POST /api/answer` requires the cookie, an `Origin` (not optional, unlike GET), `Sec-Fetch-Site` same-origin or absent, a token of the page in `X-Runline-Token`, `application/json`, a length of 8 KB at most. | A form of another site cannot send JSON with a custom header without a preflight, which nobody answers; the token and the origin each stop it alone. |
+| Tokens of pages: one per `GET /api/token`, the last 64 kept, not single use. | A page answers several times; old tabs end by being refused with `Reload it`. |
+| Opened with `O_APPEND \| O_CREAT \| O_NOFOLLOW \| O_NONBLOCK`, mode 600, a regular file only. | Never written through a link to another file, never stuck on a pipe. An existing file keeps its mode: changing it would be a second write. |
+| `--read-only` and `--demo` turn the route off (405 as any POST) and `/api/token` gives `null`, so the page shows no form. | The demo may run in any folder. |
+| Only needs of `runline.needs.md` have a form. | An answer to a blocked agent would reach nobody: Claude does not read the file. |
+| Needs carry `rank`, their place in the file, and the page sorts needs without a time by it. | Ids are hashes: without it the questions came in a random order. |
+| The free option is labelled `In my words`, not `Other`. | Questions often have a choice `Autre`. |
+| Esc in a field other than the search only leaves it. | Before, Esc in any field emptied the search filter. |

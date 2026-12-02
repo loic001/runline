@@ -16,6 +16,7 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
   let state = merge([], { now: ctx.now() });
   let stopReading = null;
   let leaving;
+  let soon = new Map(); // adapter id -> read it again soon
 
   const pending = () => adapters.map((a) => a.id).filter((id) => !snapshots.has(id));
   const message = (more) => ({ schema: SCHEMA, rev, pending: pending(), ...more });
@@ -41,13 +42,16 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
   function start() {
     const into = (snapshots = new Map());
     state = merge([], { now: ctx.now() });
-    const stops = adapters.map((adapter) => follow(adapter, ctx, into, { every, timeoutMs, onRead: tellSoon }));
+    const followed = adapters.map((adapter) => [adapter.id, follow(adapter, ctx, into, { every, timeoutMs, onRead: tellSoon })]);
+    const stops = followed.map(([, f]) => f.stop);
+    soon = new Map(followed.map(([id, f]) => [id, f.again]));
     const timer = setInterval(publish, tick);
     stopReading = () => {
       clearInterval(timer);
       clearTimeout(told);
       told = null;
       for (const stop of stops) stop();
+      soon = new Map();
       stopReading = null;
     };
   }
@@ -60,6 +64,8 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
 
   return {
     current: () => ({ rev, pending: pending(), state }),
+    /** A source that changed because of runline itself: read it again soon. */
+    refresh: (id) => soon.get(id)?.(),
     subscribe(listener) {
       clearTimeout(leaving);
       if (!stopReading) start();
@@ -75,7 +81,7 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
   };
 }
 
-/** Read one source again and again, into `snapshots`. Gives its stop. */
+/** Read one source again and again, into `snapshots`. Gives `{ stop, again }`. */
 function follow(adapter, ctx, snapshots, { every, timeoutMs, onRead }) {
   let stopped = false;
   let reading = false;
@@ -100,18 +106,22 @@ function follow(adapter, ctx, snapshots, { every, timeoutMs, onRead }) {
     if (!stopped) timer = setTimeout(read, wait);
   }
 
+  const soon = () => {
+    if (reading) again = true;
+    else plan(SETTLE);
+  };
   read();
   try {
-    unwatch = adapter.watch?.(ctx, () => {
-      if (reading) again = true;
-      else plan(SETTLE);
-    });
+    unwatch = adapter.watch?.(ctx, soon);
   } catch {
     // it is still read in turns
   }
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-    unwatch?.();
+  return {
+    again: soon,
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      unwatch?.();
+    },
   };
 }

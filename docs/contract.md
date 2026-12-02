@@ -27,7 +27,7 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 
 `{ id, label, detect(ctx), read(ctx), watch?(ctx, onChange), activity?(ctx, attemptId), entry?(ctx, attemptId, entryId) }`, described in `src/adapter.js`. The fields of each kind are the table in `src/core/schema.js`.
 
-- It only reads. It uses `ctx.home`, never the real home folder, and never opens a `.env` file.
+- It only reads. It uses `ctx.home`, never the real home folder, and never opens a `.env` file. The one write of runline, an answer, is the server's, not an adapter's.
 - Every id is `adapterid:opaque`, with no slash. Ids name things, never places on disk.
 - Two attempts share an agent only if one is a new try of the other. Equal labels are not enough.
 - `lastSignAt` is the last time the agent itself wrote something.
@@ -49,7 +49,7 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 | claude | `~/.claude/projects` of the last 7 days: workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. An agent is of this folder when it works in it or in one of its worktrees (`claude/work.js`: files written, folders gone to, then where it was started). Under a run that ended nobody is at work: who has no end there is cut, or unknown when a line of the journal is not understood. The name Claude gives to a folder is shared by several, so it counts only when no agent of the group tells where it works. A run that lost agents this way has no outcome. |
 | superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. A plan is known by its folder, its file and its title. A task is done when its last line is one of the two complete lines of the tool. |
 | ralph | `.claude/ralph-loop.local.md`, `loop/BLOCKED.md`, `loop/PROGRESS.md` | One agent per loop, needs, activity. |
-| needs | `runline.needs.md` | Needs: each list item not ticked, or a heading with a text. |
+| needs | `runline.needs.md`, and `runline.answers.md` beside it | Needs: each list item not ticked, or a heading with a text. Lines `? A \| B \| C` below it give its `choices`. `rank` is its place in the file. `answer` is `{ text, at }`, the last block of its id in `runline.answers.md`, or null. A block that misses a field is counted in `skipped`. |
 
 - Claude records that an agent ended, rarely how well. A result without `status` gives `unknown`, reason `no-outcome`: show it as ended with nothing claimed, not as a problem.
 - Files of a Claude attempt are those seen in the last part of its transcript.
@@ -61,9 +61,9 @@ Check yours with `runline/testing` and load it with `start()` from `runline/star
 
 ## The server
 
-`runline [--demo] [--port n] [--no-open] [--json]`. 127.0.0.1 only, port 4180, or any free one when it is taken and `--port` is not given. `serve()` in `src/server/index.js`.
+`runline [--demo] [--port n] [--no-open] [--json] [--read-only]`. 127.0.0.1 only, port 4180, or any free one when it is taken and `--port` is not given. `serve()` in `src/server/index.js`.
 
-The address in the terminal, `/?token=...`, gives a cookie and goes to `/`. The browser is opened with another one, `/?once=...`, which works once and for 20 seconds, because arguments of a process can be read by other users. The cookie is a third value. Every other request needs the cookie, the exact host `127.0.0.1:port`, no foreign `Origin` or `Sec-Fetch-Site`, GET, no body. Refusals: 400, 401, 403, 405 in plain text.
+The address in the terminal, `/?token=...`, gives a cookie and goes to `/`. The browser is opened with another one, `/?once=...`, which works once and for 20 seconds, because arguments of a process can be read by other users. The cookie is a third value. Every other request needs the cookie, the exact host `127.0.0.1:port`, no foreign `Origin` or `Sec-Fetch-Site`, GET, no body. Refusals: 400, 401, 403, 405 in plain text. The one exception is `POST /api/answer`, below.
 
 | Address | Answer |
 | --- | --- |
@@ -73,7 +73,39 @@ The address in the terminal, `/?token=...`, gives a cookie and goes to `/`. The 
 | `/api/attempts/:attemptId/activity` | `{ schema, available, entries, earlier, skipped }`: the last 50 entries, oldest first. `earlier` is an entry id or null: ask again with `?before=` it for the 50 before. `available: false`: the source keeps no log for it. |
 | `/api/attempts/:attemptId/entries/:entryId` | `{ schema, input, output }`, only for an entry already given in a list. |
 
+| `GET /api/token` | `{ token }`: a new token for this page, which it sends with its answers. `null` with `--read-only` or `--demo`: the page then shows no form. The last 64 tokens are kept. |
+| `POST /api/answer` | Appends one answer to `runline.answers.md`, gives `{ answer: { id, text, at } }`. |
+
 Ids go through `encodeURIComponent`. 404: unknown, or gone. 502: the source could not be read.
+
+### Answers
+
+The only write. `POST /api/answer` is taken only when all of this holds, else nothing is written:
+
+| Check | Refusal |
+| --- | --- |
+| answers are on: not `--read-only`, not `--demo` | 405, as any POST |
+| the exact address, no query | 405 |
+| the exact host, an `Origin` of `http://127.0.0.1:port` (required here), `Sec-Fetch-Site` absent or `same-origin` | 403 |
+| `X-Runline-Token`: a token given to a page by `/api/token` | 403 |
+| `Content-Type: application/json` (charset utf-8 allowed) | 415 |
+| `Content-Length` given, 8192 bytes at most, no `Transfer-Encoding` | 411, 413, 400 |
+| the cookie | 401 |
+| JSON, an object of exactly `{ id, choice }` or `{ id, text }` | 400 |
+| `id` is a need of `runline.needs.md` as it is now, read again for the answer | 404 |
+| `choice` is one of its choices as the page shows them | 422 |
+| `text`, trimmed: not empty, under 2000 characters, no control characters, line breaks, separators or direction marks | 422 |
+
+Answers are written one at a time, so blocks never mix. The file is opened to append only, never through a link (`O_NOFOLLOW`), never a pipe, and created with mode 600; a new file gets a heading first. An existing file is never rewritten, chmodded or truncated. The block:
+
+```
+## <title of the need>
+- id: needs:<opaque>-<n>
+- choice: <the choice>        or   - answer: <the words>
+- at: 2026-12-02T10:00:00.000Z
+```
+
+The last block of an id is its answer; older ones stay. After an answer the needs source is read again at once.
 
 Events of the stream:
 
@@ -95,4 +127,5 @@ The policy of the page (CSP): own files only, no inline script or style, no `sty
 - `Stopped, not resumed`: agents whose last attempt is cut, partial, blocked, or silent for more than an hour. An earlier cut is drawn paler.
 - Only what opens from the timeline moves the page. Counts in the legend are of the period, then of all.
 - The address keeps `agent`, `attempt`, `plan`, `q`, `show`, `run`, `span`, `end` after `#`.
+- A need of `runline.needs.md` has a form when the page got a token: a radio per choice, `In my words` with a field (or the field alone without choices), Apply. Writing in the field picks `In my words`. Enter in the field applies. Esc in it leaves it. A live line says `Saving…`, `Saved in runline.answers.md: …` or `Not saved: <why>`. `answered: <text> at <time>` shows the newest of the file and of what this page just sent. Needs of agents have no form: their answer would reach nobody. Needs without a time keep the order of their file.
 - `test/web/page.test.js` drives a real Chrome (`CHROME_PATH`, or the usual places) and is skipped without one.

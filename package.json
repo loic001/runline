@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "See where your coding agents are: one read-only local timeline.",
+  "description": "See where your coding agents are, and answer what waits: one local timeline that writes only your answers.",
   "bin": { "runline": "bin/runline.js" },
   "engines": { "node": ">=22" },
   "exports": {

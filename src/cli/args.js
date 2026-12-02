@@ -7,9 +7,11 @@ export const HELP = `runline: see where your coding agents are.
     --port <number>    1024 to 65535, or 0 for any (by default 4180, or any when taken)
     --no-open          print the address, do not open a browser
     --json             print the state once and leave
+    --read-only        no answer from the page, nothing written
     --help, --version
 
-It only reads, and answers on this machine only.
+It reads, and answers on this machine only. It writes one file,
+runline.answers.md next to runline.needs.md, only when you press Apply.
 `;
 
 /** Throws with a message for the user. */
@@ -20,13 +22,14 @@ export function readArgs(args) {
       demo: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       'no-open': { type: 'boolean', default: false },
+      'read-only': { type: 'boolean', default: false },
       port: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', default: false },
     },
   });
-  const { 'no-open': closed, port, ...flags } = values;
-  return { ...flags, open: !closed, port: port === undefined ? null : readPort(port) };
+  const { 'no-open': closed, 'read-only': readOnly, port, ...flags } = values;
+  return { ...flags, open: !closed, port: port === undefined ? null : readPort(port), readOnly };
 }
 
 function readPort(text) {

@@ -13,7 +13,7 @@ People run several coding agents on written plans. They cannot see in five secon
 
 ## Non-goals and anti-goals
 
-It never starts, stops or edits anything. No account, no telemetry, no remote access, no database. A false green is the worst bug.
+It never starts, stops or edits anything. It writes one file, `runline.answers.md`, by appending, and only when a person presses Apply on the page (2026-12-02); `--read-only` turns that off. No account, no telemetry, no remote access, no database. A false green is the worst bug.
 
 ## Architecture
 
@@ -29,7 +29,7 @@ It never starts, stops or edits anything. No account, no telemetry, no remote ac
   - claude: workflow journals and agent transcripts. Undocumented format: one reader, versioned fixtures, unknown lines counted and reported.
   - superpowers: `.superpowers/sdd/*/progress.md`. ralph: `loop/*.md` and the plugin's state file.
   - needs: `runline.needs.md` plus blockers found by adapters.
-- **server**: 127.0.0.1 only, random token in the opened address then a cookie, Host and Origin checks, strict CSP, GET only, no path from the client ever reaches the disk (agents are addressed by opaque ids). SSE with snapshots and diffs.
+- **server**: 127.0.0.1 only, random token in the opened address then a cookie, Host and Origin checks, strict CSP, GET only but for `POST /api/answer` (cookie, own origin, token of the page, small JSON), no path from the client ever reaches the disk (agents are addressed by opaque ids, answers by the id of a need read again from the file). SSE with snapshots and diffs.
 - **web**: plain ES modules, CSS, no framework. A store, small views (timeline, live list, needs, plans, drawer), each testable alone.
 
 ## Logs and secrets

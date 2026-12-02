@@ -2,7 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { needsAdapter } from '../../src/adapters/needs.js';
 import { demoAdapters } from '../../src/demo/index.js';
 import { loadFiles } from '../../src/server/files.js';
 import { serve } from '../../src/server/index.js';
@@ -18,8 +21,8 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   t.after(() => browser.close());
   const opened = []; // also closed when a step fails
   t.afterEach(async () => { for (const done of opened.splice(0)) await done(); });
-  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
-    const server = await serve({ adapters, ctx: { root: '/', home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500 });
+  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', root = '/', readOnly = false, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
+    const server = await serve({ adapters, ctx: { root, home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500, readOnly });
     const page = await browser.page(options);
     opened.push(async () => { await page.close(); await server.close(); });
     await page.go(server.address + hash);
@@ -274,5 +277,43 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     const { page } = await open({}, { hash: '#agent=nobody&span=-3&show=x' });
     await page.until("document.getElementById('drawer').innerText.includes('no longer')");
     assert.deepEqual(page.problems.filter((p) => !p.includes('404')), []);
+  });
+
+  await step('what waits is answered from the page: a choice by mouse, words by keyboard, saved in runline.answers.md', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'runline-answer-')));
+    opened.push(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(root, 'runline.needs.md'), '- Lamp\n  Green or white.\n  ? Green | White\n- Pier\n');
+    const { page } = await open({}, { adapters: [needsAdapter()], root, ready: "document.querySelectorAll('form.answer').length === 2" });
+    assert.match(await page.run("document.querySelector('.needs').innerText"), /Waits for you \(2\)[\s\S]*Lamp[\s\S]*Green[\s\S]*White[\s\S]*In my words[\s\S]*Apply/);
+    await clickOn(page, "[...document.querySelectorAll('.answer-choice')].find((l) => l.textContent === 'White')");
+    await clickOn(page, "document.querySelector('form.answer .apply')");
+    await page.until("document.querySelector('.answer-said')?.textContent.startsWith('Saved')");
+    await page.until("document.querySelector('.need-answer')?.textContent.startsWith('answered: White at ')");
+    assert.match(readFileSync(join(root, 'runline.answers.md'), 'utf8'), /## Lamp\n- id: needs:\S+\n- choice: White\n/);
+    assert.equal(statSync(join(root, 'runline.answers.md')).mode & 0o777, 0o600);
+
+    // Keyboard only: the field of the second need, words, Enter.
+    await page.run("document.querySelectorAll('.answer-words')[1].focus()");
+    for (const c of 'North') await page.key(c);
+    assert.equal(await page.run("location.hash.includes('text=')"), false);
+    await page.key('Enter');
+    await page.until("document.querySelectorAll('.need-answer')[1]?.textContent.startsWith('answered: North at ')");
+    assert.equal(await page.run("document.querySelectorAll('.answer-words')[1].value"), '');
+    // Apply with nothing chosen is said, and nothing is sent.
+    await page.run("document.querySelector('form.answer .apply').focus()");
+    await page.key('Enter');
+    await page.until("document.querySelector('.answer-said.bad')?.textContent === 'Not saved: Pick an answer, or write one.'");
+    assert.equal(readFileSync(join(root, 'runline.answers.md'), 'utf8').match(/^## /gm).length, 2);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('read only: no form', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'runline-answer-')));
+    opened.push(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(root, 'runline.needs.md'), '- Lamp\n  ? Green | White\n');
+    const { page } = await open({}, { adapters: [needsAdapter()], root, readOnly: true, ready: "document.querySelector('.need')" });
+    await page.run('new Promise((r) => setTimeout(r, 300))');
+    assert.equal(await page.run("document.querySelectorAll('form.answer').length"), 0);
+    assert.deepEqual(page.problems, []);
   });
 });

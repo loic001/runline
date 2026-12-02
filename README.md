@@ -1,6 +1,6 @@
 # runline
 
-See in five seconds where your coding agents are, what stopped, and what waits for you. One page, on your machine, that only reads.
+See in five seconds where your coding agents are, what stopped, and what waits for you, and answer it. One page, on your machine, that reads, and writes one file, `runline.answers.md`, only when you press Apply.
 
 ![The demo: steps, agents at work, what stopped, what waits, the timeline](docs/demo.png)
 
@@ -12,6 +12,7 @@ Node 22 or later. Nothing to install with it, nothing to configure. It is not pu
 runline          in the folder you work in
 runline --demo   with invented data
 runline --json   the state, printed once
+runline --read-only   no answers from the page, nothing written
 ```
 
 The terminal prints an address with a token. Keep it to yourself: it opens the page as long as the command runs. The browser is opened with another address, which works once and for 20 seconds, because other users of the machine can read the arguments of a process. The page is below a random path, so the browser does not send its cookie to other ports of 127.0.0.1.
@@ -25,7 +26,7 @@ The terminal prints an address with a token. Keep it to yourself: it opens the p
 | OpenSpec | `openspec/changes`, in every worktree |
 | Superpowers | `.superpowers/sdd` |
 | Ralph loop | `.claude/ralph-loop.local.md`, `loop/` |
-| Your notes | `runline.needs.md`: each open list item waits for you |
+| Your notes | `runline.needs.md`: each open list item waits for you; `runline.answers.md`: what you answered |
 
 Where an agent works is told by the files it writes, the folders it goes to and where its commands run, then by the folder it was started in. An agent that has not done anything yet is shown where it was started. One that works in several folders is shown where it works at least half of the time. Only the two ends of a long log are read for this, so it can be wrong.
 
@@ -33,7 +34,7 @@ A task is ticked by any worktree where it has the same number and the same title
 
 Any of them can be missing. One that cannot be read is said so, and changes no other.
 
-It never starts, stops or writes anything in what it reads, never opens an env file, sends nothing outside, and answers on 127.0.0.1 only. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
+It never starts, stops or writes anything in what it reads, never opens an env file, sends nothing outside, and answers on 127.0.0.1 only. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
 
 ## States
 
@@ -50,6 +51,20 @@ It never starts, stops or writes anything in what it reads, never opens an env f
 `Stopped` lists what did not finish. When an agent of the same name in the same run, or of the same task, began later, that is said and the line is folded: the same name does not prove the same work.
 
 A step is done when its run is recorded as completed and all its agents are done. Before that it is "done so far".
+
+## Answer what waits
+
+Each list item of `runline.needs.md` that is not ticked waits for you. Lines below it that begin with `? ` give the answers to pick from:
+
+```
+- Deploy the new labels on Friday?
+  The scanner refuses three words more.
+  ? Yes | No, wait | Later
+```
+
+On the page, pick one, or write your own in the field, then press Apply. Runline adds one block to `runline.answers.md`, next to `runline.needs.md`: the id of the item, its title, your answer, the time. It never changes `runline.needs.md` nor any other file. The item then says `answered: Yes at 10:04:12`, and can be answered again: the last answer counts, older ones stay in the file. The file is created readable by you only.
+
+Only the page that the terminal's address opened can write, and only that: the cookie, its own origin, a token of the page, a small JSON body, an item that is in the file now, one of its answers or one line of under 2000 characters. `--read-only` turns it off, and the page shows no form. The demo never writes.
 
 ## Logs and secrets
 

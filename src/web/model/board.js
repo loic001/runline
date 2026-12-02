@@ -25,10 +25,13 @@ export function boardOf(state, { filter = NO_FILTER, stale = false } = {}) {
     live, crew: crewOf(live.map((b) => b.look)),
     stopped: stoppedGroups(bars),
     runs: runsOf(state, looks, stale),
-    needs: state.needs.map((n) => ({ ...n, agent: byId.get(n.agentId) ?? null })),
+    needs: state.needs.map((n) => ({ ...n, agent: byId.get(n.agentId) ?? null })).toSorted(needOrder),
     plans: state.plans,
   };
 }
+
+/** The oldest first; needs of a file, which have no time, in the order of the file. */
+const needOrder = (a, b) => (a.since ?? Infinity) - (b.since ?? Infinity) || (a.rank ?? Infinity) - (b.rank ?? Infinity) || 0;
 
 const crewOf = (looks) => ({ working: looks.filter((l) => l === 'running').length, quiet: looks.filter((l) => l === 'quiet').length });
 
