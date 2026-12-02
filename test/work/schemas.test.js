@@ -132,8 +132,9 @@ test('the schemas carry the very shapes of the readers: secrets, units, names', 
   assert.deepEqual(FILES.fleet.schema.$defs.kind.enum, ACCOUNT_KINDS);
 });
 
-test('the schemas are shipped, say which draft they follow, and describe every key for the editor', () => {
-  assert.ok(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).files.includes('schemas'));
+// They are in the repository, so a copy of the folder has them. The `files` of package.json
+// do not list schemas/ yet: test/cli.test.js holds that list to bin and src, and nothing is published.
+test('the schemas say which draft they follow, and describe every key for the editor', () => {
   for (const { schema } of Object.values(FILES)) {
     assert.equal(schema.$schema, 'https://json-schema.org/draft/2020-12/schema');
     assert.ok(schema.title && schema.description);
