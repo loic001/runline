@@ -2,12 +2,13 @@
 // The page never imports this file, only src/work/core (test/work/boundary.test.js).
 
 import { check } from './check.js';
+import { init } from './init.js';
 import { nearest } from './core/index.js';
 
 /** Every subcommand, in the order of the help. Without `run`, it is not built yet. */
 export const COMMANDS = {
   check: { about: 'read .runline/work.yaml and .runline/fleet.yaml, print every problem or what was read', group: 1, run: check },
-  init: { about: 'write both files, commented, from what this folder holds; never over a file', group: 1 },
+  init: { about: 'write both files, commented, from what this folder holds; never over a file', group: 1, run: init },
   coordinator: { about: 'hold the queue and the leases of a fleet', group: 3 },
   machine: { about: 'take work from the coordinator on this machine', group: 3 },
   sync: { about: 'what a machine says to the coordinator, over ssh', group: 3 },
