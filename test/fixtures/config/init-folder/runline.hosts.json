@@ -1,0 +1,5 @@
+[
+  { "name": "laptop", "local": true },
+  { "name": "alpha", "ssh": "dev@10.0.0.11", "root": "/srv/atlas", "runline": "/opt/runline/bin/runline.js" },
+  { "name": "beta", "ssh": "dev@10.0.0.12", "root": "/srv/atlas", "runline": "/opt/runline/bin/runline.js", "node": "/opt/node/bin/node", "every": 30 }
+]

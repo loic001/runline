@@ -6,3 +6,4 @@ export { parseYaml, toPlain } from './yaml.js';
 export { UNITS } from './units.js';
 export { formatProblem, open } from './shape.js';
 export { WORK_FILE, WORK_SHAPES, WORK_DEFAULTS, readWork } from './work-file.js';
+export { describeWork, describeFleet, describePlan, describeProblems } from './report.js';

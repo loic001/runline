@@ -1,0 +1,6 @@
+{
+  "name": "@harbour/atlas",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "scripts": { "test": "node --test", "lint": "eslint ." }
+}

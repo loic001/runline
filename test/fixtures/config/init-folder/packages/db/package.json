@@ -1,0 +1,1 @@
+{ "name": "db", "scripts": { "test": "node --test" } }
