@@ -1,0 +1,76 @@
+# Tasks
+
+Every code task starts with a failing test. Machines and agents are fakes until group 7.
+
+## 1. Config and the witness boundary
+
+- [ ] 1.1 Create `src/work/` with `core/` and a `runline work` route in `bin/runline.js` that prints its subcommands, and verify `runline work --help` lists coordinator, machine, sync, ctl
+- [ ] 1.2 Add a test that fails when `src/server` or `src/web` import anything from `src/work` but `src/work/core`, and verify it fails on a planted import and passes without it
+- [ ] 1.3 Read `.runline/work.yaml` with a strict reader (changes, people, owners, numbered, tests, integration, rules, removeEnv, blockHosts, protect), test first with fixtures, and verify an unknown field and each bad value are refused with words naming them
+- [ ] 1.4 Accept the `work` field in `runline.hosts.json` (slots, maxLoad, minFreeMemoryGB, minFreeDiskPercent, account) in `src/hosts/config.js`, test first, and verify an unknown key inside `work` is refused and a machine without `work` still reads as today
+- [ ] 1.5 Document both files in `docs/work.md` with an invented project, and verify the README example is parsed by a test
+
+## 2. Queue
+
+- [ ] 2.1 Build items from the listed changes' `tasks.md` on the integration branch, test first with a fixture store, and verify one item per open task and none for ticked, archived or unlisted ones
+- [ ] 2.2 Leave out tasks that wait for a person (heading "(a person)", a person of `people` who acts, a project block), reusing the estimate's reader where it fits, test first, and verify each case is listed apart with its reason and comes back once answered
+- [ ] 2.3 Order items (task before, independent groups, cross-change deps), test first, and verify 2.3 waits for 2.2, two independent groups run together, and B 4.2 waits for A 2.4
+- [ ] 2.4 Apply folder ownership, test first, and verify two items owning `packages/db` never run together and a change with an unowned group is refused with the group named
+- [ ] 2.5 Reserve numbered resources, test first, and verify two items get 0015 and 0016 over a branch holding 0014 and a released 0015 is not reused while 0016 is reserved
+
+## 3. Coordinator, machines and placement
+
+- [ ] 3.1 Store run state in `node:sqlite` behind one module (items, attempts, leases, reservations, usage, log), test first, and verify a deleted state file is rebuilt from a fixture store and machine reports
+- [ ] 3.2 Hold the coordinator lock, test first, and verify a second coordinator exits naming the holder
+- [ ] 3.3 Write `runline work sync` (one JSON line in: health and attempts; one out: orders) and the machine agent loop, test first with a fake ssh, and verify the `authorized_keys` line from `docs/work.md` lets only sync run
+- [ ] 3.4 Move `headroom` to `src/work/core` with slots, measured load and memory per attempt and usage room, used by both the page's next machine and placement, test first, and verify the roomiest machine wins, a saturated one takes nothing, and the page and coordinator pick the same machine on the same input
+- [ ] 3.5 Drain on the memory floor and on a person's drain, test first, and verify the youngest attempt stops and requeues without a failure
+- [ ] 3.6 Add leases and attempt branches `run/<change>/<task>/a<n>`, test first, and verify a machine silent 3 minutes has its item resumed elsewhere from the last pushed commit and the old attempt is told to stop
+
+## 4. Attempts and usage
+
+- [ ] 4.1 Run `claude -p --output-format stream-json` on one small task and record the usage, account, limit and reset fields, and verify they are named in `docs/work.md` with a redacted sample
+- [ ] 4.2 Write the attempt runner (worktree, instructions file, input closed, time limit, stream log, removeEnv applied), test first with a fake claude, and verify a fake agent reading stdin gets nothing and its environment holds no removed name
+- [ ] 4.3 Count done only with a commit, the task ticked, owned tests run in the attempt and the project's checks passed, test first, and verify a commit without the tick is a failure (the skipped-task bug of 2026-12-02)
+- [ ] 4.4 Add the review agent and one fix attempt, test first with fakes, and verify a finding leads to a fix and a second review
+- [ ] 4.5 Stop an item after three failures with branches and logs kept, test first, and verify it is shown stopped with its reason and not restarted until retried
+- [ ] 4.6 Block the project's hosts in the lane container and in the test setup, test first, and verify a test calling a blocked host fails with no request leaving
+- [ ] 4.7 Ship attempt logs to the coordinator, kept 30 days, test first, and verify a log of a gone machine is read by item and attempt after redaction
+- [ ] 4.8 Track usage per account and machine for day, week and month, test first, and verify the sums match the sample of 4.1
+- [ ] 4.9 Pace (80 percent half slots, 90 percent no start, limit pause until reset with requeue, API cap), test first with fake limit messages, and verify each case and that a requeue counts no failure
+- [ ] 4.10 Drain a machine reporting an account other than its declared one, test first, and verify no account is changed and the status says why
+
+## 5. Merge and control
+
+- [ ] 5.1 Write the per-project merger (dependency order, full suite, review, push, undo on red), test first with a fixture repository, and verify a red merge is undone, nothing pushed, and the item gets a failed attempt
+- [ ] 5.2 Refuse at merge an expired attempt, a used number, a secret, a protected file and a push of main, dev or the integration branch, test first, and verify each case
+- [ ] 5.3 Write `runline work ctl` (status, items, pause, resume, drain, retry, hold, log) applied in order and logged with caller for 90 days, test first, and verify two simultaneous sessions each see the other's result
+- [ ] 5.4 Refuse ctl requests the project's rules forbid, test first, and verify a deploy item retry is refused and logged
+- [ ] 5.5 Run the coordinator as its own system user with the state file in mode 600, and verify a session's direct write is refused
+
+## 6. The page
+
+- [ ] 6.1 Write `status.json` every 15 s with a schema version, test first, and verify its fields against `docs/contract.md`
+- [ ] 6.2 Add the `work` adapter and its conformance test, and verify a stale file makes the page say the coordinator is not answering
+- [ ] 6.3 Show slots, items, leases and pacing per machine, item and attempt per agent, and "limited by usage" by the estimate, in the demo with an invented fleet, test first in the page tests, and verify no control to start, stop or move work appears
+- [ ] 6.4 Add a fake fleet to `runline --demo` and refresh `docs/demo.png`, and verify the demo test passes and no real name appears
+
+## 7. Moving atlas over
+
+- [ ] 7.1 Write atlas's `.runline/work.yaml` (changes and order from its loop, people, owners, numbered migrations, tests, rules with its five hard rules, `STRIPE_*`, `CF_API_TOKEN`, `CF_PROD_API_TOKEN` removed, Stripe hosts blocked, protected files) on a branch there, and verify `runline work ctl items` lists its open tasks with none waiting for a person among them
+- [ ] 7.2 Set up forge as coordinator and forge and forge-2 as machines (accounts: Loïc's subscription on forge, nico's on forge-2, each logged in there), and verify sync works from both and a second account is refused
+- [ ] 7.3 Shadow run for half a day beside the tmux lanes, placements printed only, and verify no item placed twice, none waiting for a person placed, placements match free folders
+- [ ] 7.4 Stop the tmux lanes at a quiet point and run the coordinator alone, and verify a day's tasks per hour against the 23 an hour of 2026-12-02 and no task skipped
+- [ ] 7.5 Add the Mac with 3 slots on power and awake, and verify a Mac attempt merges and a Mac put to sleep has its item resumed on another machine
+- [ ] 7.6 Retire `run-lane.sh`, `lanes.json` and `OPS.md` writes on forge, and verify nothing writes them for a day
+
+## 8. Publishing
+
+- [ ] 8.1 Run the release check (no real project, host, account or person in the repository), and verify it fails on a planted forge address and passes after its removal
+- [ ] 8.2 Write the README section "Run work on your machines" with the invented fleet, and verify each command in it runs as written in the test suite
+
+## Workflow follow-up
+
+- Mark `agent-orchestrator` (store atlas) superseded by this change once 7.4 passes.
+- Later change: send only an agent's tests to the machine with the most room.
+- Later change: start work from CI after a deploy to dev on GitLab team-plans.
