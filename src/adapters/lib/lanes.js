@@ -22,8 +22,9 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  */
 export function parseLane(text, changes) {
   const known = new Set(changes);
-  const named = [...known].filter((name) => new RegExp(`(^|[^\\w-])${escape(name)}(?![\\w-])`).test(text));
-  const own = named.length === 1 ? named[0] : null; // the change of the lane, when it names one only
+  // The change of the lane: the one it names most, when no other is named as often.
+  const counts = [...known].map((name) => [name, text.match(new RegExp(`(^|[^\\w-])${escape(name)}(?![\\w-])`, 'g'))?.length ?? 0]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
+  const own = counts.length && (counts.length === 1 || counts[0][1] > counts[1][1]) ? counts[0][0] : null;
   const which = (word) => (word && known.has(word) ? word : own);
   const starts = [];
   const blocked = [];

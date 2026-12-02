@@ -78,8 +78,10 @@ test('lane files: a status line with its time starts a task, a Blocked heading b
     { change: 'buyer-trust-score', id: '2.4', text: 'no key for the sandbox' },
     { change: 'buyer-trust-score', id: '3.1', text: 'needs a person to sign the labels.' },
   ]);
-  // A lane that names two changes: a line without its change cannot be told.
-  assert.deepEqual(parseLane('maps and buyer-trust-score\n## Blocked\n- 1.1 waits\n- maps 1.2 waits', ['buyer-trust-score', 'maps']).blocked.map((b) => [b.change, b.id]), [[null, '1.1'], ['maps', '1.2']]);
+  // A lane that names two changes as often: a line without its change cannot be told.
+  assert.deepEqual(parseLane('maps and buyer-trust-score\n## Blocked\n- 1.1 waits\n- maps 1.2 waits\n- buyer-trust-score 2.1 waits', ['buyer-trust-score', 'maps']).blocked.map((b) => [b.change, b.id]), [[null, '1.1'], ['maps', '1.2'], ['buyer-trust-score', '2.1']]);
+  // One named more than the others is the change of the lane.
+  assert.deepEqual(parseLane('- maps 1.1 (2027-01-15): drawn\n- maps 1.2: begun\nSee buyer-trust-score.\n## Blocked\n- 1.3 waits', ['buyer-trust-score', 'maps']).blocked.map((b) => [b.change, b.id]), [['maps', '1.3']]);
 });
 
 test('the openspec adapter gives each task its tick, its lane start and its block', async () => {

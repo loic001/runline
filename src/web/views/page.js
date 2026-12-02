@@ -9,6 +9,7 @@ import { markTitle, markView } from './marks.js';
 import { liveList } from './live.js';
 import { needsList } from './needs.js';
 import { planGrid, planView } from './plans.js';
+import { finishLines, projectSwitch } from './projects.js';
 import { runStrips } from './runs.js';
 import { foot } from './sources.js';
 import { stoppedList } from './stopped.js';
@@ -53,9 +54,11 @@ function page(m) {
   const { s, board, act, now, status } = m;
   const bad = (m.notes ?? []).filter((n) => n.tone === 'bad').map((n) => n.label);
   const head = header({ title: s.known.title, status, readAt: m.readAt > 0 ? m.readAt : null, now, bad });
-  if (!board) return [head];
+  const projects = projectSwitch({ choices: m.choices ?? [], chosen: m.project ?? null, act });
+  if (!board) return [head, projects];
   return [
     head,
+    projects,
     runStrips({ runs: board.runs, filter: s.filter, now, act }),
     h('div', { class: 'top' },
       h('div', { class: 'agents' },
@@ -63,7 +66,7 @@ function page(m) {
         stoppedList({ stopped: board.stopped, now, expanded: s.expanded, act })),
       needsList({ needs: board.needs, now, pending: m.pending, failed: bad, act, answering: { on: Boolean(s.token), sent: s.sent, stale: m.stale } })),
     timeline({ ...m, failed: bad, filter: s.filter, selected: s.detail?.attemptId ?? null, kin: s.hover?.agentId ?? s.agent, pick: s.pick, manyRuns: new Set(m.lanes.map((l) => l.runId)).size > 1 }),
-    planGrid({ plans: board.plans, act }),
+    planGrid({ plans: board.plans, act, estimates: m.estimates?.plans, now, above: finishLines({ lines: m.finish ?? [], now }) }),
     foot({ notes: m.notes, worktrees: m.state.events.filter((e) => e.kind === 'worktree') }),
   ];
 }
@@ -73,7 +76,7 @@ function openedView(m) {
   const marks = s.marks && board.marks.filter((x) => s.marks.includes(x.id));
   if (marks?.length) return drawer({ title: markTitle(marks), above: 'Timeline', id: marks[0].id, steps: false, body: markView({ marks, board, now: m.now, act }), act });
   const plan = s.plan && board.plans.find((p) => p.id === s.plan);
-  if (s.plan && plan) return drawer({ title: plan.title, above: 'Plan', id: plan.id, steps: false, body: planView({ plan, state, board, act }), act });
+  if (s.plan && plan) return drawer({ title: plan.title, above: 'Plan', id: plan.id, steps: false, body: planView({ plan, state, board, act, est: m.estimates?.plans.get(plan.id) ?? null, now: m.now }), act });
   if (!s.detail) return null;
   const agent = s.detail.agent ?? state.agents.find((a) => a.id === s.agent);
   const run = state.runs.find((r) => r.id === agent?.runId);

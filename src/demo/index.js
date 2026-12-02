@@ -59,9 +59,12 @@ export function demoAdapters(start) {
   const P = 'demo-plans';
   const readPlans = () => ({
     plans: data.plans.map(([id, title]) => ({ id: `${P}:${id}`, title })),
-    tasks: data.plans.flatMap(([plan, , tasks]) => tasks.flatMap(([id, title, doneIn, openIn]) => [
+    tasks: data.plans.flatMap(([plan, , tasks]) => tasks.flatMap(([id, title, doneIn, openIn, more = {}]) => [
       ...doneIn.map((place) => [place, true]), ...openIn.map((place) => [place, false]),
-    ].map(([place, done]) => ({ id: `${P}:${plan}:${id}`, planId: `${P}:${plan}`, title, done, place })))),
+    ].map(([place, done]) => ({
+      id: `${P}:${plan}:${id}`, planId: `${P}:${plan}`, title, done, place,
+      ...(done && more.ticked && { tickedAt: at(more.ticked) }), ...(more.began && { laneAt: at(more.began) }), ...(more.blocked && { blocked: more.blocked }),
+    })))),
   });
 
   const readEvents = () => ({

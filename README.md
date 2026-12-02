@@ -13,6 +13,7 @@ runline          in the folder you work in
 runline --demo   with invented data
 runline --json   the state, printed once
 runline --read-only   no answers from the page, nothing written
+runline --projects runline.projects.json   several projects
 ```
 
 The terminal prints an address with a token. Keep it to yourself: it opens the page as long as the command runs. The browser is opened with another address, which works once and for 20 seconds, because other users of the machine can read the arguments of a process. The page is below a random path, so the browser does not send its cookie to other ports of 127.0.0.1.
@@ -23,7 +24,7 @@ The terminal prints an address with a token. Keep it to yourself: it opens the p
 | --- | --- |
 | Claude Code | `~/.claude/projects`, the last 7 days, only agents that work in this folder or its worktrees, wherever they were started |
 | Git | commits, worktrees, number of changed files |
-| OpenSpec | `openspec/changes`, in every worktree |
+| OpenSpec | `openspec/changes`, in every worktree; when each box was ticked, from the history; `loop/lanes/*.md` for starts and blocks |
 | Superpowers | `.superpowers/sdd` |
 | Ralph loop | `.claude/ralph-loop.local.md`, `loop/` |
 | Your notes | `runline.needs.md`: each open list item waits for you; `runline.answers.md`: what you answered |
@@ -35,6 +36,29 @@ A task is ticked by any worktree where it has the same number and the same title
 Any of them can be missing. One that cannot be read is said so, and changes no other.
 
 It never starts, stops or writes anything in what it reads, never opens an env file, sends nothing outside, and answers on 127.0.0.1 only. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
+
+## Projects
+
+Without anything more, runline reads the folder it runs in. To see several projects in one page, write `runline.projects.json` in that folder, or give a file with `--projects`:
+
+```json
+{
+  "stores": "all",
+  "projects": [
+    { "id": "crm", "code": ["~/projects/crm-app"] },
+    { "id": "runline", "path": "~/projects/runline" }
+  ],
+  "people": ["JB"]
+}
+```
+
+A project is an OpenSpec store, as `openspec store list --json` gives them (`"stores": "all"`, or a list of names), or a folder with `openspec/` (`path`). `code` adds the folders where its code lives: a store may hold the plans while the code is in other repositories. Every folder of a project is read by every source, and all that comes out carries the project. Without the `openspec` command, its registry file is read instead. A store that is not found is said in the terminal; the others are read.
+
+On the page, a row of buttons at the top: `All projects`, then each, with what is at work and what is open. Every view shows the chosen one, and the address keeps it (`#p=crm`), so a link opens the same project. Only the needs of `runline.needs.md` in the folder runline runs in can be answered.
+
+## When the work ends
+
+Each plan says `2/5 · finishes around 18:40 (P90 21:10) · based on 23 tasks · medium`, and above the plans one line per project and one for all. Measured, never guessed: a finished task lasts from the first sign of the agent asked `Task 2.3 of <change>` to the commit that ticked its box. Tasks that wait for a person (named in their title, or blocked in their lane file) are listed apart and never in the estimate. A thousand draws of the measured durations on the agents at work now give P50 and P90. Under 3 durations: `not enough finished tasks yet`. The whole method: `docs/estimates.md`.
 
 ## States
 

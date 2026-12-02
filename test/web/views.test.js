@@ -149,7 +149,7 @@ test('an empty timeline says why and what to do', () => {
 });
 
 test('plans: each opens; tasks say where they are done and where not', () => {
-  assert.match(textOf(planGrid({ plans: board.plans, act })), /Tide tables.*2 of 5/s);
+  assert.match(textOf(planGrid({ plans: board.plans, act })), /Tide tables.*2\/5/s);
   const plan = board.plans.find((p) => p.title === 'Tide tables');
   assert.match(textOf(planView({ plan, state: demo, board, act })), /Seven days of tides.*not yet in map/s);
 });

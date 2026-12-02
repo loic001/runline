@@ -11,6 +11,8 @@ import { readAddress, writeAddress } from './model/address.js';
 import { NO_FILTER, barsIn, countLooks, firstStart, lastEnd } from './model/lanes.js';
 import { cluster, defaultView, place, windowOf } from './model/layout.js';
 import { boardOf, sourceNotes } from './model/board.js';
+import { estimatesOf } from './model/estimates.js';
+import { inProject, knownProject, projectChoices } from './model/projects.js';
 import { NOTHING, receive, serverNow, statusOf } from './model/live.js';
 import { isLive } from './model/words.js';
 import { ticks } from './model/time.js';
@@ -21,7 +23,7 @@ const chosen = readAddress(location.hash);
 const store = createStore({
   known: NOTHING, link: 'live', beat: 0, width: 0, page: innerWidth,
   filter: { ...NO_FILTER, text: chosen.text, looks: chosen.looks, run: chosen.run }, view: chosen.view,
-  agent: chosen.agent, plan: chosen.plan, marks: null, detail: null, logFilter: 'all', expanded: new Set(),
+  agent: chosen.agent, plan: chosen.plan, project: chosen.project, marks: null, detail: null, logFilter: 'all', expanded: new Set(),
   token: null, sent: {}, // answers: the token of this page, null when read only; what was sent
   hover: null, pick: null, focusNext: innerWidth < NARROW && (chosen.agent || chosen.plan) ? { drawer: true } : null,
 }, (fn) => (document.hidden ? setTimeout(fn, 200) : requestAnimationFrame(fn)));
@@ -39,8 +41,12 @@ function modelOf(s) {
   const now = serverNow(s.known, local);
   const status = statusOf(s.known, s.link, local);
   const base = { s, now, status, stale: status !== 'live' && status !== 'opening', narrow: s.page < NARROW, pending: s.known.pending, act };
-  if (!s.known.state) return base;
-  const state = { ...s.known.state, now };
+  const told = s.known.projects;
+  const project = knownProject(told, s.project);
+  if (!s.known.state) return { ...base, project, choices: projectChoices(told, null) };
+  const whole = { ...s.known.state, now };
+  const state = inProject(whole, project);
+  const estimates = estimatesOf(s.known.state, now, told?.people ?? []);
   const board = boardOf(state, { filter: s.filter, stale: base.stale });
   const clock = { now, first: firstStart(board.bars) };
   const view = s.view ?? defaultView({ ...clock, last: lastEnd(board.bars) });
@@ -50,10 +56,19 @@ function modelOf(s) {
   const lanes = all.filter((l) => l.placed.length);
   const notes = sourceNotes(state, s.known.pending, now);
   return {
-    ...base, state, board, clock, view, win, width, lanes, here: countLooks(barsIn(board.counted, win)), hiddenLanes: all.length - lanes.length,
+    ...base, state, board, clock, project, choices: projectChoices(told, whole), estimates, finish: finishOf(estimates, told, project, state), view, win, width, lanes, here: countLooks(barsIn(board.counted, win)), hiddenLanes: all.length - lanes.length,
     ticks: ticks(win.from, win.to, width), marks: cluster(board.marks, win, width), notes,
     readAt: Math.max(...state.sources.map((x) => x.readAt), -1),
   };
+}
+
+/** The lines of the finish: the chosen project, else each project and all of them. */
+function finishOf(estimates, told, project, state) {
+  const label = (id) => told?.list.find((p) => p.id === id)?.label ?? id;
+  if (project) return estimates.projects.has(project) ? [{ key: project, label: label(project), est: estimates.projects.get(project) }] : [];
+  const each = (told?.list ?? []).filter((p) => estimates.projects.has(p.id)).map((p) => ({ key: p.id, label: p.label, est: estimates.projects.get(p.id) }));
+  if (!state.plans.length && !each.length) return [];
+  return [{ key: '*', label: told?.list.length ? 'All projects' : 'All plans', est: estimates.all }, ...each];
 }
 
 store.subscribe((s) => {
@@ -72,7 +87,7 @@ const isOpen = (hash) => /[#&](agent|plan)=/.test(hash);
 function keepAddress(s) {
   clearTimeout(wait);
   wait = setTimeout(() => {
-    const hash = writeAddress({ ...s.filter, view: s.view, agent: s.agent, attempt: s.detail?.attemptId ?? null, plan: s.plan });
+    const hash = writeAddress({ ...s.filter, view: s.view, agent: s.agent, attempt: s.detail?.attemptId ?? null, plan: s.plan, project: s.project });
     if (hash === written) return;
     const opened = isOpen(hash) && !isOpen(written);
     written = hash;
@@ -82,10 +97,10 @@ function keepAddress(s) {
 addEventListener('popstate', () => {
   clearTimeout(wait);
   written = location.hash;
-  const { text, looks, run, view, agent, attempt, plan } = readAddress(location.hash);
+  const { text, looks, run, view, agent, attempt, plan, project } = readAddress(location.hash);
   if (agent) detail.open(agent, attempt);
   else detail.close();
-  store.set({ filter: { text, looks, run }, view: view ?? store.get().view, agent, plan, marks: null });
+  store.set({ filter: { text, looks, run }, view: view ?? store.get().view, agent, plan, project, marks: null });
 });
 
 // What the server says.

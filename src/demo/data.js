@@ -68,12 +68,13 @@ export const bareSteps = [
 ];
 export const bare = ['map search'];
 
+// [id, title, tasks]; task: [id, title, done in, open in, { ticked, began, blocked }]
 export const plans = [
   ['tide-tables', 'Tide tables', [
-    ['1.1', 'Contract of the tide service', ['main', 'tides', 'map'], []],
-    ['1.2', 'Seven days of tides', ['main', 'tides'], ['map']],
+    ['1.1', 'Contract of the tide service', ['main', 'tides', 'map'], [], { ticked: 109 }],
+    ['1.2', 'Seven days of tides', ['main', 'tides'], ['map'], { ticked: 61 }],
     ['1.3', 'Tide curve', [], ['main', 'tides', 'map']],
-    ['1.4', 'Low water alert', [], ['main', 'tides', 'map']],
+    ['1.4', 'Low water alert', [], ['main', 'tides', 'map'], { blocked: 'needs a choice of sound and of hours' }],
     ['1.10', 'Spring tide colours', [], ['main', 'tides', 'map']],
   ]],
   ['harbour-map', 'Harbour map', [
@@ -83,9 +84,9 @@ export const plans = [
     ['2.1', 'Assembly', [], ['main', 'map']],
   ]],
   ['ferry-times', 'Ferry times', [
-    ['1.1', 'Import', ['main'], []],
-    ['1.2', 'Holidays', ['main'], []],
-    ['1.3', 'Review', ['main'], []],
+    ['1.1', 'Import', ['main'], [], { began: 236, ticked: 201 }],
+    ['1.2', 'Holidays', ['main'], [], { began: 200, ticked: 170 }],
+    ['1.3', 'Review', ['main'], [], { began: 168, ticked: 139 }],
   ]],
 ];
 

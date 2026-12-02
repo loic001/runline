@@ -145,7 +145,7 @@ export function estimate({ tasks, pools, lanes, now, people = [], ticks = tasks.
   if (waiting.length) limits.push(`${waiting.length} ${waiting.length === 1 ? 'task waits' : 'tasks wait'} for a person, not counted`);
   if (gaps.length) limits.push('a part of the tasks cannot be read');
 
-  if (!remaining) return { ...base, eta: null, says: waiting.length ? 'nothing left for agents' : 'nothing left', limits };
+  if (!remaining) return { ...base, eta: null, says: waiting.length ? 'nothing left for agents' : 'all done', limits };
   const chosen = pools.find((p) => p.durations.length >= ETA.own) ?? pools.findLast((p) => p.durations.length >= ETA.least);
   if (!chosen) return { ...base, eta: null, says: 'not enough finished tasks yet', limits };
 

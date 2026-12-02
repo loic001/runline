@@ -72,6 +72,27 @@ summary .need-title { display: inline; }
 .plan-count { color: var(--soft); }
 .track { display: block; grid-column: 1 / -1; height: 3px; margin-top: 5px; background: var(--faint); }
 .track i { display: block; height: 100%; background: var(--ink); }
+.plan-eta, .plan-waits { grid-column: 1 / -1; margin-top: 4px; font-size: 12px; }
+.plan-eta { color: var(--ink); }
+.plan-waits { color: var(--warn); }
+.plan-finish { margin: 10px 0 4px; }
+
+/* Projects: one row of buttons under the title; the finish of each above the plans. */
+.projects { margin: -6px 0 20px; }
+.projects ul { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.project { display: flex; gap: 8px; align-items: baseline; padding: 3px 10px; border: 1px solid var(--faint); border-radius: 3px; }
+.project:hover { background: var(--wash); }
+.project[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 -2px var(--go); }
+.project b { font-weight: 600; }
+.project-count { color: var(--soft); font-size: 12px; }
+.finish { margin-bottom: 16px; }
+.finish-line { padding: 6px 0; border-top: 1px solid var(--faint); }
+.finish-line .soft { font-size: 12px; }
+.finish-eta { color: var(--go); font-weight: 600; }
+.how { margin-top: 8px; color: var(--soft); font-size: 12px; }
+.how summary { color: var(--ink); }
+.how ul { list-style: disc; padding: 6px 0 0 18px; max-width: 75ch; }
+.how li + li { margin-top: 4px; }
 
 .foot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 40px; margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--faint); color: var(--soft); font-size: 12px; }
 .foot h2, .foot summary { font-size: 12px; font-weight: 600; color: var(--ink); }

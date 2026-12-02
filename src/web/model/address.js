@@ -4,9 +4,10 @@ import { LOOKS } from './words.js';
 
 const YEAR = 366 * 24 * 3_600_000;
 
-export function writeAddress({ agent, attempt, plan, text, looks, run, view }) {
+export function writeAddress({ agent, attempt, plan, text, looks, run, view, project = null }) {
   const out = new URLSearchParams();
   const set = (name, value) => value && out.set(name, value);
+  set('p', project);
   set('agent', agent);
   set('attempt', attempt);
   set('plan', plan);
@@ -21,7 +22,7 @@ export function writeAddress({ agent, attempt, plan, text, looks, run, view }) {
 export function readAddress(hash) {
   const all = new URLSearchParams(hash.slice(1));
   return {
-    agent: all.get('agent'), attempt: all.get('attempt'), plan: all.get('plan'),
+    agent: all.get('agent'), attempt: all.get('attempt'), plan: all.get('plan'), project: all.get('p') || null,
     text: all.get('q') ?? '', run: all.get('run'),
     looks: (all.get('show') ?? '').split(',').filter((l) => LOOKS.includes(l)),
     view: readView(all.get('span'), all.get('end')),
