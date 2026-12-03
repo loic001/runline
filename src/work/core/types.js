@@ -97,7 +97,8 @@ export const stageBranch = (stage) => `env/${stage}`;
  * @property {string} title
  * @property {string[]} folders    owned folders, `sameFolder` form; [] when none is owned
  * @property {string[]} numbered   names of the numbered resources inside its folders
- * @property {number} rank         0 first: run order, then task order
+ * @property {number} rank         0 first: the most open tasks behind it, then run order, then task order
+ * @property {number} behind       the length of the longest chain of open tasks that wait on it, across changes
  * @property {ItemWait | null} wait null: ready as far as the queue can tell
  */
 

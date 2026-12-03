@@ -51,7 +51,7 @@ test('one item per open task of a listed change, none for a ticked task, an arch
 test('an item carries its change, task, group, title and rank; the tick seen after a merge removes it', () => {
   const before = { work: workOf(), tasks: { billing: tasksMd([['1. S', ['1.1 Make it', false], ['1.2 Fill it', false]]]) }, active: [] };
   const [first] = buildQueue(before).items;
-  assert.deepEqual({ ...first }, { id: 'atlas/billing/1.1', project: 'atlas', change: 'billing', task: '1.1', group: '1', title: 'Make it', folders: [], numbered: [], rank: 0, wait: null });
+  assert.deepEqual({ ...first }, { id: 'atlas/billing/1.1', project: 'atlas', change: 'billing', task: '1.1', group: '1', title: 'Make it', folders: [], numbered: [], rank: 0, behind: 1, wait: null });
   const after = { ...before, tasks: { billing: tasksMd([['1. S', ['1.1 Make it', true], ['1.2 Fill it', false]]]) } };
   assert.deepEqual(ids(buildQueue(after)), ['atlas/billing/1.2']);
   assert.equal(buildQueue(after).items[0].wait, null, 'with the task before ticked, it no longer waits');
@@ -258,4 +258,48 @@ test('a group whose tasks are all ticked needs no owner, and a change owners doe
   const work = workOf({ run: run('billing', 'search'), owners: { billing: { 2: ['packages/db'] } } });
   const tasks = { billing: tasksMd([['2. Db', ['2.1 A', false]], ['3. Web', ['3.1 B', true]]]), search: open('1.1 Index it') };
   assert.deepEqual(buildQueue({ work, tasks, active: [] }).refused, []);
+});
+
+// ---------------------------------------------------------------- the critical chain first
+
+const behindOf = (queue) => Object.fromEntries(queue.items.map((i) => [i.id.replace('atlas/', ''), i.behind]));
+
+test('behind counts the longest chain of open tasks that wait on an item, through the order of a line and across changes', () => {
+  // billing is one line: 1.1, 1.2, 2.1. search 1.1 waits for billing 1.2, and search 1.2 follows search 1.1 in its group.
+  const work = workOf({
+    run: [{ change: 'billing', waits: [] }, { change: 'search', waits: [{ task: '1.1', after: { change: 'billing', task: '1.2' } }] }],
+    owners: { search: { 1: ['src/index'], 2: ['src/show'] } },
+  });
+  const tasks = {
+    billing: tasksMd([['1. A', ['1.1 One', false], ['1.2 Two', false]], ['2. B', ['2.1 Three', false]]]),
+    search: tasksMd([['1. Index', ['1.1 Index', false], ['1.2 Rank', false]], ['2. Show', ['2.1 Show', false]]]),
+  };
+  const queue = buildQueue({ work, tasks, active: [] });
+  assert.deepEqual(behindOf(queue), {
+    'billing/1.1': 3, 'billing/1.2': 2, 'search/1.1': 1, 'billing/2.1': 0, 'search/1.2': 0, 'search/2.1': 0,
+  });
+  assert.deepEqual(ids(queue), ['atlas/billing/1.1', 'atlas/billing/1.2', 'atlas/search/1.1', 'atlas/billing/2.1', 'atlas/search/1.2', 'atlas/search/2.1'],
+    'the longest chain behind first, then the order the plan is written in');
+  assert.deepEqual(queue.items.map((i) => i.rank), [0, 1, 2, 3, 4, 5]);
+});
+
+test('a task for a person behind an item counts in its chain, and a ticked task does not', () => {
+  const work = workOf({ run: [{ change: 'billing', waits: [] }, { change: 'search', waits: [] }], owners: { search: { 1: ['a'], 2: ['b'] } } });
+  const tasks = (ticked) => ({
+    billing: tasksMd([['1. A', ['1.1 One', false]], ['2. Check (a person)', ['2.1 Look', ticked]], ['3. B', ['3.1 After', false]]]),
+    search: tasksMd([['1. S', ['1.1 Short', false]], ['2. T', ['2.1 Shorter', false]]]),
+  });
+  assert.deepEqual(behindOf(buildQueue({ work, tasks: tasks(false), active: [] }))['billing/1.1'], 2);
+  assert.deepEqual(behindOf(buildQueue({ work, tasks: tasks(true), active: [] }))['billing/1.1'], 1);
+});
+
+test('two items that want one folder: the one with more behind it ranks first, whatever the order the plan is written in', () => {
+  // group 3's folder lies inside group 1's: the two never run together (the demo's service-surface 3.2 and group 1)
+  const work = workOf({ run: run('service'), owners: { service: { 1: ['packages/api'], 3: ['packages/api/src/routes/meta'] } } });
+  const tasks = { service: tasksMd([['1. Api', ['1.3 Bookings', false], ['1.4 Cancel', false]], ['3. Meta', ['3.2 Stats', false]]]) };
+  const queue = buildQueue({ work, tasks, active: [] });
+  assert.deepEqual(ids(queue), ['atlas/service/1.3', 'atlas/service/1.4', 'atlas/service/3.2'], 'one task behind 1.3; 1.4 and 3.2 tie and keep the written order');
+  const reversed = workOf({ run: run('service'), owners: { service: { 1: ['packages/api/src/routes/meta'], 3: ['packages/api'] } } });
+  const flipped = { service: tasksMd([['1. Meta', ['1.2 Stats', false]], ['3. Api', ['3.3 Bookings', false], ['3.4 Cancel', false]]]) };
+  assert.equal(buildQueue({ work: reversed, tasks: flipped, active: [] }).items[0].id, 'atlas/service/3.3', 'written later, ranked first: one task waits behind it');
 });

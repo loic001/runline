@@ -211,7 +211,7 @@ export function createCoordinator(deps) {
       for (const { item, next, rows } of wanted) {
         const n = Math.max(next.n, (rows.at(-1)?.n ?? 0) + 1, (branches[item.id]?.n ?? 0) + 1);
         const from = next.from ?? snapshot.integrationHead;
-        if (from) runs.push({ spec: parts.specOf({ item, run: { ...next, n, from }, project: snapshot, numbers: numbersOf(item), account: null }), folders: item.folders });
+        if (from) runs.push({ spec: parts.specOf({ item, run: { ...next, n, from }, project: snapshot, numbers: numbersOf(item), account: null }), folders: item.folders, behind: item.behind });
       }
       // an attempt adopted after a rebuild gets its spec back, so its orders name it
       for (const { item, row } of adopted) {
