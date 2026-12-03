@@ -4,6 +4,8 @@ import { h } from '../lib/h.js';
 import { span, when } from '../model/time.js';
 import { word } from '../model/words.js';
 import { machineWord, percent, size } from '../model/machines.js';
+import { leaseWords, paceWords, slotsWords } from '../model/work.js';
+import { coordinatorNote } from './work.js';
 
 /** The machine of an agent, small. Nothing when there is one machine. */
 export const machineChip = (name, many) => (many && name ? h('span', { class: 'mchip', title: `On ${name}` }, name) : null);
@@ -21,17 +23,19 @@ const loadPart = (p) => (p.load === null ? null : p.load / 1.5); // full at satu
 
 /** One row per machine: its state in words, CPU, load for its cores, its agents. Then where to send the next task. */
 export function machineList({ machines, filter, now, act }) {
-  const { list, many, next } = machines;
+  const { list, many, next, coordinator } = machines;
   if (!list.length) return null;
+  const works = Boolean(coordinator?.answering); // a column for the work, when the coordinator is heard
   return h('section', { class: 'machines', 'aria-labelledby': 'machines-title' },
     h('h2', { id: 'machines-title' }, many ? `Machines (${list.length})` : 'This machine'),
     h('table', { class: 'table machine-table' },
-      h('thead', null, h('tr', null, ['Machine', 'State', 'CPU', 'Load', 'Agents'].map((name) => h('th', { scope: 'col', key: name }, name)))),
-      h('tbody', null, list.map((m) => machineRow(m, { filter, now, act })))),
+      h('thead', null, h('tr', null, ['Machine', 'State', 'CPU', 'Load', 'Agents', ...(works ? ['Work'] : [])].map((name) => h('th', { scope: 'col', key: name }, name)))),
+      h('tbody', null, list.map((m) => machineRow(m, { filter, now, act, works })))),
+    coordinatorNote({ work: coordinator, now }),
     next ? h('p', { class: next.name ? 'next' : 'next none-free' }, h('b', null, 'Next task: '), next.why) : null);
 }
 
-function machineRow(m, { filter, now, act }) {
+function machineRow(m, { filter, now, act, works }) {
   const only = filter.machine === m.name;
   const down = m.look === 'unreachable';
   const state = down ? `unreachable since ${when(m.downSince, now)}` : machineWord(m.look);
@@ -44,7 +48,8 @@ function machineRow(m, { filter, now, act }) {
     h('td', { class: `mstate ${m.look}` }, down ? 'unreachable' : machineWord(m.look)),
     h('td', { class: 'num' }, percent(m.cpu)),
     h('td', { class: 'num' }, m.metrics?.load && m.metrics.cores ? `load ${m.metrics.load[0].toFixed(1)} / ${m.metrics.cores}` : '–'),
-    h('td', { class: 'mcrew' }, crew || 'none'));
+    h('td', { class: 'mcrew' }, crew || 'none'),
+    works ? h('td', { class: 'mwork' }, m.work ? slotsWords(m.work) : '–') : null);
 }
 
 /** `2 at work, 1 stuck`. */
@@ -74,6 +79,7 @@ export function machineView({ machine: m, notes, now, act, filter }) {
       Math.abs(m.skew ?? 0) > 60_000 ? fact('Clock', `${span(Math.abs(m.skew))} ${m.skew > 0 ? 'ahead' : 'behind'}`) : null,
       fact('Up for', metrics?.uptime === null || !metrics ? null : span(metrics.uptime * 1000))),
     h('button', { class: 'link', 'aria-pressed': String(only), onclick: () => act.filter({ machine: only ? null : m.name }) }, only ? 'Show every machine' : 'Show only its agents'),
+    m.work ? workFacts(m.work, now) : null,
     metrics ? [
       series('CPU', (p) => p.cpu, percent(metrics.cpu)),
       series('RAM used', (p) => p.ram, metrics.ram ? `${size(metrics.ram.total - metrics.ram.available)} of ${size(metrics.ram.total)}${metrics.ram.pressure ? `, pressure ${metrics.ram.pressure}` : ''}` : 'not known'),
@@ -91,4 +97,18 @@ export function machineView({ machine: m, notes, now, act, filter }) {
     h('section', null, h('h3', null, 'Sources'), notes.length
       ? h('ul', { class: 'sources' }, notes.map((n) => h('li', { key: n.id, class: n.tone }, h('b', null, n.label), ` ${n.text}`)))
       : h('p', { class: 'none' }, 'None read yet.')));
+}
+
+/** What the coordinator says of a machine: its slots, its account and pace, who drained it, its items and leases. */
+function workFacts(w, now) {
+  const fact = (name, value) => (value ? h('div', { key: name }, h('dt', null, name), h('dd', null, value)) : null);
+  return h('section', { class: 'work-facts', key: 'work' }, h('h3', null, 'Work'),
+    h('dl', { class: 'facts' },
+      fact('Slots', w.slots === 0 ? 'none: shown only' : `${w.running} of ${w.slots} in use, ${w.free ? `${w.free} free` : 'none free'}`),
+      fact('Account', w.account),
+      w.slots ? fact('Pace', paceWords(w.pace, now)) : null,
+      fact('Drained', w.drained && `by ${w.drained.by}: ${w.drained.why}`),
+      fact('Away', w.away),
+      fact('Items', w.items.length ? h('ul', { class: 'plain' }, w.items.map(({ id, title }) => h('li', { key: id }, [id, title].filter(Boolean).join(' ')))) : null),
+      fact('Leases', w.leases.length ? h('ul', { class: 'plain' }, w.leases.map((l) => h('li', { key: l.attempt }, `${l.attempt} ${leaseWords(l, now)}`))) : null)));
 }

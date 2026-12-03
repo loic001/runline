@@ -19,6 +19,7 @@ import { timeline } from './timeline.js';
 import { tip, tipPlace } from './tip.js';
 import { crewWords } from '../model/words.js';
 import { machineList, machineView } from './machines.js';
+import { workList } from './work.js';
 
 const byId = (id) => document.getElementById(id);
 
@@ -68,11 +69,12 @@ function page(m) {
   const { open: stopped, again, older } = board.stopped;
   return [
     head,
-    summaryStrip({ summary: m.summary, now, act }),
+    summaryStrip({ summary: m.summary, now, act, limited: m.work?.answering ? m.work.limited : [] }),
     planTable({ rows: m.rows, now, act, all: open('plans'), project: m.projectLabel }),
     h('div', { class: 'columns', key: 'columns' },
       needsList({ needs: board.needs, now, pending: m.pending, failed: bad, act, many, machineOf: m.machineOf, all: open('needs'), answering: { on: Boolean(s.token), sent: s.sent, stale: m.stale } }),
       machineList({ machines: m.machines, filter: s.filter, now, act })),
+    workList({ work: m.work ?? null, now, alone: !m.machines.list.length }),
     liveList({ live: board.live, now, status, pending: m.pending, failed: bad, act, many, machines: m.machines.list, filter: s.filter, show: s.agentsShow, all: open('agents') }),
     stopped.length || again.length || older.length ? fold({
       key: 'stopped', title: 'Stopped', count: stopped.length, note: stopped.length ? 'no later try found in their run' : null, open: open('stopped'), act,

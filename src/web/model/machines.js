@@ -7,8 +7,10 @@ import { isLive } from './words.js';
  * `{ list, many, next }`. `list`: the machines in the order of the config, each with
  * its agents (`working`, `quiet`, `agents`: the last bar of each agent of it).
  * `many`: more than one, so that chips and the machine filter are worth showing.
+ * `work`: from workOf; each machine then carries its `work` (slots, items, leases, pace), and the list
+ * says whether the coordinator answers.
  */
-export function machinesOf(state, bars) {
+export function machinesOf(state, bars, work = null) {
   const machines = (state.machines ?? []).toSorted((a, b) => a.rank - b.rank);
   const last = new Map();
   for (const b of bars) if (!last.has(b.agentId) || last.get(b.agentId).from <= b.from) last.set(b.agentId, b);
@@ -21,12 +23,13 @@ export function machinesOf(state, bars) {
       ram: ramFree(m.metrics) === null ? null : 1 - ramFree(m.metrics),
       disk: diskFree(m.metrics) === null ? null : 1 - diskFree(m.metrics),
       loadPerCore: loadPerCore(m.metrics),
+      work: work?.answering ? work.machines.get(m.name) ?? null : null,
       agents,
       working: agents.filter((b) => b.look === 'running').length,
       quiet: agents.filter((b) => b.look === 'quiet').length,
     };
   });
-  return { list, many: list.length > 1, next: list.length > 1 ? nextMachine(list) : null };
+  return { list, many: list.length > 1, next: list.length > 1 ? nextMachine(list) : null, ...(work && { coordinator: work }) };
 }
 
 const LOOK_WORDS = { ok: 'ok', busy: 'busy', saturated: 'full', unreachable: 'unreachable', reading: 'reading' };
