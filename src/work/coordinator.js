@@ -23,6 +23,7 @@ import { buildQueue } from './core/queue.js';
 import { highestPresent, numberedName, reserve } from './core/numbers.js';
 import { nextRun, specOf } from './core/attempts.js';
 import { pace, wrongAccounts } from './core/usage.js';
+import { printable } from './core/secret.js';
 import { git as realGit } from './git.js';
 import { storeLogs, pruneLogs } from './logs.js';
 import { applyRequests } from './ctl.js';
@@ -104,9 +105,9 @@ export function createCoordinator(deps) {
     }
     if (!state.get('meta', 'branches') && allRead) await rebuildFrom(snapshots, now);
 
-    applyInbox(state, parts, now);
+    applyInbox(state, parts, now, { declared: new Map(fleet.machines.map((m) => [m.name, m.account ?? null])), say });
     const queues = snapshots.map((snapshot) => ({ snapshot, queue: parts.buildQueue({ work: snapshot.work, tasks: snapshot.tasks, active: activeItems(state, snapshot.work.project) }) }));
-    parts.applyRequests(state, (at) => ctlView(state, queues, fleet?.owner ?? null, at), now);
+    parts.applyRequests(state, (at) => ctlView(state, queues, fleet, at), now);
     if (state.get('meta', 'branches')) decide(fleet, queues, now);
 
     const stepping = [...workers];
@@ -131,6 +132,7 @@ export function createCoordinator(deps) {
         machines: state.list('machines'), attempts: state.list('attempts'), merges: state.list('merges'), stageRuns: state.list('stageRuns'),
         projects: queues.map(({ snapshot, queue }) => ({ project: snapshot.work.project, stages: snapshot.work.release?.stages ?? [], queue })),
         items: state.get('meta', 'items')?.items ?? {}, usage: state.list('usage', (u) => u.at > now - USAGE_READ_MS),
+        cleared: clearedOf(state),
       });
       statusAt = now;
     }
@@ -157,9 +159,10 @@ export function createCoordinator(deps) {
     const declared = new Map(fleet.machines.map((m) => [m.name, m.account]));
     const wrong = parts.wrongAccounts(machines.map(({ m, row }) => ({ machine: m.name, declared: m.account, seen: row.accountSeen ? [row.accountSeen] : [] })));
     const usage = state.list('usage', (u) => u.at > now - USAGE_READ_MS);
+    const cleared = clearedOf(state);
     const paces = new Map(Object.entries(fleet.accounts ?? {}).map(([label, account]) => [label, parts.pace({
       samples: usage.filter((u) => u.account === label || (u.account === null && declared.get(u.machine) === label)),
-      account: { label, kind: account.kind, monthlyCapUsd: account.monthlyCap ?? null }, now,
+      account: { label, kind: account.kind, monthlyCapUsd: account.monthlyCap ?? null }, now, clearedAt: cleared[label] ?? null,
     })]));
     const attempts = state.list('attempts');
     const live = attempts.filter(isLive);
@@ -302,21 +305,23 @@ function activeItems(state, project) {
 
 /**
  * Step 2: each inbox row after the last applied, in its own transaction with the mark of the
- * last applied seq, so a crash applies it again whole or not at all.
+ * last applied seq, so a crash applies it again whole or not at all. `declared`: the account
+ * fleet.yaml gives each machine; a usage sample naming another is dropped and said.
+ * @param {{ declared?: Map<string, string | null>, say?: (line: string) => void }} [fleet]
  */
-export function applyInbox(state, parts, now) {
+export function applyInbox(state, parts, now, { declared = new Map(), say = () => {} } = {}) {
   const after = state.get('meta', 'inbox')?.seq ?? 0;
   const branches = state.get('meta', 'branches');
   for (const row of state.since('inbox', after)) {
     state.transaction(() => {
       const got = parseReport(row.line, row.machine);
-      if (got.ok) applyReport(state, parts, row, got.report, branches, now);
+      if (got.ok) applyReport(state, parts, row, got.report, branches, now, { account: declared.get(got.report.machine) ?? null, say });
       state.put('meta', { name: 'inbox', seq: row.seq });
     });
   }
 }
 
-function applyReport(state, parts, received, report, branches, now) {
+function applyReport(state, parts, received, report, branches, now, { account, say }) {
   const machine = report.machine;
   const before = state.get('machines', machine) ?? emptyMachine(machine);
   for (const said of report.attempts) {
@@ -337,10 +342,14 @@ function applyReport(state, parts, received, report, branches, now) {
     const next = attemptAfter(row, said);
     if (next) state.put('attempts', next);
   }
+  // a machine speaks for its own account only: a sample naming another is dropped, and said
   const fresh = report.usage.filter((u) => u.at > (before.usageUpTo ?? 0));
-  for (const sample of fresh) state.append('usage', { ...sample, machine });
+  const others = fresh.filter((u) => u.account !== null && u.account !== account);
+  for (const sample of fresh) if (!others.includes(sample)) state.append('usage', { ...sample, machine });
+  for (const [other, n] of Map.groupBy(others, (u) => u.account)) say(`${machine} reported ${n.length} usage sample${n.length === 1 ? '' : 's'} for the account ${printable(other)}, not its own ${account ?? 'none'}: dropped`);
   const logAcks = report.logs.length ? parts.storeLogs(state, machine, report.logs, now) : [];
-  const seen = report.usage.findLast((u) => u.account)?.account ?? before.accountSeen;
+  // the account its attempts run under: another than its own, when one says so, drains the machine
+  const seen = report.usage.findLast((u) => u.account && u.account !== account)?.account ?? report.usage.findLast((u) => u.account)?.account ?? before.accountSeen;
   state.put('machines', {
     ...before,
     lastSyncAt: received.at,
@@ -405,9 +414,12 @@ function writeFleet(state, machines, now) {
   state.put('meta', { name: 'fleet', history: [...history, { at: now, machines }] });
 }
 
-function ctlView(state, queues, owner, now) {
+/** When a person last cleared the usage pause of each account (ctl unpause), by label. */
+const clearedOf = (state) => Object.fromEntries(Object.entries(state.get('meta', 'usage-cleared')?.accounts ?? {}).map(([label, { at }]) => [label, at]));
+
+function ctlView(state, queues, fleet, now) {
   return {
-    now, owner,
+    now, owner: fleet?.owner ?? null, accounts: Object.keys(fleet?.accounts ?? {}),
     projects: queues.map(({ snapshot: { work } }) => ({ project: work.project, people: work.people ?? [], stages: work.release?.stages ?? [], forbids: work.guard.forbid })),
     items: queues.flatMap(({ queue }) => queue.items),
     controls: state.list('controls'),

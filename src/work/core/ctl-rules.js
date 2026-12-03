@@ -11,7 +11,8 @@ import { parseItemId } from './types.js';
  * @typedef {{ kind: 'control', control: import('./types.js').Control }
  *   | { kind: 'machine', machine: string, drained: { by: string, why: string, at: number } | null }
  *   | { kind: 'placement', project: string | null, paused: boolean }
- *   | { kind: 'approval', approval: import('./types.js').Approval }} Effect
+ *   | { kind: 'approval', approval: import('./types.js').Approval }
+ *   | { kind: 'usage', account: string, cleared: { by: string, at: number } }} Effect
  */
 
 /**
@@ -19,6 +20,7 @@ import { parseItemId } from './types.js';
  * @typedef {object} CtlView
  * @property {number} now
  * @property {{ project: string, people: string[], stages: import('./types.js').Stage[], forbids: string[] }[]} projects
+ * @property {string[]} [accounts]  the account labels of `.runline/fleet.yaml`
  * @property {string | null} [owner]  the person `.runline/fleet.yaml` names: repairs a broken stage of a project that names no people
  * @property {import('./types.js').Item[]} items
  * @property {import('./types.js').Control[]} controls
@@ -47,7 +49,7 @@ export const VERBS = {
 };
 
 /** The names an argument may have, whatever the verb. */
-const ARGUMENTS = ['item', 'machine', 'project', 'stage', 'commit'];
+const ARGUMENTS = ['item', 'machine', 'project', 'stage', 'commit', 'account'];
 /** Arguments a verb may leave out. The others of its `args` are required. */
 const OPTIONAL = { pause: ['project'], resume: ['project', 'machine'] };
 const MAX_VALUE = 200;
@@ -190,6 +192,13 @@ function drain(request, view) {
   return { ok: true, effects: [{ kind: 'machine', machine, drained: { by: name, why: `asked by ${name}`, at: view.now } }], result: `${machine} finishes its attempts and takes nothing new` };
 }
 
+/** Clears the usage pause of an account: limits said before now pause nothing; the next one pauses again. */
+function unpause(request, view) {
+  const { account } = request.args;
+  if (!(view.accounts ?? []).includes(account)) return { ok: false, rule: `no account ${word(account)} in .runline/fleet.yaml` };
+  return { ok: true, effects: [{ kind: 'usage', account, cleared: { by: request.caller.name, at: view.now } }], result: `the usage pause of ${account} is cleared: its machines take work until the next limit` };
+}
+
 function workVerbs() {
   /** @type {Record<string, CtlVerb>} */
   return {
@@ -198,6 +207,7 @@ function workVerbs() {
     pause: { about: 'place nothing new, of a project or of all', args: ['project'], acts: true, decide: pause },
     resume: { about: 'place again, for a project, for all, or for a drained machine', args: ['project', 'machine'], acts: true, decide: resume },
     drain: { about: 'a machine finishes its attempts and takes nothing new', args: ['machine'], acts: true, decide: drain },
+    unpause: { about: 'clear the usage pause of an account, until its next limit', args: ['account'], acts: true, decide: unpause },
     retry: { about: 'a stopped item starts again, its failures counted from here', args: ['item'], acts: true, decide: retry },
     hold: { about: 'an item is not placed until retried', args: ['item'], acts: true, decide: hold },
     log: { about: 'the requests and what came of them', args: [], acts: false, decide: log },

@@ -2,7 +2,7 @@
 // provisional shapes until task 4.1 records a real one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pace, readStreamLine, totals, wrongAccounts } from '../../src/work/core/usage.js';
+import { MAX_PAUSE_MS, pace, readStreamLine, totals, wrongAccounts } from '../../src/work/core/usage.js';
 import { deepFreeze } from './contracts/harness.js';
 
 const NOW = Date.UTC(2026, 0, 7, 12); // a Wednesday
@@ -23,9 +23,29 @@ test('a rate limit line gives the window, its percent and its reset; a refusal i
   assert.deepEqual(refused.limit, { resetAt: resetsAt * 1000 });
 });
 
-test('a limit message in the result text is a limit with its reset when it gives one', () => {
-  assert.deepEqual(read({ type: 'result', is_error: true, result: 'Claude AI usage limit reached|1767790800' }).limit, { resetAt: 1767790800000 });
-  assert.deepEqual(read({ type: 'result', is_error: true, result: "You've hit your limit · resets 3pm" }).limit, { resetAt: null });
+test('words in the agent\'s answer are never a limit: only the structured event is', () => {
+  const answer = read({ type: 'result', result: 'Done. The handler now answers 429 with "rate limit reached" and the task is ticked.', usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0.1 });
+  assert.equal(answer.limit, null);
+  assert.equal(read({ type: 'result', is_error: true, result: 'Claude AI usage limit reached|1767790800' }).limit, null);
+});
+
+test('a limit pauses its account 8 days at most, whatever reset the event or the machine names', () => {
+  const far = read({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 9999999999 } });
+  assert.deepEqual(far.limit, { resetAt: 9999999999000 }, 'the sample keeps what was said');
+  const account = { label: 'main', kind: 'subscription', monthlyCapUsd: null };
+  assert.deepEqual(pace({ samples: [{ ...far, account: 'main' }], account, now: NOW + 60_000 }), { kind: 'paused', resetAt: NOW + MAX_PAUSE_MS });
+  assert.equal(MAX_PAUSE_MS, 8 * 86_400_000);
+  assert.notEqual(pace({ samples: [{ ...far, account: 'main' }], account, now: NOW + 20 * 86_400_000 }).kind, 'paused', 'read 20 days later, the pause is over');
+  // a sample dated in the future is capped from now, not from its date
+  assert.deepEqual(pace({ samples: [{ ...far, account: 'main', at: NOW + 365 * 86_400_000 }], account, now: NOW }), { kind: 'paused', resetAt: NOW + MAX_PAUSE_MS });
+});
+
+test('a pause a person cleared is over: only a limit after the clear pauses again', () => {
+  const account = { label: 'main', kind: 'subscription', monthlyCapUsd: null };
+  const limited = { ...EMPTY, account: 'main', at: NOW - 60_000, limit: { resetAt: NOW + 3_600_000 } };
+  assert.equal(pace({ samples: [limited], account, now: NOW }).kind, 'paused');
+  assert.equal(pace({ samples: [limited], account, now: NOW, clearedAt: NOW - 1000 }).kind, 'unread');
+  assert.equal(pace({ samples: [limited, { ...limited, at: NOW - 500 }], account, now: NOW, clearedAt: NOW - 1000 }).kind, 'paused');
 });
 
 test('the account the stream names, when it names one', () => {

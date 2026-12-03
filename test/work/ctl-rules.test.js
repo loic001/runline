@@ -44,15 +44,15 @@ test('a verb or an argument that is not known, a missing or repeated argument, o
 });
 
 test('every verb of the plan is in the table, E\'s three come from the release', () => {
-  assert.deepEqual(Object.keys(VERBS).sort(), ['approve', 'drain', 'hold', 'items', 'log', 'pause', 'refuse', 'repair', 'resume', 'retry', 'status']);
+  assert.deepEqual(Object.keys(VERBS).sort(), ['approve', 'drain', 'hold', 'items', 'log', 'pause', 'refuse', 'repair', 'resume', 'retry', 'status', 'unpause']);
 });
 
 // ---------------------------------------------------------------- the shared rules
 
 test('an attempt never acts, whatever the verb, but it may read', () => {
   const attemptCaller = { kind: 'attempt', attempt: 'atlas/billing/2.1/a1' };
-  for (const verb of ['pause', 'resume', 'drain', 'retry', 'hold', 'approve', 'refuse', 'repair']) {
-    const got = decide(request(verb, { item: 'atlas/billing/2.1', machine: 'alpha', project: 'atlas', stage: 'staging', commit: SHA('c') }, attemptCaller), view());
+  for (const verb of ['pause', 'resume', 'drain', 'retry', 'hold', 'approve', 'refuse', 'repair', 'unpause']) {
+    const got = decide(request(verb, { item: 'atlas/billing/2.1', machine: 'alpha', project: 'atlas', stage: 'staging', commit: SHA('c'), account: 'main' }, attemptCaller), view());
     assert.deepEqual(got, { ok: false, rule: 'an attempt never acts on the work' }, verb);
   }
   for (const verb of ['status', 'items', 'log']) assert.equal(decide(request(verb, {}, attemptCaller), view()).ok, true, verb);
@@ -188,4 +188,10 @@ test('status says where each merged item is live: the furthest stage that holds 
   assert.match(status, /^live in production: atlas\/billing\/1\.1, atlas\/billing\/1\.2$/m);
   assert.match(status, /^live in development: atlas\/billing\/1\.3$/m);
   assert.doesNotMatch(decide(request('status'), view()).result, /live in/, 'nothing merged, nothing said');
+});
+
+test('unpause takes an account of the fleet file, and clears its pause from now', () => {
+  const got = decide(request('unpause', { account: 'main' }), view({ accounts: ['main'] }));
+  assert.deepEqual(got.effects, [{ kind: 'usage', account: 'main', cleared: { by: 'maya', at: 100 } }]);
+  assert.deepEqual(decide(request('unpause', { account: 'other' }), view({ accounts: ['main'] })), { ok: false, rule: 'no account other in .runline/fleet.yaml' });
 });

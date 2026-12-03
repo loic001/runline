@@ -21,7 +21,7 @@ Every shape below is a typedef in `src/work/core/types.js`. A shape with several
 | `Report` | one line from a machine: metrics, `away`, attempt reports, usage, log chunks | `inbox` as received | machine (B), runner (C) |
 | `Orders` | one line to a machine: the whole set it must run, stops with their reason, acks, drain | `orders`, the last per machine | B |
 | `MachineRow` | what the coordinator keeps of a machine: last sync, metrics, account seen, drain, measured cost of an attempt | `machines` | B |
-| `UsageSample` | what an attempt's stream said of tokens, cost, window and limit | `usage` | C reads, B stores |
+| `UsageSample` | what an attempt's stream said of tokens, cost, window and limit; a limit comes only from `rate_limit_event`, and `pace` holds it 8 days at most (`MAX_PAUSE_MS`) and not before a person's `unpause` | `usage` | C reads, B stores |
 | `Pace` | the room of an account: `free`, `half`, `none`, `paused`, `unread` | no, derived | C |
 | `Placement` | a decision of one tick: `start`, `stop` (a drain is written on the machine row) | no | B |
 | `Merge` | one merge of one item: `merging`, `merged`, `red`, `refused` | `merges` | D |
@@ -153,7 +153,7 @@ A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` aft
 The coordinator runs one tick every few seconds. Each step reads what is there and writes only the difference, so a tick that runs twice, or after a crash at any point, ends in the same state.
 
 1. Read `fleet.yaml` and each project with `readProject` (A). A refused work file stops that project only.
-2. Apply the `inbox` rows after the last applied `seq` (B): machine rows, attempt moves, usage, log chunks (`storeLogs`, C). The last applied `seq` is in `meta`, written in the same transaction.
+2. Apply the `inbox` rows after the last applied `seq` (B): machine rows, attempt moves, usage, log chunks (`storeLogs`, C). A usage sample that names another account than the one fleet.yaml gives its machine is dropped and said; the account it named still drains the machine (`wrongAccounts`). The last applied `seq` is in `meta`, written in the same transaction.
 3. Apply the pending `requests` in `seq` order (`applyRequests`, D). Each effect and the request's `life` are written in one transaction.
 4. Decide, with pure calls only: `buildQueue` (A), `nextRun` for each item (C), `reserve` (A), `pace` and `wrongAccounts` (C), `place` (B).
 5. Write the new attempts, the `orders` row of each machine, and an `events` row for each item whose derived state changed. The merger of each project (D) and the stage runner of each project (E) take one `step(now)`.
@@ -205,7 +205,7 @@ The state is one SQLite file on the coordinator, behind `src/work/state.js`, in 
 
 | Table | Key or order | Holds | Writer |
 | --- | --- | --- | --- |
-| `meta` | `name` | coordinator start time, the last applied `inbox` seq, pauses, schema version | B, D |
+| `meta` | `name` | coordinator start time, the last applied `inbox` seq, pauses, when a person last cleared each account's usage pause (`usage-cleared`), schema version | B, D |
 | `machines` | `name` | `MachineRow` | B |
 | `attempts` | `id` | `Attempt` | B, and D for `done` to `failed` |
 | `controls` | `item` | `Control`, the last per item | D |

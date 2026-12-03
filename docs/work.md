@@ -431,7 +431,7 @@ command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,
 
 The coordinator merges one finished item at a time per project into the integration branch, runs the full suite and a review agent on the merge, and pushes only when both pass. A merge runs beside the coordinator's loop: while a long suite runs, machines are still synced and given work. Two items of one change often tick adjacent lines of the same `tasks.md`, which git calls a conflict; a conflict that is only ticks in `tasks.md` files is merged as the union of the ticks. Any other conflict fails the attempt, and the item is tried again from the new head.
 
-A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`, `repair`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts. A request that `guard.forbid` names is refused and logged with the rule, whoever asks: with `forbid: [retry deploy]`, `runline work ctl retry --item atlas/billing/2.2` of a task titled "Deploy the worker" says `refused: the project forbids it: retry deploy`.
+A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `unpause`, `retry`, `hold`, `log`, `approve`, `refuse`, `repair`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts. A request that `guard.forbid` names is refused and logged with the rule, whoever asks: with `forbid: [retry deploy]`, `runline work ctl retry --item atlas/billing/2.2` of a task titled "Deploy the worker" says `refused: the project forbids it: retry deploy`.
 
 ## The agent contract
 
@@ -470,7 +470,9 @@ An agent that runs `runline work ctl` with `RUNLINE_ATTEMPT` set is always refus
 
 **What `review` must print.** On its standard output, one line per finding, each beginning `finding: `, or the one line `review: clean`. Any other line is ignored; a review that prints neither counts as one finding. A stream-json agent says it in the `result` of its last line. Exit code 0 is required. A finding gives one `fix` attempt and a second review; findings after the fix count one failure.
 
-**Time and failures.** An attempt that outlives `agents.timeLimit` is stopped (SIGTERM, then SIGKILL) and fails. A task fails `agents.attempts` times at most before it stops for a person (`runline work ctl retry`). A machine that is lost, drained or paused for usage requeues the attempt without a failure, and the next one starts from the last pushed commit. The standard output and error are the attempt's log, kept on the coordinator 30 days.
+**Time and failures.** An attempt that outlives `agents.timeLimit` is stopped (SIGTERM, then SIGKILL) and fails. A task fails `agents.attempts` times at most before it stops for a person (`runline work ctl retry`). A machine that is lost, drained or paused for usage requeues the attempt without a failure, and the next one starts from the last pushed commit.
+
+**Usage limits.** Only the stream's structured `rate_limit_event` with the status `rejected` pauses an account; words in the agent's answer, such as "rate limit reached", never do. The pause lasts until the reset the event names, an hour when it names none, and 8 days at most. A machine reports usage for its own account only, the one `.runline/fleet.yaml` gives it: a sample that names another account is dropped and the coordinator says so, and the machine is drained, as below. `runline work ctl unpause --account main` clears the pause of an account: its machines take work again until its next limit. The standard output and error are the attempt's log, kept on the coordinator 30 days.
 
 ## The report
 

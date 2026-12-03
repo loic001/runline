@@ -64,6 +64,9 @@ function write(state, effect, request, now) {
     if (effect.paused) state.put('meta', { name, paused: true, by: request.caller.name ?? null, at: now });
     else if (effect.project !== null) state.remove('meta', name);
     else for (const row of state.list('meta', (r) => r.name.startsWith(PAUSE))) state.remove('meta', row.name);
+  } else if (effect.kind === 'usage') {
+    const cleared = state.get('meta', 'usage-cleared')?.accounts ?? {};
+    state.put('meta', { name: 'usage-cleared', accounts: { ...cleared, [effect.account]: effect.cleared } });
   } else if (effect.kind === 'approval') {
     const { approval } = effect;
     state.put('approvals', { id: `${approval.project}/${approval.stage}/${approval.commit}/${approval.by}`, ...approval });
@@ -99,7 +102,7 @@ export function applyRequests(state, viewAt, now) {
   state.prune('requests', now - REQUEST_KEEP_MS);
 }
 
-const usage = () => `runline work ctl <verb> [--item <id>] [--machine <name>] [--project <name>]
+const usage = () => `runline work ctl <verb> [--item <id>] [--machine <name>] [--project <name>] [--stage <name>] [--commit <sha>] [--account <label>]
 
 ${Object.entries(VERBS).map(([name, verb]) => `  ${name.padEnd(8)}${verb.about}`).join('\n')}
 

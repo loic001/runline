@@ -7,6 +7,8 @@
 export const PACE = Object.freeze({ half: 80, none: 90 });
 /** How long a limit message without a reset time pauses its account: then one attempt tries. */
 export const UNKNOWN_RESET_MS = 3_600_000;
+/** The longest a limit pauses its account, whatever reset it names: the longest window is a week. */
+export const MAX_PAUSE_MS = 8 * 86_400_000;
 
 /**
  * One line of the agent's stream-json output: a usage sample, or null when it says nothing of
@@ -34,7 +36,7 @@ export function readStreamLine(line, where) {
       sample.tokens = { input: u.input_tokens, output: u.output_tokens, cacheRead: count(u.cache_read_input_tokens), cacheWrite: count(u.cache_creation_input_tokens) };
     }
     if (Number.isFinite(raw.total_cost_usd)) sample.costUsd = raw.total_cost_usd;
-    if (typeof raw.result === 'string' && LIMIT_TEXT.test(raw.result)) sample.limit = { resetAt: ms(Number(raw.result.match(/\|(\d{9,13})\b/)?.[1])) };
+    // the answer's words are the agent's, never a limit: only rate_limit_event says one
     return sample;
   }
   if (raw.type === 'rate_limit_event') {
@@ -54,7 +56,6 @@ const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 const count = (v) => (Number.isFinite(v) ? v : 0);
 /** A reset time in seconds or milliseconds since 1970, as milliseconds; null when none. */
 const ms = (v) => (Number.isFinite(v) && v > 0 ? (v < 1e12 ? v * 1000 : v) : null);
-const LIMIT_TEXT = /usage limit|hit your limit|rate limit reached/i;
 
 const DAY = 86_400_000;
 
@@ -95,16 +96,19 @@ export function totals(samples, now) {
 
 /**
  * The pace of one account: half from 80 percent of a reported window, none from 90, paused at a
- * limit until its reset (an hour from the message when it names none), the same steps on an
- * api-key's monthly cap; unread when samples carry no window and no limit is in force. 4.9.
- * @param {{ samples: UsageSample[], account: { label: string, kind: 'subscription' | 'api-key', monthlyCapUsd: number | null }, now: number }} input
+ * limit until its reset (an hour from the message when it names none, MAX_PAUSE_MS at most from
+ * the sample, or from now for a sample dated later), the same steps on an api-key's monthly cap;
+ * unread when samples carry no window and no limit is in force. A limit at or before `clearedAt`,
+ * when a person cleared the pause, pauses nothing. 4.9.
+ * @param {{ samples: UsageSample[], account: { label: string, kind: 'subscription' | 'api-key', monthlyCapUsd: number | null }, now: number, clearedAt?: number | null }} input
  * @returns {Pace}
  */
-export function pace({ samples, account, now }) {
+export function pace({ samples, account, now, clearedAt = null }) {
   const sorted = samples.toSorted((a, b) => a.at - b.at);
-  const limited = sorted.findLast((sample) => sample.limit);
+  const limited = sorted.findLast((sample) => sample.limit && (clearedAt === null || sample.at > clearedAt));
   if (limited) {
-    const resetAt = limited.limit.resetAt ?? limited.at + UNKNOWN_RESET_MS;
+    const from = Math.min(limited.at, now);
+    const resetAt = Math.min(limited.limit.resetAt ?? limited.at + UNKNOWN_RESET_MS, from + MAX_PAUSE_MS);
     if (resetAt > now) return { kind: 'paused', resetAt };
   }
   const windows = new Map();
