@@ -221,12 +221,17 @@ export function createMerger(deps) {
     });
   }
 
+  /**
+   * A refused merge stops the item for a person, and fails the attempt: it can never merge, so
+   * after a retry the policy asks for a new work attempt instead of this one's merge again.
+   */
   function refuse(attempt, row, now, found) {
     const [first] = found;
+    const rules = found.map(({ rule, file }) => (file ? `${rule} ${file}` : rule)).join('; ');
     state.transaction(() => {
       state.put('merges', { ...row, life: { state: 'refused', at: now, rule: first.rule, file: first.file } });
-      const reason = `merge refused: ${found.map(({ rule, file }) => (file ? `${rule} ${file}` : rule)).join('; ')}`;
-      state.put('controls', { item: attempt.item, kind: 'stop', reason, by: 'merger', at: now, afterAttempt: attempt.n });
+      if (attempt.life.state === 'done') state.put('attempts', { ...attempt, life: { state: 'failed', endedAt: now, reason: { kind: 'refused-merge', output: rules } } });
+      state.put('controls', { item: attempt.item, kind: 'stop', reason: `merge refused: ${rules}`, by: 'merger', at: now, afterAttempt: attempt.n });
     });
   }
 

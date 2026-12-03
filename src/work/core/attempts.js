@@ -243,6 +243,7 @@ export function failWords(reason) {
     case 'checks-red': return `the checks were red: ${reason.output}`;
     case 'findings-after-fix': return `findings after the fix: ${reason.findings.join('; ')}`;
     case 'red-merge': return 'red after the merge';
+    case 'refused-merge': return `the merge was refused: ${reason.output}`;
     default: return 'unknown';
   }
 }

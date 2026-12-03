@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createMerger } from '../../src/work/merge.js';
 import { nextRun as realNextRun } from '../../src/work/core/attempts.js';
+import { applyRequests, submit } from '../../src/work/ctl.js';
 import { openFakeState } from './fakes/state.js';
 import { fakeClock } from './fakes/clock.js';
 import { fakeRepo, gitSync, tasksMd } from './fakes/repo.js';
@@ -17,7 +18,7 @@ const tasksWith = (ticked, more = {}) => tasksMd([['2. Store', ...['2.1 Make the
 const itemOf = (task, rank, folders = []) => ({ id: `atlas/billing/${task}`, project: 'atlas', change: 'billing', task, group: task.split('.')[0], title: `Task ${task}`, folders, numbered: [], rank, wait: null });
 
 /** A coordinator clone of the remote, as the merger sees it, and a way to push an attempt branch the way a machine does. */
-function world({ files = {} } = {}) {
+function world({ files = {}, realPolicy = false } = {}) {
   const repo = fakeRepo({ files: { 'packages/db/migrations/0001_init.sql': 'create table a;\n', [TASKS]: tasksWith([]), ...files } });
   repo.git('push', '-q', 'origin', repo.integration);
   const folder = `${repo.folder}-coordinator`;
@@ -44,7 +45,7 @@ function world({ files = {} } = {}) {
   };
   const specOf = ({ item, run }) => ({ id: `${item.id}/a${run.n}`, kind: run.run, project: 'atlas', from: run.from });
   const read = async () => ({ work: WORK, items: [...items], project: {} });
-  const merger = createMerger({ clock, state, project: 'atlas', folder, review, shell, nextRun, specOf, read });
+  const merger = createMerger({ clock, state, project: 'atlas', folder, review, shell, nextRun: realPolicy ? realNextRun : nextRun, specOf, read });
 
   /** Pushes `run/billing/<task>/a<n>` from the base of the integration branch, as a machine does: its task ticked, unless `tick: false` or the files write tasks.md themselves. */
   const finish = (task, files, { n = 1, rank = Number(task.split('.')[1]), folders = [], push = [], tick = true } = {}) => {
@@ -61,6 +62,8 @@ function world({ files = {} } = {}) {
     for (const extra of push) repo.git('push', '-q', 'origin', `${head}:refs/heads/${extra}`);
     repo.git('checkout', '-q', repo.integration);
     state.put('attempts', { id: `${id}/a${n}`, item: id, n, kind: 'work', machine: 'beta', branch, from, orderedAt: 1, life: { state: 'done', endedAt: 2, head } });
+    // the real policy merges after a clean review of the head
+    if (realPolicy) state.put('attempts', { id: `${id}/a${n + 1}`, item: id, n: n + 1, kind: 'review', machine: 'beta', branch: null, from: head, orderedAt: 3, life: { state: 'reviewed', endedAt: 4, findings: [] } });
     return head;
   };
   const remoteTip = () => gitSync(repo.folder, 'ls-remote', 'origin', `refs/heads/${repo.integration}`).split('\t')[0];
@@ -306,6 +309,34 @@ test('a done head without its own tick is refused, and the item stops for a pers
   assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule, row(w, '2.1').life.file], ['refused', 'not-ticked', TASKS]);
   const verdict = realNextRun({ attempts: w.state.list('attempts'), control: w.state.get('controls', 'atlas/billing/2.1'), allowed: 3 });
   assert.equal(verdict.kind, 'stopped');
+});
+
+test('ctl retry after each kind of merge refusal starts a new work attempt, and the refused one never merges', async () => {
+  const kinds = {
+    'protected-file': (w) => w.finish('2.1', { '.runline/work.yaml': 'version: 1\n' }),
+    'number-used': (w) => {
+      w.state.put('reservations', { id: 'atlas/migrations/2', project: 'atlas', resource: 'migrations', number: 2, item: 'atlas/billing/1.4', state: 'held', at: 1 });
+      w.finish('2.1', { 'packages/db/migrations/0002_other.sql': 'x\n' });
+    },
+    secret: (w) => w.finish('2.1', { 'apps/api/config.js': `export const key = '${SECRETS.__SK__}';\n` }),
+    'not-ticked': (w) => w.finish('2.1', { 'a.txt': 'a\n' }, { tick: false }),
+    'tasks-file': (w) => w.finish('2.1', { [TASKS]: tasksWith(['2.1', '2.2']) }),
+    'protected-branch': (w) => w.finish('2.1', { 'a.txt': 'a\n' }, { push: ['main'] }),
+  };
+  for (const [rule, make] of Object.entries(kinds)) {
+    const w = world({ realPolicy: true });
+    make(w);
+    await w.step();
+    assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule], ['refused', rule]);
+    const policy = () => realNextRun({ attempts: w.state.list('attempts', (a) => a.item === 'atlas/billing/2.1'), control: w.state.get('controls', 'atlas/billing/2.1'), allowed: 3 });
+    assert.equal(policy().kind, 'stopped', rule);
+    submit(w.state, { caller: { kind: 'person', name: 'maya' }, verb: 'retry', args: { item: 'atlas/billing/2.1' } }, w.clock.now());
+    applyRequests(w.state, (now) => ({ now, projects: [], items: w.items, controls: [], machines: [], stageRuns: [], approvals: [], log: [] }), w.clock.now());
+    assert.equal(w.state.list('requests')[0].life.state, 'applied', rule);
+    assert.deepEqual(policy(), { kind: 'run', run: 'work', n: 3, from: null }, rule);
+    await w.step();
+    assert.equal(w.state.list('merges').length, 1, `${rule}: the refused attempt is not merged again`);
+  }
 });
 
 test('a number held for another item is refused, and so is one already on the integration branch; a free one merges', async () => {

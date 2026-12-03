@@ -59,7 +59,7 @@ An item is never stored. At each tick the coordinator derives the state of every
 | `merging` | its merge is `merging` | D |
 | `merged` | its merge is `merged`, until the tick shows on the integration branch | D |
 | `held` | its last control is `hold` | D, through ctl |
-| `stopped` with a reason | `attempts` failures since the last retry, or a merge refusal that needs a person | C, `nextRun`, and D |
+| `stopped` with a reason | `attempts` failures since the last retry, or a merge refusal that needs a person: the refused attempt is failed, so after `ctl retry` a new work attempt follows | C, `nextRun`, and D |
 | gone | its task is ticked on the integration branch | A |
 
 Tasks that wait for a person never become items. They are listed apart as `PersonWait`. A refused change gives a `RefusedChange` and no item.
@@ -87,7 +87,7 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 | `running` | `reviewed` | the machine reports the end of a review, with its findings | B, sync |
 | `running` | `failed` | the machine reports a failure with its `FailReason` | B, sync |
 | `running` | `requeued` | lease lost, drain, usage pause, or a person | B, placement |
-| `done` | `failed` | the suite or the merge review is red after the merge | D, merge |
+| `done` | `failed` | the suite or the merge review is red after the merge, or the merge is refused (`refused-merge`, with the rules) | D, merge |
 
 `requeued` and `failed` are final. A machine that comes back after its lease expired is told to stop the attempt, and its branch is never merged, because only a `done` attempt that is the newest of its item can merge.
 
