@@ -5,6 +5,8 @@
 /** @typedef {import('./types.js').Pace} Pace */
 
 export const PACE = Object.freeze({ half: 80, none: 90 });
+/** How long a limit message without a reset time pauses its account: then one attempt tries. */
+export const UNKNOWN_RESET_MS = 3_600_000;
 
 /**
  * One line of the agent's stream-json output: a usage sample, or null when it says nothing of
@@ -93,13 +95,37 @@ export function totals(samples, now) {
 
 /**
  * The pace of one account: half from 80 percent of a reported window, none from 90, paused at a
- * limit until its reset, the same steps on an api-key's monthly cap; unread when samples carry
- * no window and no limit was seen. 4.9.
+ * limit until its reset (an hour from the message when it names none), the same steps on an
+ * api-key's monthly cap; unread when samples carry no window and no limit is in force. 4.9.
  * @param {{ samples: UsageSample[], account: { label: string, kind: 'subscription' | 'api-key', monthlyCapUsd: number | null }, now: number }} input
  * @returns {Pace}
  */
-export function pace(input) {
-  throw new Error('not built: 4.9');
+export function pace({ samples, account, now }) {
+  const sorted = samples.toSorted((a, b) => a.at - b.at);
+  const limited = sorted.findLast((sample) => sample.limit);
+  if (limited) {
+    const resetAt = limited.limit.resetAt ?? limited.at + UNKNOWN_RESET_MS;
+    if (resetAt > now) return { kind: 'paused', resetAt };
+  }
+  const windows = new Map();
+  for (const { window } of sorted) if (window) windows.set(window.name, window);
+  let read = windows.size > 0;
+  if (account.kind === 'api-key' && account.monthlyCapUsd) {
+    const { month } = periods(now);
+    const date = new Date(now);
+    const resetAt = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+    const spent = sorted.filter((s) => s.at >= month && s.costUsd !== null);
+    if (spent.length) {
+      read = true;
+      const percent = Math.round((spent.reduce((sum, s) => sum + s.costUsd, 0) / account.monthlyCapUsd) * 1000) / 10;
+      if (percent >= 100) return { kind: 'paused', resetAt };
+      windows.set('month', { name: 'month', percent, resetAt });
+    }
+  }
+  const worst = [...windows.values()].filter((w) => w.resetAt === null || w.resetAt > now).sort((a, b) => b.percent - a.percent)[0];
+  if (worst?.percent >= PACE.none) return { kind: 'none', percent: worst.percent, window: worst.name, resetAt: worst.resetAt };
+  if (worst?.percent >= PACE.half) return { kind: 'half', percent: worst.percent, window: worst.name };
+  return read ? { kind: 'free' } : { kind: 'unread' };
 }
 
 /**

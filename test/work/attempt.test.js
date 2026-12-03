@@ -232,3 +232,13 @@ test('what the stream says of usage is kept per attempt, stamped with the declar
   runner.forget({ attempts: [], usage: sample.at, logs: [] });
   assert.deepEqual(runner.usage(), []);
 });
+
+test('an attempt that ends on a limit message is requeued for usage, not failed', async () => {
+  const resetAt = Math.floor(Date.now() / 1000) + 3600;
+  const { runner } = runnerFor({ stream: [{ type: 'result', is_error: true, result: `Claude AI usage limit reached|${resetAt}` }], exit: 1 });
+  const spec = specOn(fakeRepo());
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.why], ['requeued', 'usage']);
+  assert.deepEqual(runner.usage().map((s) => s.limit), [{ resetAt: resetAt * 1000 }]);
+});

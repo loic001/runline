@@ -180,7 +180,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     timer.abort();
     let timedOut = false;
     if (first === 'late' || first === 'stop') {
-      timedOut = first === 'late' && !rec.stopWhy;
+      timedOut = first === 'late' && !rec.requeue;
       kill(child, 'SIGTERM');
       const grace = new AbortController();
       if ((await Promise.race([ended, clock.sleep(KILL_GRACE_MS, grace.signal).then(() => 'grace')])) === 'grace') kill(child, 'SIGKILL');
@@ -195,7 +195,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
 
   // ------------------------------------------------------------------ one attempt
   const finish = async (rec, report) => {
-    rec.report = rec.stopWhy ? { id: rec.id, state: 'requeued', endedAt: clock.now(), why: rec.stopWhy } : { id: rec.id, endedAt: clock.now(), ...report };
+    rec.report = rec.requeue ? { id: rec.id, state: 'requeued', endedAt: clock.now(), why: rec.requeue } : { id: rec.id, endedAt: clock.now(), ...report };
     rec.active = false;
     save(rec);
     if (existsSync(paths(rec.id).tree)) await git(join(folder, rec.spec.project), ['worktree', 'remove', '--force', paths(rec.id).tree]);
@@ -206,28 +206,34 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     const deadline = clock.now() + spec.timeLimitMs;
     const { file, tree } = paths(rec.id);
     await checkout(rec);
-    if (rec.stopWhy) return finish(rec, {});
+    if (rec.requeue) return finish(rec, {});
     const text = instructions(spec);
     writeFileSync(file, text);
     const agentEnv = { ...attemptEnv(env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
     const polling = spec.branch ? pollPushes(rec) : null;
     const said = [];
     const heard = (line) => {
-      said.push(line);
+      if (spec.kind === 'review') said.push(line);
       const sample = readStreamLine(line, { attempt: spec.id, at: clock.now() });
-      if (sample) samples.push({ ...sample, account: sample.account ?? spec.account });
+      if (!sample) return;
+      samples.push({ ...sample, account: sample.account ?? spec.account });
+      rec.limited ||= Boolean(sample.limit);
     };
     const agent = await runProgram(rec, agentArgs(spec.command, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: heard });
     rec.wake.abort();
     await polling;
     if (agent.error) note(rec, `runline: the agent did not start: ${agent.error.message}\n`);
-    if (rec.stopWhy) return finish(rec, {});
-    if (agent.timedOut) return finish(rec, { state: 'failed', reason: { kind: 'time-limit' } });
-    if (spec.kind === 'review') {
-      if (agent.code !== 0) return finish(rec, { state: 'failed', reason: { kind: 'exit', code: agent.code ?? -1 } });
-      return finish(rec, { state: 'reviewed', findings: findingsOf(said) });
-    }
-    return finish(rec, verdict(await proof(rec, agent, deadline, agentEnv)));
+    if (rec.requeue) return finish(rec, {});
+    const result = spec.kind === 'review' ? reviewOf(agent, said) : verdict(await proof(rec, agent, deadline, agentEnv));
+    // A limit message ends the attempt through no fault of the task: it goes back to the queue.
+    if (rec.limited && result.state !== 'done') rec.requeue = 'usage';
+    return finish(rec, result);
+  }
+
+  function reviewOf(agent, said) {
+    if (agent.timedOut) return { state: 'failed', reason: { kind: 'time-limit' } };
+    if (agent.code !== 0) return { state: 'failed', reason: { kind: 'exit', code: agent.code ?? -1 } };
+    return { state: 'reviewed', findings: findingsOf(said) };
   }
 
   /** The facts of a work or fix attempt, read by the runner itself after the agent ended. */
@@ -253,7 +259,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       facts.testsRan &&= !run.error;
       facts.testsGreen &&= run.code === 0;
       if (run.code !== 0) facts.testsOutput += run.output;
-      if (run.error || run.timedOut || rec.stopWhy) return facts;
+      if (run.error || run.timedOut || rec.requeue) return facts;
     }
     if (!facts.testsGreen) return facts;
     const changed = (await must(tree, ['diff', '--name-only', spec.from, head], 'git diff')).split('\n').filter(Boolean);
@@ -278,7 +284,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       mkdirSync(paths(spec.id).dir, { recursive: true });
       let stop;
       const rec = {
-        id: spec.id, spec, active: true, forgotten: false, logAt: 0, logText: '', pushed: null, stopWhy: null, child: null,
+        id: spec.id, spec, active: true, forgotten: false, logAt: 0, logText: '', pushed: null, requeue: null, child: null,
         report: { id: spec.id, state: 'running', startedAt: clock.now(), head: null },
         stopped: new Promise((resolve) => { stop = resolve; }),
       };
@@ -294,8 +300,8 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     },
     stop(id, why) {
       const rec = records.get(id);
-      if (!rec?.active || rec.stopWhy) return;
-      rec.stopWhy = why;
+      if (!rec?.active || rec.requeue) return;
+      rec.requeue = why;
       rec.stop('stop');
     },
     report: () => [...records.values()].filter((r) => !r.forgotten).map((r) => r.report),

@@ -2,7 +2,7 @@
 // provisional shapes until task 4.1 records a real one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readStreamLine, totals } from '../../src/work/core/usage.js';
+import { pace, readStreamLine, totals } from '../../src/work/core/usage.js';
 import { deepFreeze } from './contracts/harness.js';
 
 const NOW = Date.UTC(2026, 0, 7, 12); // a Wednesday
@@ -60,4 +60,45 @@ test('totals per account and machine for the day, the week and the month that ho
 
 test('samples without cost or tokens add nothing', () => {
   assert.deepEqual(totals([s('alpha', 'main', NOW, null)], NOW), [{ account: 'main', machine: 'alpha', day: 0, week: 0, month: 0, unit: 'tokens' }]);
+});
+
+// ---------------------------------------------------------------- pacing (4.9)
+
+const MAIN = deepFreeze({ label: 'main', kind: 'subscription', monthlyCapUsd: null });
+const CAPPED = deepFreeze({ label: 'spare', kind: 'api-key', monthlyCapUsd: 400 });
+const u = (more) => ({ attempt: 'atlas/billing/2.2/a1', account: 'main', at: NOW - 60_000, tokens: null, costUsd: null, window: null, limit: null, ...more });
+const week = (percent, resetAt = NOW + 86_400_000) => ({ name: 'seven_day', percent, resetAt });
+const paceOf = (samples, account = MAIN) => pace(deepFreeze({ samples, account, now: NOW }));
+
+test('80 percent of a window halves the slots, 90 starts nothing and says until when', () => {
+  assert.deepEqual(paceOf([u({ window: week(79.9) })]), { kind: 'free' });
+  assert.deepEqual(paceOf([u({ window: week(80) })]), { kind: 'half', percent: 80, window: 'seven_day' });
+  assert.deepEqual(paceOf([u({ window: week(91) })]), { kind: 'none', percent: 91, window: 'seven_day', resetAt: NOW + 86_400_000 });
+});
+
+test('the newest sample of each window counts, the worst window wins, and a window past its reset is gone', () => {
+  const samples = [u({ at: NOW - 9_000, window: week(95) }), u({ at: NOW - 5_000, window: week(40) }), u({ at: NOW - 4_000, window: { name: 'five_hour', percent: 85, resetAt: NOW + 1 } })];
+  assert.deepEqual(paceOf(samples), { kind: 'half', percent: 85, window: 'five_hour' });
+  assert.deepEqual(paceOf([u({ window: week(97, NOW - 1) })]), { kind: 'free' });
+});
+
+test('a limit pauses until its reset; a limit without a reset pauses an hour from when it was seen', () => {
+  assert.deepEqual(paceOf([u({ window: week(50) }), u({ at: NOW - 10, limit: { resetAt: NOW + 7_200_000 } })]), { kind: 'paused', resetAt: NOW + 7_200_000 });
+  assert.deepEqual(paceOf([u({ at: NOW - 60_000, limit: { resetAt: null } })]), { kind: 'paused', resetAt: NOW - 60_000 + 3_600_000 });
+  assert.deepEqual(paceOf([u({ at: NOW - 3_600_000, limit: { resetAt: null } })]), { kind: 'unread' });
+});
+
+test('without any usage field the pace is unread, and only a limit message pauses it', () => {
+  assert.deepEqual(paceOf([]), { kind: 'unread' });
+  assert.deepEqual(paceOf([u({ costUsd: 3 })]), { kind: 'unread' });
+  assert.equal(paceOf([u({}), u({ limit: { resetAt: NOW + 1 } })]).kind, 'paused');
+});
+
+test('an API key takes the same steps on its monthly cap, and pauses at the cap until the month turns', () => {
+  const spent = (usd) => [u({ account: 'spare', costUsd: usd }), u({ account: 'spare', at: Date.UTC(2025, 11, 31), costUsd: 1000 })];
+  const nextMonth = Date.UTC(2026, 1, 1);
+  assert.deepEqual(paceOf(spent(100), CAPPED), { kind: 'free' });
+  assert.deepEqual(paceOf(spent(330), CAPPED), { kind: 'half', percent: 82.5, window: 'month' });
+  assert.deepEqual(paceOf(spent(370), CAPPED), { kind: 'none', percent: 92.5, window: 'month', resetAt: nextMonth });
+  assert.deepEqual(paceOf(spent(400), CAPPED), { kind: 'paused', resetAt: nextMonth });
 });
