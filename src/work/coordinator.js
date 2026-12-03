@@ -439,12 +439,14 @@ export function reviewer(runner, wait) {
  * test gives its own clock, state and fleet.
  * `reviewWait`: how the merge review waits between two looks at its agent; two seconds by default.
  * @param {{ clock: import('./core/types.js').Clock, state: import('./core/types.js').State, root: string, projects: string[], machine: string, env: Record<string, string>, releases?: boolean, say?: (line: string) => void, fleet?: () => Promise<object>, readProject?: CoordinatorDeps['readProject'], reviewWait?: () => Promise<void> }} deps
- * @returns {ReturnType<typeof createCoordinator> & { idle: () => Promise<void> }}  idle: the stage commands started so far have ended
+ * @returns {ReturnType<typeof createCoordinator> & { idle: (which?: { merges?: boolean }) => Promise<void>, halt: () => Promise<void> }}
+ *   idle: the stage commands and the merges started so far have ended (`merges: false`: the stage commands only);
+ *   halt: the merges under way are given up, as by a process that dies, and a later coordinator runs them again
  */
 export function coordinatorOf({ clock, state, root, projects, machine, env, releases = true, say, fleet, readProject = realReadProject, reviewWait = () => clock.sleep(2_000) }) {
   const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env }), reviewWait);
   const workersOf = projectWorkers({ clock, state, root, env, review, releases });
-  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf }), idle: workersOf.idle };
+  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf }), idle: workersOf.idle, halt: workersOf.halt };
 }
 
 /**
@@ -466,7 +468,7 @@ export function projectWorkers({ clock, state, root, env, review, releases, git 
         if (cloned.code !== 0) throw new Error(`git clone ${snapshot.remote}: ${cloned.err.trim()}`);
       }
       one = { folder, latest: null, stages: null };
-      one.merger = createMerger({ clock, state, project, folder, review, read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
+      one.merger = createMerger({ clock, state, project, folder, env, review, read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
       made.set(project, one);
     }
     one.latest = { snapshot, queue };
@@ -475,8 +477,11 @@ export function projectWorkers({ clock, state, root, env, review, releases, git 
     }
     return [one.merger, ...(one.stages ? [one.stages] : [])];
   };
-  workersOf.idle = async () => {
-    await Promise.all([...made.values()].map((one) => one.stages?.idle()));
+  workersOf.idle = async ({ merges = true } = {}) => {
+    await Promise.all([...made.values()].flatMap((one) => [one.stages?.idle(), merges ? one.merger.idle() : null]));
+  };
+  workersOf.halt = async () => {
+    await Promise.all([...made.values()].map((one) => one.merger.halt()));
   };
   return workersOf;
 }
@@ -531,6 +536,8 @@ export async function runCoordinator(args, io) {
       if ((fleet.release ?? me) !== me) await complain(`the release machine of this fleet is ${fleet.release}: this coordinator deploys nothing, and no release worker runs there yet\n`);
       await print(`coordinator of ${projects.length} project(s) on ${me}, pid ${process.pid}\n`);
       await coordinator.run(controller.signal);
+      // a merge under way is given up, not waited for: its suite may take long, and the next start runs it again
+      await coordinator.halt();
       await coordinator.idle();
     } finally {
       state.close();

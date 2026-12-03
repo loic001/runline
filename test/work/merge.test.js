@@ -60,7 +60,12 @@ function world({ files = {} } = {}) {
   };
   const remoteTip = () => gitSync(repo.folder, 'ls-remote', 'origin', `refs/heads/${repo.integration}`).split('\t')[0];
   const remoteFile = (file) => gitSync(repo.remote, 'show', `${remoteTip()}:${file}`);
-  const step = () => merger.step(clock.now());
+  /** One merge: the step that starts it, its job to the end, the step that applies its result. */
+  const step = async () => {
+    await merger.step(clock.now());
+    await merger.idle();
+    await merger.step(clock.now());
+  };
   return { repo, folder, clock, state, suites, reviews, config, merger, finish, step, remoteTip, remoteFile, items };
 }
 
@@ -204,7 +209,7 @@ test('a crash after the push: the row says merging, the remote has it, the step 
   assert.equal(w.suites.length, 1);
 });
 
-test('a crash in the middle: a half merge in the clone is undone and the item merges in the same step', async () => {
+test('a crash in the middle: a half merge in the clone is undone and the merge runs again', async () => {
   const w = world();
   w.finish('2.1', { 'a.txt': 'a\n' });
   const head = w.state.get('attempts', 'atlas/billing/2.1/a1').life.head;
@@ -292,6 +297,59 @@ test('a secret the suite prints never reaches the failed attempt', async () => {
   const merger = createMerger({ clock: w.clock, state: w.state, project: 'atlas', folder: w.folder, review: async () => ({ findings: [] }), shell, nextRun: ({ attempts }) => ({ kind: 'merge', attempt: attempts.at(-1).id }), specOf: () => ({}), read: async () => ({ work: WORK, items: w.items, project: {} }) });
   w.finish('2.1', { 'a.txt': 'a\n' });
   await merger.step(w.clock.now());
+  await merger.idle();
+  await merger.step(w.clock.now());
   assert.doesNotMatch(JSON.stringify(w.state.get('attempts', 'atlas/billing/2.1/a1')), /4f9a8b7c/);
   assert.equal(readFileSync(join(w.folder, '.git/HEAD'), 'utf8').startsWith('ref:'), true);
+});
+
+test('a step never waits for the suite: the merge runs as a job, one at a time, and its result is applied once', async () => {
+  const w = world();
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  w.config.during = () => held;
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  w.finish('2.2', { 'b.txt': 'b\n' });
+  await w.merger.step(w.clock.now());
+  assert.equal(row(w, '2.1').life.state, 'merging', 'the step returned while the suite runs');
+  await w.merger.step(w.clock.now());
+  assert.equal(row(w, '2.2'), null, 'one merge at a time');
+  release();
+  await w.merger.idle();
+  assert.equal(w.suites.length, 1);
+  assert.equal(row(w, '2.1').life.state, 'merging', 'the job writes nothing: a step applies its result');
+  await w.merger.step(w.clock.now());
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  const tip = w.remoteTip();
+  await w.merger.step(w.clock.now());
+  await w.merger.idle();
+  await w.merger.step(w.clock.now());
+  assert.equal(row(w, '2.1').life.commit, tip, 'applied once');
+  assert.equal(row(w, '2.2').life.state, 'merged');
+});
+
+test('a merger halted in the middle of a suite pushes and writes nothing; the next merger runs that merge again', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  w.config.during = () => new Promise(() => {});
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  await w.merger.step(w.clock.now());
+  await w.merger.halt();
+  await w.merger.step(w.clock.now());
+  assert.equal(row(w, '2.1').life.state, 'merging');
+  assert.equal(w.remoteTip(), before);
+  w.config.during = null;
+  const again = createMerger({ clock: w.clock, state: w.state, project: 'atlas', folder: w.folder, review: async () => ({ findings: [] }), shell: async () => ({ code: 0, output: 'ok' }), nextRun: () => ({ kind: 'wait' }), specOf: () => ({}), read: async () => ({ work: WORK, items: w.items, project: {} }) });
+  await again.step(w.clock.now());
+  await again.idle();
+  await again.step(w.clock.now());
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(w.remoteFile('a.txt'), 'a');
+});
+
+test('the merge review has an id of its own, never an attempt\'s: m and the number of the attempt it merges', async () => {
+  const w = world();
+  w.finish('2.1', { 'a.txt': 'a\n' }, { n: 3 });
+  await w.step();
+  assert.deepEqual(w.reviews.map((r) => r.spec.id), ['atlas/billing/2.1/m3']);
 });

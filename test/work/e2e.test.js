@@ -221,6 +221,66 @@ test('an approval by a person the stage does not name, by an attempt, or of anot
   await finish(w);
 });
 
+// ---------------------------------------------------------------- merges that take time
+
+/** A round that a tick waiting for a merge would never end: it fails instead of hanging. */
+async function roundWithin(w, ms = 20_000) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`a round took more than ${ms} ms: the tick waits for the merge`)), ms);
+  });
+  try {
+    await Promise.race([w.round(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const merging = (w) => w.state.list('merges', (m) => m.life.state === 'merging');
+
+test('a long merge suite holds no tick: attempts are placed and finished while it runs, then it lands once', async (t) => {
+  const w = world();
+  t.after(w.cleanup);
+  // the second merge is held: the first one opened billing 1.2, which must run meanwhile
+  await w.until(() => w.state.list('merges', (m) => m.life.state === 'merged').length === 1);
+  w.holdSuite(true);
+  for (let i = 0; !merging(w).length; i += 1) {
+    if (i > 60) throw new Error('no merge started');
+    await roundWithin(w);
+  }
+  const [held] = merging(w);
+  for (let i = 0; i < 12; i += 1) await roundWithin(w);
+  assert.deepEqual(merging(w).map((m) => m.attempt), [held.attempt], 'the merge is still running, the only one of the project');
+  const during = w.state.list('attempts', (a) => a.orderedAt >= held.life.startedAt && ['done', 'reviewed'].includes(a.life.state));
+  assert.ok(during.some((a) => a.kind === 'work'), `work was placed and finished during the merge: ${during.map((a) => a.id).join(', ')}`);
+  assert.ok(during.some((a) => a.item !== held.item), 'on other items');
+  w.holdSuite(false);
+  await w.until(released(w, ITEMS), { each: () => approveAll(w) });
+  assertMergedOnce(w, ITEMS);
+  assertRanOnce(w);
+  assert.deepEqual(w.violations, []);
+});
+
+test('the coordinator dies in the middle of a merge job: the next one runs that merge again, and it lands once', async (t) => {
+  const w = world({ small: true });
+  t.after(w.cleanup);
+  w.holdSuite(true);
+  for (let i = 0; !merging(w).length; i += 1) {
+    if (i > 60) throw new Error('no merge started');
+    await roundWithin(w);
+  }
+  const [held] = merging(w);
+  const tip = w.integrationHead();
+  await w.restart({ crash: true });
+  assert.deepEqual(merging(w).map((m) => m.attempt), [held.attempt], 'the state still says merging');
+  assert.equal(w.integrationHead(), tip, 'the dead job pushed nothing');
+  await roundWithin(w);
+  assert.deepEqual(merging(w).map((m) => m.attempt), [held.attempt], 'the new coordinator runs the same merge');
+  w.holdSuite(false);
+  await finish(w);
+  assert.equal(w.state.get('merges', held.attempt).life.state, 'merged');
+});
+
 // ---------------------------------------------------------------- the commands, for real
 
 test('runline work coordinator --project and runline work machine run for real: an attempt is placed, run over ssh and done', async (t) => {
