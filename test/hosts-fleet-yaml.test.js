@@ -21,6 +21,13 @@ test('the release machine is the coordinator unless the file names another machi
   assert.equal(read('only-release-unknown').fleet, null);
 });
 
+test('owner: the person who repairs a broken stage of a project with no people, written as a name of people', () => {
+  const text = (owner) => `version: 1\ncoordinator: alpha\nowner: ${owner}\naccounts: { main: subscription }\nmachines:\n  alpha: { local: true, account: main, slots: 1 }\n`;
+  assert.equal(readFleet(text('ada')).fleet.owner, 'ada');
+  assert.equal(readFleet('version: 1\nmachines:\n  alpha: { local: true }\n').fleet.owner, null);
+  assert.deepEqual(readFleet(text('[ada, sam]')).problems.map((p) => p.key), ['owner']);
+});
+
 test('the fleet of the design is read: coordinator, accounts as labels, machines', () => {
   const { fleet, defaults, problems } = read('ok-whole');
   assert.deepEqual(problems, []);
@@ -28,6 +35,7 @@ test('the fleet of the design is read: coordinator, accounts as labels, machines
     version: 1,
     coordinator: 'alpha',
     release: 'alpha',
+    owner: null,
     accounts: { main: { kind: 'subscription', monthlyCap: null }, spare: { kind: 'api-key', monthlyCap: { amount: 400, currency: 'USD', written: '400 USD' } } },
     machines: [
       {

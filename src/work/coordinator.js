@@ -106,7 +106,7 @@ export function createCoordinator(deps) {
 
     applyInbox(state, parts, now);
     const queues = snapshots.map((snapshot) => ({ snapshot, queue: parts.buildQueue({ work: snapshot.work, tasks: snapshot.tasks, active: activeItems(state, snapshot.work.project) }) }));
-    parts.applyRequests(state, (at) => ctlView(state, queues, at), now);
+    parts.applyRequests(state, (at) => ctlView(state, queues, fleet?.owner ?? null, at), now);
     if (state.get('meta', 'branches')) decide(fleet, queues, now);
 
     const stepping = [...workers];
@@ -405,9 +405,9 @@ function writeFleet(state, machines, now) {
   state.put('meta', { name: 'fleet', history: [...history, { at: now, machines }] });
 }
 
-function ctlView(state, queues, now) {
+function ctlView(state, queues, owner, now) {
   return {
-    now,
+    now, owner,
     projects: queues.map(({ snapshot: { work } }) => ({ project: work.project, people: work.people ?? [], stages: work.release?.stages ?? [], forbids: work.guard.forbid })),
     items: queues.flatMap(({ queue }) => queue.items),
     controls: state.list('controls'),

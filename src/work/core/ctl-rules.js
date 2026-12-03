@@ -19,6 +19,7 @@ import { parseItemId } from './types.js';
  * @typedef {object} CtlView
  * @property {number} now
  * @property {{ project: string, people: string[], stages: import('./types.js').Stage[], forbids: string[] }[]} projects
+ * @property {string | null} [owner]  the person `.runline/fleet.yaml` names: repairs a broken stage of a project that names no people
  * @property {import('./types.js').Item[]} items
  * @property {import('./types.js').Control[]} controls
  * @property {import('./types.js').MachineRow[]} machines
@@ -115,7 +116,7 @@ function awaiting(view) {
 function stageTroubles(view) {
   return view.projects.flatMap(({ project, stages }) => stageStatus({ stages, runs: view.stageRuns.filter((run) => run.project === project) })
     .filter((one) => one.state === 'broken' || one.waiting)
-    .map((one) => (one.state === 'broken' ? `broken: ${project} ${one.stage}, ${one.why}` : `waiting: ${project} ${one.stage} run ${one.run}, ${one.waiting}`)));
+    .map((one) => (one.state === 'broken' ? `broken: ${project} ${one.stage}, ${one.why}; runline work ctl repair names the commit that takes it out` : `waiting: ${project} ${one.stage} run ${one.run}, ${one.waiting}`)));
 }
 
 function status(request, view) {

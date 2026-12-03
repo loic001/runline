@@ -92,7 +92,7 @@ test('a pipeline stage: the branch is moved, and the check decides whether the c
   failing.sh.fail('check dev');
   const bad = failing.merge('first');
   await settle(failing.runner());
-  assert.deepEqual(failing.lifeOf('development', bad), ['rolled-back']);
+  assert.deepEqual(failing.lifeOf('development', bad), ['broken'], 'a first deployment that fails has nothing to go back to');
 });
 
 test('one commit goes through development, staging and production, with the release environment only', async () => {
@@ -377,4 +377,43 @@ test('a git that fails on the way back keeps rolling back; only the project\'s c
   await settle(runner, T0 + 3000 + 60_000);
   assert.deepEqual(s.lifeOf('staging', c2), ['rolled-back']);
   assert.equal(s.remoteHead('staging'), c1);
+});
+
+test('a broken stage is repaired with the last good commit: the branch moves back under a lease, the commit passes and is live', async () => {
+  const stage = { ...staging, from: 'merges', rollback: 'rollback staging' };
+  const s = setup({ stages: [stage] });
+  const runner = s.runner();
+  const c1 = s.merge('first');
+  await settle(runner);
+  const c2 = s.merge('second');
+  s.sh.fail('check staging', c2);
+  s.sh.fail('rollback staging');
+  await settle(runner, T0 + 2000);
+  assert.equal(s.status()[0].state, 'broken');
+  assert.equal(s.remoteHead('staging'), c2, 'the way back failed: the branch still holds the failed commit');
+  s.state.put('approvals', { id: `atlas/staging/${c1}/maya`, project: 'atlas', stage: 'staging', commit: c1, verdict: 'repair', by: 'maya', at: T0 + 3000, request: 1 });
+  const before = s.sh.calls.length;
+  await settle(runner, T0 + 4000);
+  assert.deepEqual(s.sh.ran().slice(before), [`deploy staging ${c1.slice(0, 7)}`, `check staging ${c1.slice(0, 7)}`]);
+  assert.equal(s.remoteHead('staging'), c1, 'moved back to the repaired commit');
+  const run = s.runs().at(-1);
+  assert.deepEqual([run.commit, run.life.state, run.repair], [c1, 'passed', { by: 'maya' }]);
+  assert.deepEqual(s.status()[0], { stage: 'staging', live: c1, passed: c1, state: 'open' });
+  assert.ok(s.state.list('events').some((e) => e.commit === c1 && e.state === 'deploying' && e.cause === `repair by maya: ${c1.slice(0, 12)}`));
+  // the next merge goes through as usual
+  const c3 = s.merge('third');
+  await settle(runner, T0 + 5000);
+  assert.deepEqual(s.lifeOf('staging', c3), ['passed']);
+});
+
+test('a first deployment that fails has nothing to go back to: the stage is broken, the way back is not run', async () => {
+  const s = setup({ stages: [{ ...staging, from: 'merges', rollback: 'rollback staging' }] });
+  const c1 = s.merge('first');
+  s.sh.fail('check staging', c1);
+  await settle(s.runner());
+  assert.deepEqual(s.sh.ran(), [`deploy staging ${c1.slice(0, 7)}`, `check staging ${c1.slice(0, 7)}`], 'no rollback command');
+  assert.deepEqual(s.lifeOf('staging', c1), ['broken']);
+  const shown = s.status()[0];
+  assert.deepEqual([shown.state, shown.live], ['broken', null]);
+  assert.equal(shown.why, 'nothing passed staging before: nothing to go back to, and env/staging is left where the failed run put it');
 });

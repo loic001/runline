@@ -68,6 +68,7 @@ export function describeFleet(fleet, defaults, file) {
   return clean([
     `${file}: read. ${many(fleet.machines.length, 'machine')}; ${fleet.coordinator ? `the coordinator is ${fleet.coordinator}` : 'no coordinator'}.`,
     ...(accounts.length ? row('accounts', [accounts.join(', ')]) : []),
+    ...(fleet.owner ? row('owner', [`${fleet.owner} repairs a broken stage of a project that names no people`]) : []),
     ...fleet.machines.flatMap((machine) => {
       const { load, freeMemory, freeDisk } = machine.limits;
       const limits = [load !== null && `above a load of ${load}`, freeMemory && `under ${freeMemory.written} of memory free`, freeDisk && `under ${freeDisk.written} of the disk free`].filter(Boolean);

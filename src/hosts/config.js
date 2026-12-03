@@ -5,7 +5,7 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readCapped, unreadable, why as whyNot } from './read.js';
-import { UNITS, formatProblem, named, nearest, open, printable } from '../work/core/index.js';
+import { UNITS, WORK_SHAPES, formatProblem, named, nearest, open, printable } from '../work/core/index.js';
 
 export const HOSTS_FILE = 'runline.hosts.json';
 export const FLEET_FILE = '.runline/fleet.yaml';
@@ -96,12 +96,13 @@ export const FLEET_SHAPES = {
   path: `^${INSIDE}${PATH.source.slice(1)}`,
   node: `^${INSIDE}${NODE.source.slice(1)}`,
   account: '^[a-z][a-z0-9-]{0,23}$',
+  person: WORK_SHAPES.person, // `owner`: a name written as in a project's people
 };
 export const ACCOUNT_KINDS = ['subscription', 'api-key'];
 export const ONLY = ['on-power', 'awake'];
 const P = Object.fromEntries(Object.entries(FLEET_SHAPES).map(([name, source]) => [name, new RegExp(source, 'u')]));
 
-const TOP = ['version', 'coordinator', 'release', 'accounts', 'machines'];
+const TOP = ['version', 'coordinator', 'release', 'owner', 'accounts', 'machines'];
 const MACHINE = ['local', 'ssh', 'root', 'runline', 'node', 'account', 'slots', 'limits', 'only'];
 const IN_WORK = 'a project is named in its own .runline/work.yaml: the fleet file names none, so one fleet serves many projects';
 const ELSEWHERE = Object.fromEntries(['project', 'projects', 'integration', 'run', 'changes', 'people', 'tests', 'owners', 'numbered', 'agents', 'guard'].map((key) => [key, IN_WORK]));
@@ -113,6 +114,7 @@ const TAKES = {
   node: 'node, or an absolute path to it',
   account: 'the label of an account: lower case letters, digits and dashes, 24 at most. The login stays on the machine',
   slots: 'a whole number of agents at once, 0 to 256',
+  owner: 'the name of a person, written as in the people of a work file',
 };
 
 /**
@@ -224,8 +226,11 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
     }
   }
 
+  // owner: the person who repairs a broken stage of a project that names no people
+  const owner = top.has('owner') ? s.words(top.get('owner'), 'owner', P.person, TAKES.owner) ?? null : null;
+
   const fleet = {
-    version: 1, coordinator, release, accounts,
+    version: 1, coordinator, release, owner, accounts,
     machines: machines.map(({ name, local, ssh, root, runline, node, account, slots, work, limits, only }) => ({ name, local, ssh, root, runline, node, account, slots, work, limits, only })),
   };
   const { value, problems } = s.done(fleet);

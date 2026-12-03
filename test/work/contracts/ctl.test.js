@@ -18,7 +18,7 @@ const VIEW = deepFreeze({
 const request = (verb, args, caller = { kind: 'person', name: 'maya' }) => deepFreeze({ seq: 1, at: 40, caller, verb, args, life: { state: 'pending' } });
 
 test('every verb of the plan is in the one table, with its words, its arguments and whether it acts', () => {
-  assert.deepEqual(Object.keys(VERBS).sort(), ['approve', 'drain', 'hold', 'items', 'log', 'pause', 'refuse', 'resume', 'retry', 'status']);
+  assert.deepEqual(Object.keys(VERBS).sort(), ['approve', 'drain', 'hold', 'items', 'log', 'pause', 'refuse', 'repair', 'resume', 'retry', 'status']);
   for (const [name, verb] of Object.entries(VERBS)) {
     assert.equal(typeof verb.about, 'string', name);
     assert.ok(Array.isArray(verb.args), name);

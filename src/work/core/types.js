@@ -370,12 +370,13 @@ export const STAGE_MOVES = Object.freeze({
   'checking>failed': 'E: the check failed',
   'soaking>passed': 'E: the soak time passed with every check green',
   'soaking>failed': 'E: a check failed during the soak',
-  'failed>rolling-back': 'E: always, to the last passed commit',
+  'failed>rolling-back': 'E: to the last passed commit',
+  'failed>broken': 'E: nothing passed the stage before: nothing to go back to',
   'rolling-back>rolled-back': 'E: the way back and its check passed',
   'rolling-back>broken': 'E: the way back failed; a person is asked',
 });
 
-/** @typedef {{ project: string, stage: string, commit: Sha, verdict: 'approve' | 'refuse', by: string, at: Ms, request: number }} Approval */
+/** A person's verdict on one commit for one stage; `repair` names the commit that takes a broken stage out of `broken`. @typedef {{ project: string, stage: string, commit: Sha, verdict: 'approve' | 'refuse' | 'repair', by: string, at: Ms, request: number }} Approval */
 
 // ---------------------------------------------------------------- the state (part B)
 

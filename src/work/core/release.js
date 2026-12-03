@@ -1,7 +1,7 @@
 // Release decisions (part E, tasks 5b.2, 5b.4, 5b.5). Pure: the stages, their runs, approvals
 // and merged commits in, what each stage does next out.
 
-import { isSha } from './types.js';
+import { isSha, stageBranch } from './types.js';
 
 /** @typedef {import('./types.js').Stage} Stage */
 /** @typedef {import('./types.js').StageRun} StageRun */
@@ -113,12 +113,13 @@ export function releaseActions({ project, stages, runs, approvals, merged, now }
     }
     const source = stage.from === 'merges' ? null : historyOf(runs, stage.from);
     if (own.under.state === 'broken') {
+      // only a repair a person asked after it broke takes a broken stage out: its commit is deployed with no approval more
       const may = source ? new Set(runs.filter((run) => run.stage === stage.from && run.life.state === 'passed').map((run) => run.commit)) : new Set(merged.map((one) => one.commit));
       const acted = approvals
-        .filter((one) => one.project === project && one.stage === stage.name && one.verdict === 'approve' && one.at > own.brokenAt && may.has(one.commit))
+        .filter((one) => one.project === project && one.stage === stage.name && one.verdict === 'repair' && one.at > own.brokenAt && may.has(one.commit))
         .toSorted((a, b) => a.at - b.at || a.request - b.request)
         .at(-1);
-      if (acted) actions.push({ kind: 'start', stage: stage.name, commit: acted.commit, waitsApproval: stage.approve.length > 0 });
+      if (acted) actions.push({ kind: 'start', stage: stage.name, commit: acted.commit, waitsApproval: false, repair: { by: acted.by } });
       continue;
     }
     if (source && source.under.state !== 'open') continue;
@@ -129,7 +130,8 @@ export function releaseActions({ project, stages, runs, approvals, merged, now }
 }
 
 /**
- * @typedef {{ kind: 'start', stage: string, commit: string, waitsApproval: boolean }
+ * `repair`: the start takes a broken stage out, and may move its branch back.
+ * @typedef {{ kind: 'start', stage: string, commit: string, waitsApproval: boolean, repair?: { by: string } }
  *   | { kind: 'approved' | 'refused', stage: string, seq: number, by: string, commit: string }
  *   | { kind: 'offer', stage: string, seq: number, commit: string }
  *   | { kind: 'soak-check', stage: string, seq: number }
@@ -184,12 +186,26 @@ export function liveStages({ merges, stages, runs }) {
   return new Map(merged.map((merge) => [merge.item, whereIs({ mergeCommit: merge.life.commit, stages, runs, contains })?.stage ?? null]));
 }
 
+/** The project, stage and commit of a request, or the rule that refuses it. */
+function targetOf(args, view) {
+  const project = view.projects.find((one) => one.project === args.project);
+  if (!project) return { rule: `no project ${args.project}` };
+  const stage = project.stages.find((one) => one.name === args.stage);
+  if (!stage) return { rule: `${project.project} has no stage ${args.stage}` };
+  if (!isSha(args.commit)) return { rule: 'takes a full commit id, 40 hex characters: one exact commit' };
+  const runs = view.stageRuns.filter((run) => run.project === project.project);
+  const own = historyOf(runs, stage.name);
+  return { project, stage, runs, own, broken: own.under.state === 'broken' && !own.busy };
+}
+
+const short = (commit) => commit.slice(0, 12);
+
 /**
  * The verdict of a named person on one commit for one stage. Refused, with the rule: from an
- * attempt; for a project or stage that is not there; from a person the stage does not name (the
- * people of the project, for a stage that names none and is broken); for a commit that is
- * neither the one the stage offers nor an older one the stage before passed after what is live
- * there, saying which commit is offered. A broken stage takes any commit the stage before passed. A first stage takes merged commits, which this view does not hold: its runner
+ * attempt; for a project or stage that is not there; on a broken stage, which only `repair` takes
+ * out; from a person the stage does not name; for a commit that is neither the one the stage
+ * offers nor an older one the stage before passed after what is live there, saying which commit
+ * is offered. A first stage takes merged commits, which this view does not hold: its runner
  * starts only a merged commit whatever is approved.
  * @param {'approve' | 'refuse'} verdict
  * @returns {import('./ctl-rules.js').CtlVerb['decide']}
@@ -198,20 +214,15 @@ const judge = (verdict) => (request, view) => {
   const { caller, args } = request;
   const no = (rule) => ({ ok: false, rule });
   if (caller.kind === 'attempt') return no('an attempt never approves nor refuses a stage: only a named person does');
-  const project = view.projects.find((one) => one.project === args.project);
-  if (!project) return no(`no project ${args.project}`);
-  const stage = project.stages.find((one) => one.name === args.stage);
-  if (!stage) return no(`${project.project} has no stage ${args.stage}`);
-  if (!isSha(args.commit)) return no('takes a full commit id, 40 hex characters: one exact commit');
-  const runs = view.stageRuns.filter((run) => run.project === project.project);
-  const own = historyOf(runs, stage.name);
-  const broken = own.under.state === 'broken' && !own.busy;
-  const approvers = stage.approve.length ? stage.approve : broken ? project.people : [];
+  const target = targetOf(args, view);
+  if (target.rule) return no(target.rule);
+  const { project, stage, runs, own, broken } = target;
+  if (broken) return no(`${stage.name} is broken: runline work ctl repair --project ${project.project} --stage ${stage.name} --commit <commit> takes it out`);
+  const approvers = stage.approve;
   if (!approvers.length) return no(`${stage.name} asks no approval: it is deployed without a person`);
   if (!approvers.includes(caller.name)) return no(`${caller.name} is not named to approve ${stage.name}: ${approvers.join(', ')} may`);
-  const short = (commit) => commit.slice(0, 12);
   let offer = '';
-  if (stage.from !== 'merges' && !broken) {
+  if (stage.from !== 'merges') {
     // a first stage takes merged commits, which this view does not hold: its runner checks them
     const { offered, may } = offerOf({ runs, stage });
     if (!may.includes(args.commit)) {
@@ -220,9 +231,7 @@ const judge = (verdict) => (request, view) => {
       return no(`${stage.name} offers ${offered ? short(offered) : 'nothing now'}; ${short(args.commit)} is not one to approve: ${why}`);
     }
     if (offered !== args.commit) offer = `; ${short(offered)} is offered after it`;
-  } else if (stage.from !== 'merges') {
-    if (!runs.some((run) => run.stage === stage.from && run.commit === args.commit && run.life.state === 'passed')) return no(`${stage.from} never passed ${short(args.commit)}: a commit reaches ${stage.name} only after it`);
-  } else if (own.ran.has(args.commit) && !broken && !(own.busy?.commit === args.commit && own.busy.life.state === 'awaiting-approval')) {
+  } else if (own.ran.has(args.commit) && !(own.busy?.commit === args.commit && own.busy.life.state === 'awaiting-approval')) {
     return no(`${stage.name} already ran ${short(args.commit)}: a verdict is given before a run`);
   }
   const approval = { project: project.project, stage: stage.name, commit: args.commit, verdict, by: caller.name, at: view.now, request: request.seq };
@@ -230,10 +239,47 @@ const judge = (verdict) => (request, view) => {
 };
 
 /**
- * E's verbs of ctl: approve and refuse one commit for one stage, by a person the stage names.
- * Read by core/ctl-rules.js VERBS. @type {Record<string, import('./ctl-rules.js').CtlVerb>}
+ * Who may repair a stage: its approvers; for a stage that names none, the people of the project;
+ * for a project that names none, the owner the fleet file names.
+ */
+function repairers(project, stage, owner) {
+  if (stage.approve.length) return { names: stage.approve, said: '' };
+  if (project.people.length) return { names: project.people, said: '' };
+  return { names: owner ? [owner] : [], said: ', the owner the fleet file names' };
+}
+
+/**
+ * Takes a broken stage out of `broken` with a named commit the stage before passed (a merged
+ * commit, for a first stage): it is deployed as a repair, which may move the stage branch back.
+ * @type {import('./ctl-rules.js').CtlVerb['decide']}
+ */
+function repair(request, view) {
+  const { caller, args } = request;
+  const no = (rule) => ({ ok: false, rule });
+  if (caller.kind === 'attempt') return no('an attempt never repairs a stage: only a named person does');
+  const target = targetOf(args, view);
+  if (target.rule) return no(target.rule);
+  const { project, stage, runs, broken } = target;
+  if (!broken) return no(`${stage.name} is not broken: repair is for a broken stage`);
+  const { names, said } = repairers(project, stage, view.owner ?? null);
+  if (!names.length) return no(`nobody may: name an owner in .runline/fleet.yaml, or people in the project's work.yaml`);
+  if (!names.includes(caller.name)) return no(`${caller.name} may not repair ${stage.name}: ${names.join(', ')} may${said}`);
+  if (stage.from !== 'merges' && !runs.some((run) => run.stage === stage.from && run.commit === args.commit && run.life.state === 'passed')) {
+    return no(`${stage.from} never passed ${short(args.commit)}: a commit reaches ${stage.name} only after it`);
+  }
+  if (stage.from === 'merges' && view.merges && !view.merges.some((m) => m.project === project.project && m.life.state === 'merged' && m.life.commit === args.commit)) {
+    return no(`${short(args.commit)} is not merged into ${project.project}: a first stage takes merged commits`);
+  }
+  const approval = { project: project.project, stage: stage.name, commit: args.commit, verdict: 'repair', by: caller.name, at: view.now, request: request.seq };
+  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} repairs ${stage.name} with ${short(args.commit)}: it is deployed, and ${stageBranch(stage.name)} moved to it` };
+}
+
+/**
+ * E's verbs of ctl: approve and refuse one commit for one stage, by a person the stage names;
+ * repair a broken stage. Read by core/ctl-rules.js VERBS. @type {Record<string, import('./ctl-rules.js').CtlVerb>}
  */
 export const RELEASE_VERBS = {
   approve: { about: 'approve one commit for one stage, as a person the stage names', args: ['project', 'stage', 'commit'], acts: true, decide: judge('approve') },
   refuse: { about: 'refuse one commit for one stage, as a person the stage names', args: ['project', 'stage', 'commit'], acts: true, decide: judge('refuse') },
+  repair: { about: 'take a broken stage out with one commit the stage before passed', args: ['project', 'stage', 'commit'], acts: true, decide: repair },
 };

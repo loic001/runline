@@ -107,12 +107,14 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 | `checking` | `soaking` or `passed` | the check passed, with or without a soak time |
 | `checking` | `failed` | the check failed |
 | `soaking` | `passed` or `failed` | the soak time passed with every check green, or a check failed |
-| `failed` | `rolling-back` | always, toward the last passed commit |
+| `failed` | `rolling-back` | toward the last passed commit |
+| `failed` | `broken` | nothing passed the stage before: no way back is run |
 | `rolling-back` | `rolled-back` or `broken` | the way back and its check passed, or the way back failed |
+| (new) | `deploying`, as a repair | a person repairs a broken stage with `ctl repair`: the run holds `repair: { by }` and may move `env/<stage>` back under a lease on its head |
 
 A move above follows only what the project's commands did. A phase that could not run (git or the remote failed, a command could not be started) is no move: the run keeps its phase, holds `retry: { why, tries, next, deployed }`, and the runner starts the phase again at `next`, 5 seconds after the first try and twice as long each time up to 5 minutes. `stageStatus` gives its `waiting` reason.
 
-A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` after a failure until a later commit passes, `broken` until a person acts.
+A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` after a failure until a later commit passes, `broken` until a person repairs it. `repair` (E, in `RELEASE_VERBS`) is allowed to the stage's approvers, else to the project's `people`, else to the fleet's `owner`; it writes an `Approval` with the verdict `repair`.
 
 ## Modules
 

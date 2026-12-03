@@ -166,7 +166,8 @@ export function createStageRunner(deps) {
   function resume(run, now) {
     const stage = stageNamed(run.stage);
     if (!stage || (run.retry && now < run.retry.next)) return;
-    if (run.life.state === 'deploying') start(run, 'deploying', () => deploy(stage, run.commit, false, run.retry?.deployed));
+    // a repair may move the stage branch back, under a lease on its head
+    if (run.life.state === 'deploying') start(run, 'deploying', () => deploy(stage, run.commit, Boolean(run.repair), run.retry?.deployed));
     else if (run.life.state === 'checking') start(run, 'checking', () => command(stage.name, run.commit, stage.check, 'the check'));
     else if (run.life.state === 'rolling-back') start(run, 'rolling-back', () => goBack(stage, run, run.life.to));
   }
@@ -216,8 +217,9 @@ export function createStageRunner(deps) {
     const stage = stageNamed(action.stage);
     if (action.kind === 'start') {
       const seq = Math.max(0, ...runsOf().filter((run) => run.stage === action.stage).map((run) => run.seq)) + 1;
-      const run = { project, stage: action.stage, commit: action.commit, seq, life: null };
-      resume(move(run, action.waitsApproval ? { state: 'awaiting-approval' } : { state: 'deploying', at: now }, { at: now }), now);
+      const run = { project, stage: action.stage, commit: action.commit, seq, life: null, ...(action.repair && { repair: action.repair }) };
+      const cause = action.repair ? `repair by ${action.repair.by}: ${short(action.commit)}` : null;
+      resume(move(run, action.waitsApproval ? { state: 'awaiting-approval' } : { state: 'deploying', at: now }, { at: now, ...(cause && { cause }) }), now);
       return;
     }
     const found = runsOf().find((one) => one.stage === action.stage && one.seq === action.seq);
@@ -238,7 +240,10 @@ export function createStageRunner(deps) {
         write(going, { state: 'rolled-back', at: now, to });
       });
     } else if (action.kind === 'soak-check') start(run, 'soaking', () => command(stage.name, run.commit, stage.check, 'the check'));
-    else if (action.kind === 'roll-back') {
+    else if (action.kind === 'roll-back' && action.to === null) {
+      // nothing passed this stage before: no way back to run, a person repairs it
+      move(run, { state: 'broken', at: now, why: `nothing passed ${run.stage} before: nothing to go back to, and ${stageBranch(run.stage)} is left where the failed run put it` });
+    } else if (action.kind === 'roll-back') {
       const items = await itemsBetween(action.to, run.commit);
       resume(move(run, { state: 'rolling-back', at: now, to: action.to }, { cause: `going back to ${short(action.to)}`, items }), now);
     }

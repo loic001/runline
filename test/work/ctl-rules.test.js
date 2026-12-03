@@ -43,15 +43,15 @@ test('a verb or an argument that is not known, a missing or repeated argument, o
   bad(['hold', '--item', 'x'.repeat(300)], /long/);
 });
 
-test('every verb of the plan is in the table, E\'s two come from the release', () => {
-  assert.deepEqual(Object.keys(VERBS).sort(), ['approve', 'drain', 'hold', 'items', 'log', 'pause', 'refuse', 'resume', 'retry', 'status']);
+test('every verb of the plan is in the table, E\'s three come from the release', () => {
+  assert.deepEqual(Object.keys(VERBS).sort(), ['approve', 'drain', 'hold', 'items', 'log', 'pause', 'refuse', 'repair', 'resume', 'retry', 'status']);
 });
 
 // ---------------------------------------------------------------- the shared rules
 
 test('an attempt never acts, whatever the verb, but it may read', () => {
   const attemptCaller = { kind: 'attempt', attempt: 'atlas/billing/2.1/a1' };
-  for (const verb of ['pause', 'resume', 'drain', 'retry', 'hold', 'approve', 'refuse']) {
+  for (const verb of ['pause', 'resume', 'drain', 'retry', 'hold', 'approve', 'refuse', 'repair']) {
     const got = decide(request(verb, { item: 'atlas/billing/2.1', machine: 'alpha', project: 'atlas', stage: 'staging', commit: SHA('c') }, attemptCaller), view());
     assert.deepEqual(got, { ok: false, rule: 'an attempt never acts on the work' }, verb);
   }
