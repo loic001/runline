@@ -1,7 +1,22 @@
 // What one attempt is told and what it proved (part C, tasks 4.2 to 4.5). Pure.
 
+import { attemptBranch, attemptId } from './types.js';
+
 /** @typedef {import('./types.js').Attempt} Attempt */
 /** @typedef {import('./types.js').AttemptSpec} AttemptSpec */
+
+const TICK = (task) => `- [x] ${task}`;
+
+/** The test commands of the owned folders, or the full suite when none of them has one. */
+export function ownedTests(spec) {
+  const owned = Object.entries(spec.tests.folders)
+    .filter(([folder]) => spec.folders.some((mine) => mine === folder || mine.startsWith(`${folder}/`)))
+    .map(([, command]) => command);
+  return owned.length ? [...new Set(owned)] : [spec.tests.full];
+}
+
+const numberWord = ({ resource, number, name }) => `${resource} ${name.match(/^\D*(\d+)/)?.[1] ?? number} (${name})`;
+const list = (lines) => lines.map((line) => `- ${line}`).join('\n');
 
 /**
  * The instructions file. It begins with these lines, which a scripted agent may read:
@@ -12,12 +27,69 @@
  *   folders: packages/db, apps/api/src/billing
  *   numbers: migrations 0015 (0015_*.sql)
  * then a blank line, the task, what counts as done, and the project's rules word for word. 4.2.
- * @param {AttemptSpec} spec
+ * @param {AttemptSpec & { base?: string | null, findings?: string[] }} spec
  * @returns {string}
  */
 export function instructions(spec) {
-  throw new Error('not built: 4.2');
+  const tasks = `openspec/changes/${spec.change}/tasks.md`;
+  const head = [
+    `project: ${spec.project}`, `change: ${spec.change}`, `task: ${spec.task}`, `kind: ${spec.kind}`,
+    `folders: ${spec.folders.join(', ')}`, `numbers: ${spec.numbers.map(numberWord).join(', ')}`,
+  ];
+  const task = `${spec.task} ${spec.title}`;
+  const body = spec.kind === 'review' ? reviewBody(spec, task, tasks) : workBody(spec, task, tasks);
+  const rules = spec.rules ? `The rules of the project, word for word:\n\n${spec.rules}` : 'The project gives no rules of its own.\n';
+  return `${head.join('\n')}\n\n${body}\n${rules}`;
 }
+
+function workBody(spec, task, tasks) {
+  const lines = [
+    `You are one fresh agent on one task of the project ${spec.project}. Work on this task only:`,
+    '',
+    `  ${task}    (change ${spec.change}, ${tasks})`,
+    '',
+    `Read the change's proposal, design and specs under openspec/changes/${spec.change}/ first.`,
+  ];
+  if (spec.kind === 'fix') lines.push('', `A review of commit ${spec.from} found these. Fix each one, keep the task ticked, and commit:`, list(spec.findings ?? []));
+  lines.push(
+    '',
+    'Done means all of these, checked by the runner after you end, not by your word:',
+    list([
+      `your work committed on the branch checked out here (${spec.branch});`,
+      `in that work, the line of task ${spec.task} in ${tasks} ticked: "${TICK(spec.task)} ...";`,
+      `the tests pass: ${ownedTests(spec).map((c) => `\`${c}\``).join(', ')};`,
+      `no protected file changed${spec.protect.length ? `: ${spec.protect.join(', ')}` : ''}.`,
+    ]),
+    '',
+    spec.folders.length ? `Touch only the folders this task owns: ${spec.folders.join(', ')}.` : 'This task owns no folder: keep to what the task names.',
+  );
+  if (spec.numbers.length) lines.push(`Use only the numbers reserved for you: ${spec.numbers.map(numberWord).join(', ')}.`);
+  lines.push(
+    'Your input is closed and nobody will answer a question: decide by the specs and say what you chose in the commit message.',
+    'Do not push and do not deploy: the runner pushes your branch.',
+  );
+  return `${lines.join('\n')}\n`;
+}
+
+function reviewBody(spec, task, tasks) {
+  const diff = spec.base ? `git diff ${spec.base} HEAD` : 'git show HEAD';
+  return `${[
+    `You are a fresh reviewer for one task of the project ${spec.project}:`,
+    '',
+    `  ${task}    (change ${spec.change}, ${tasks})`,
+    '',
+    `Read the work with \`${diff}\` and judge it against the task and the specs under openspec/changes/${spec.change}/.`,
+    'Look for what the task asks and the work does not do, a task ticked without its work, a test that proves nothing, and a broken rule of the project.',
+    'Change nothing and commit nothing.',
+    '',
+    'End your answer with one line per finding, each beginning "finding: ", or with the one line "review: clean".',
+  ].join('\n')}\n`;
+}
+
+const removed = (patterns) => {
+  const tests = patterns.map((p) => (p.endsWith('*') ? (name) => name.startsWith(p.slice(0, -1)) : (name) => name === p));
+  return (name) => tests.some((t) => t(name));
+};
 
 /**
  * A copy of the environment without the names removeEnv lists (`PAYMENT_*` takes all that begin
@@ -28,7 +100,8 @@ export function instructions(spec) {
  * @returns {Record<string, string>}
  */
 export function attemptEnv(env, removeEnv, attempt) {
-  throw new Error('not built: 4.2');
+  const gone = removed(removeEnv);
+  return { ...Object.fromEntries(Object.entries(env).filter(([name]) => !gone(name) && name !== 'RUNLINE_ATTEMPT')), RUNLINE_ATTEMPT: attempt };
 }
 
 /**
@@ -58,10 +131,26 @@ export function nextRun(input) {
 
 /**
  * The spec the coordinator orders, from an item, the run nextRun asked for, the project and the
- * numbers reserved for the item. 4.2.
- * @param {{ item: import('./types.js').Item, run: { run: import('./types.js').AttemptKind, n: number, from: string }, project: import('../project.js').ProjectSnapshot, numbers: AttemptSpec['numbers'], account: string | null }} input
- * @returns {AttemptSpec}
+ * numbers reserved for the item. `run.from` null: the integration head. `base` and `findings`
+ * go beyond AttemptSpec: what a review compares against and what a fix must fix (asked of the
+ * integrator in docs/work-build/c.md). 4.2.
+ * @param {{ item: import('./types.js').Item, run: { run: import('./types.js').AttemptKind, n: number, from: string | null, base?: string | null, findings?: string[] }, project: import('../project.js').ProjectSnapshot, numbers: AttemptSpec['numbers'], account: string | null }} input
+ * @returns {AttemptSpec & { base: string | null, findings: string[] }}
  */
-export function specOf(input) {
-  throw new Error('not built: 4.2');
+export function specOf({ item, run, project, numbers, account }) {
+  const { work } = project;
+  const id = attemptId(item.id, run.n);
+  return {
+    id, kind: run.run, project: item.project, repo: project.remote, change: item.change, task: item.task, title: item.title,
+    branch: run.run === 'review' ? null : attemptBranch(id),
+    from: run.from ?? project.integrationHead,
+    folders: [...item.folders], numbers: numbers.map((n) => ({ ...n })),
+    rules: project.rules ?? '',
+    tests: { full: work.tests.full, folders: { ...work.tests.folders } },
+    command: work.agents.command ?? null,
+    timeLimitMs: work.agents.timeLimit.minutes * 60_000,
+    removeEnv: [...work.guard.removeEnv], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
+    account,
+    base: run.base ?? null, findings: [...(run.findings ?? [])],
+  };
 }
