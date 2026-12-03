@@ -309,3 +309,14 @@ test('production offers the newest commit staging passed; an approval of an olde
     ['awaiting-approval', c2.slice(0, 7), null], ['deploying', c2.slice(0, 7), 'maya'], ['checking', c2.slice(0, 7), null], ['passed', c2.slice(0, 7), null],
   ]);
 });
+
+test('each phase job that ends rings its loop, so the step that applies it comes at once', async () => {
+  const s = setup({ stages: [dev] });
+  s.merge('first');
+  const ended = [];
+  const runner = s.runner({ onEnd: (why) => ended.push(why) });
+  await runner.step(T0 + 1000);
+  assert.deepEqual(ended, []);
+  await runner.idle();
+  assert.deepEqual(ended, ['stage']);
+});

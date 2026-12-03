@@ -25,6 +25,7 @@ import { git as realGit } from './git.js';
  * @property {import('./core/types.js').Stage[] | (() => import('./core/types.js').Stage[])} stages  of the project's work.yaml
  * @property {typeof import('./git.js').git} [git]
  * @property {(command: string, cwd: string, env: Record<string, string>) => Promise<{ code: number, output: string }>} [shell]
+ * @property {(why: string) => void} [onEnd]  told when a phase job ends, so the loop steps now rather than at its next period
  */
 
 /** A deploy, check or rollback command, by the shell, with exactly the environment given. */
@@ -51,7 +52,7 @@ const IN_FLIGHT = new Set(['deploying', 'checking', 'rolling-back']);
  * @returns {{ step: (now: number) => Promise<void>, idle: () => Promise<void> }}
  */
 export function createStageRunner(deps) {
-  const { state, project, folder, env, git = realGit, shell = runCommand } = deps;
+  const { state, project, folder, env, git = realGit, shell = runCommand, onEnd = () => {} } = deps;
   const stagesOf = () => (typeof deps.stages === 'function' ? deps.stages() : deps.stages);
   /** @type {Map<string, { phase: string, done: Promise<void>, result: { ok: boolean, why: string } | null }>} */
   const jobs = new Map();
@@ -131,7 +132,7 @@ export function createStageRunner(deps) {
       job.result = result;
     }, (error) => {
       job.result = { ok: false, why: error.message };
-    });
+    }).then(() => onEnd('stage'));
     jobs.set(key, job);
   }
 

@@ -51,13 +51,14 @@ const bootTime = () => Math.round(Date.now() / 1000 - uptime());
  * @property {typeof import('node:child_process').spawn} [spawn]
  * @property {typeof import('./git.js').git} [git]
  * @property {number} [pushEveryMs]  how often a running attempt's new commits are pushed
+ * @property {(why: string) => void} [onEnd]  told when an attempt has ended and its result is kept, so it is reported at once
  */
 
 /**
  * @param {RunnerDeps} deps
  * @returns {Runner}
  */
-export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = nodeGit, pushEveryMs = PUSH_EVERY_MS }) {
+export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = nodeGit, pushEveryMs = PUSH_EVERY_MS, onEnd = () => {} }) {
   const top = join(folder, '.runline', 'attempts');
   const records = new Map();
   const clones = new Map(); // project -> the tail of its chain of clone and worktree steps
@@ -216,6 +217,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (existsSync(paths(rec.id).tree)) await git(join(folder, rec.spec.project), ['worktree', 'remove', '--force', paths(rec.id).tree]);
     rec.report = last;
     rec.active = false;
+    onEnd('attempt');
   };
 
   async function attempt(rec) {

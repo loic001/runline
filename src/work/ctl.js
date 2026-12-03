@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { REQUEST_KEEP_MS, parseAttemptId } from './core/types.js';
 import { VERBS, decide, parseRequest } from './core/ctl-rules.js';
 import { printable } from './core/secret.js';
+import { WAKE_FILE, ringAt } from './wake.js';
 
 const PERSON = /^[A-Za-z][A-Za-z0-9._-]{0,31}$/;
 const WAIT_MS = 30_000;
@@ -142,6 +143,8 @@ export async function runCtl(args, io) {
   try {
     const started = clock.now();
     const seq = submit(state, { caller, verb: parsed.verb, args: parsed.args }, started);
+    // the loop applies it at its next tick: ring, so that tick is now
+    await ringAt(join(root, WAKE_FILE));
     const timeout = io.timeoutMs ?? WAIT_MS;
     for (;;) {
       const [row] = state.since('requests', seq - 1);

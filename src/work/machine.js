@@ -31,13 +31,14 @@ const LOG_BUDGET = MAX_LINE / 2; // the log text one report carries at most; the
  * @property {string} folder                           where it keeps what it ran
  * @property {() => Promise<string | null>} [away]     why it takes nothing now (fleet.yaml `only`), or null
  * @property {(line: string) => void} [say]
+ * @property {ReturnType<typeof import('./wake.js').createWake>} [wake]  ends the wait between two syncs: one of its attempts ended
  */
 
 /**
  * @param {MachineDeps} deps
  * @returns {{ step: () => Promise<{ reached: boolean, why?: string }>, run: (signal: AbortSignal) => Promise<void> }}
  */
-export function createMachine({ clock, machine, transport, runner, measure, away = async () => null, say = () => {} }) {
+export function createMachine({ clock, machine, transport, runner, measure, away = async () => null, say = () => {}, wake = null }) {
   function logsWithin() {
     const out = [];
     let size = 0;
@@ -85,7 +86,8 @@ export function createMachine({ clock, machine, transport, runner, measure, away
   async function run(signal) {
     while (!signal.aborted) {
       await step();
-      await clock.sleep(SYNC_EVERY_MS, signal);
+      // an attempt that ended is reported now, not at the next period: its review or merge waits for it
+      await (wake ? wake.wait(SYNC_EVERY_MS, signal) : clock.sleep(SYNC_EVERY_MS, signal));
     }
   }
 
@@ -180,6 +182,8 @@ export async function runMachine(args, io) {
   }
   const { clock } = await import('./clock.js');
   const { createRunner } = await import('./attempt.js');
+  const { createWake } = await import('./wake.js');
+  const wake = createWake(clock);
   // one clone per project at <root>/<project>, one folder per attempt under <root>/.runline/attempts
   const folder = me.root ?? root;
   let before = null;
@@ -190,7 +194,7 @@ export async function runMachine(args, io) {
   };
   const agent = createMachine({
     clock, machine: name, transport: sshTransport(target), measure, folder,
-    runner: createRunner({ clock, folder, env: { ...process.env } }),
+    runner: createRunner({ clock, folder, env: { ...process.env }, onEnd: wake.ring }), wake,
     away: async () => (me.only.includes('on-power') ? onBattery() : null),
     say: (line) => complain(`${line}\n`),
   });

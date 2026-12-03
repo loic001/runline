@@ -39,6 +39,7 @@ export function parseMergeSubject(subject) {
  * @property {Record<string, string>} [env]  the suite's environment; default: this process's
  * @property {typeof import('./core/attempts.js').nextRun} [nextRun]   part C; default: the real one
  * @property {typeof import('./core/attempts.js').specOf} [specOf]     part C; default: the real one
+ * @property {(why: string) => void} [onEnd]  told when a merge job ends, so the loop steps now rather than at its next period
  * @property {() => Promise<{ work: any, items: import('./core/types.js').Item[], project: any }>} [read]  the project at this tick: its work file value, its open items, its snapshot; default: readProject then buildQueue (part A)
  */
 
@@ -232,7 +233,7 @@ export function createMerger(deps) {
       // the end of the job is the end of the merge: the step that reads it comes up to a tick later
       (result) => { mine.result = { ...result, endedAt: deps.clock.now() }; },
       (error) => { mine.result = error instanceof Halted ? { kind: 'halted' } : { kind: 'lost', why: error.message }; },
-    );
+    ).then(() => deps.onEnd?.('merge'));
   }
 
   /**

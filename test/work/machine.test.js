@@ -79,3 +79,31 @@ test('on a Mac on battery the machine says so, and on power it says nothing', as
   const files = { '/sys/class/power_supply/AC/type': 'Mains\n', '/sys/class/power_supply/AC/online': '0\n' };
   assert.equal(await onBattery({ platform: 'linux', list: async () => ['AC'], read: async (path) => files[path] }), 'on battery');
 });
+
+test('the loop syncs at once when its wake rings (an attempt ended), and every few seconds otherwise', async () => {
+  const { createWake } = await import('../../src/work/wake.js');
+  const clock = fakeClock();
+  const runner = fakeRunner(clock);
+  const seen = [];
+  const transport = fakeTransport('beta', (machine, line) => {
+    seen.push(parseReport(line, machine));
+    return ordersWith({});
+  });
+  const wake = createWake(clock);
+  const agent = createMachine({ clock, machine: 'beta', transport, runner, measure: async () => METRICS, folder: '/unused', away: async () => null, wake });
+  const controller = new AbortController();
+  const running = agent.run(controller.signal);
+  const settle = async () => {
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  };
+  await settle();
+  assert.equal(seen.length, 1);
+  wake.ring('attempt');
+  await settle();
+  assert.equal(seen.length, 2, 'no clock moved');
+  await clock.advance(5_000);
+  await settle();
+  assert.equal(seen.length, 3);
+  controller.abort();
+  await running;
+});

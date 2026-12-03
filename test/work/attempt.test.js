@@ -343,3 +343,14 @@ test('an agent left alive by a crash of the machine\'s process is stopped, with 
     }
   }
 });
+
+test('the runner tells when an attempt ends, so the machine reports it at once', async () => {
+  const folder = temp('machine');
+  const ends = [];
+  const runner = createRunner({ clock, folder, env: { PATH: process.env.PATH, FAKE_AGENT: JSON.stringify({ commit: true, tick: true }) }, onEnd: (why) => ends.push(why) });
+  const spec = specOn(fakeRepo());
+  runner.start(spec);
+  assert.deepEqual(ends, []);
+  await ended(runner, spec.id);
+  assert.deepEqual(ends, ['attempt']);
+});

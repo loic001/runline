@@ -32,6 +32,7 @@ import { createStageRunner } from './release.js';
 import { createRunner } from './attempt.js';
 import { STATE_FILE } from './state.js';
 import { statusOf } from './core/status.js';
+import { WAKE_FILE, createWake, listenWake } from './wake.js';
 
 export { STATE_FILE };
 /** Where the coordinator writes the page's view of the work, beside its state (task 6.1). */
@@ -65,6 +66,7 @@ export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, r
  * @property {Partial<typeof PARTS>} [parts]
  * @property {(rows: Parameters<typeof statusOf>[0]) => Promise<void>} [writeStatus]  task 6.1, every 15 s; none: no status.json
  * @property {(line: string) => void} [say]   what went wrong in a worker or a project, for the person
+ * @property {ReturnType<typeof createWake>} [wake]  ends the wait between two ticks when something the loop waits for happened
  */
 
 /**
@@ -80,6 +82,7 @@ export function createCoordinator(deps) {
   const numbersOf = deps.numbersOf ?? branchNumbersOf;
   const stagesOf = deps.stagesOf ?? stageBranchesOf;
   const parts = { ...PARTS, ...deps.parts };
+  const wake = deps.wake ?? createWake(clock);
   const startedAt = clock.now();
   state.put('meta', { name: 'startedAt', value: startedAt });
   let statusAt = -Infinity;
@@ -254,6 +257,9 @@ export function createCoordinator(deps) {
       writeOrders(state, fleet, now);
       writeEvents(state, queues, states, now);
       writeFleet(state, slots, now);
+      // the inbox rows these orders were decided from: sync answers a line once its decision is here
+      const inbox = state.get('meta', 'inbox')?.seq ?? 0;
+      if (state.get('meta', 'decided')?.inbox !== inbox) state.put('meta', { name: 'decided', inbox });
     });
   }
 
@@ -276,7 +282,9 @@ export function createCoordinator(deps) {
       } catch (error) {
         say(`a tick failed: ${error.stack ?? error.message}`);
       }
-      await clock.sleep(TICK_MS, signal);
+      // the period is the fallback: a ring (a finished attempt, a merge or a stage phase that
+      // ended, a ctl request) brings the next tick now, and the tick still reads every row itself
+      await wake.wait(TICK_MS, signal);
     }
   }
 
@@ -525,16 +533,19 @@ export function reviewer(runner, wait) {
  * policy, pacing and logs, D's ctl and one merger per project, E's stage runner for each project
  * with a release section (the coordinator is the release machine: runCoordinator refuses any other). What the CLI runs; a
  * test gives its own clock, state and fleet.
- * `reviewWait`: how the merge review waits between two looks at its agent; two seconds by default.
+ * `reviewWait`: how the merge review waits between two looks at its agent; by default until its agent ends, two seconds at most.
  * @param {{ clock: import('./core/types.js').Clock, state: import('./core/types.js').State, root: string, projects: string[], machine: string, env: Record<string, string>, say?: (line: string) => void, fleet?: () => Promise<object>, readProject?: CoordinatorDeps['readProject'], reviewWait?: () => Promise<void> }} deps
- * @returns {ReturnType<typeof createCoordinator> & { idle: (which?: { merges?: boolean }) => Promise<void>, halt: () => Promise<void> }}
+ * @returns {ReturnType<typeof createCoordinator> & { idle: (which?: { merges?: boolean }) => Promise<void>, halt: () => Promise<void>, wake: ReturnType<typeof createWake> }}
  *   idle: the stage commands and the merges started so far have ended (`merges: false`: the stage commands only);
  *   halt: the merges under way are given up, as by a process that dies, and a later coordinator runs them again
  */
-export function coordinatorOf({ clock, state, root, projects, machine, env, say, fleet, readProject = realReadProject, reviewWait = () => clock.sleep(2_000) }) {
-  const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env }), reviewWait);
-  const workersOf = projectWorkers({ clock, state, root, env, review });
-  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, writeStatus: statusWriter(root) }), idle: workersOf.idle, halt: workersOf.halt };
+export function coordinatorOf({ clock, state, root, projects, machine, env, say, fleet, readProject = realReadProject, reviewWait }) {
+  // the merge review is read the moment its agent ends; two seconds is only the fallback
+  const reviewEnded = createWake(clock);
+  const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env, onEnd: reviewEnded.ring }), reviewWait ?? (() => reviewEnded.wait(2_000)));
+  const wake = createWake(clock);
+  const workersOf = projectWorkers({ clock, state, root, env, review, onEnd: wake.ring });
+  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, wake, writeStatus: statusWriter(root) }), idle: workersOf.idle, halt: workersOf.halt, wake };
 }
 
 /**
@@ -543,7 +554,7 @@ export function coordinatorOf({ clock, state, root, projects, machine, env, say,
  * `<root>/.runline/clones/<project>`, never in the person's checkout, which the merger resets and
  * cleans. Each step sees the project as the tick read it, and the stages as written now.
  */
-export function projectWorkers({ clock, state, root, env, review, git = realGit }) {
+export function projectWorkers({ clock, state, root, env, review, onEnd, git = realGit }) {
   const made = new Map();
   const workersOf = async (snapshot, queue) => {
     const { project } = snapshot.work;
@@ -556,12 +567,12 @@ export function projectWorkers({ clock, state, root, env, review, git = realGit 
         if (cloned.code !== 0) throw new Error(`git clone ${snapshot.remote}: ${cloned.err.trim()}`);
       }
       one = { folder, latest: null, stages: null };
-      one.merger = createMerger({ clock, state, project, folder, env, review, read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
+      one.merger = createMerger({ clock, state, project, folder, env, review, onEnd, read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
       made.set(project, one);
     }
     one.latest = { snapshot, queue };
     if (snapshot.work.release && !one.stages) {
-      one.stages = createStageRunner({ clock, state, project, folder: one.folder, env, stages: () => one.latest.snapshot.work.release?.stages ?? [] });
+      one.stages = createStageRunner({ clock, state, project, folder: one.folder, env, onEnd, stages: () => one.latest.snapshot.work.release?.stages ?? [] });
     }
     return [one.merger, ...(one.stages ? [one.stages] : [])];
   };
@@ -627,8 +638,17 @@ export async function runCoordinator(args, io) {
     const state = openState(join(root, STATE_FILE));
     try {
       const coordinator = coordinatorOf({ clock, state, root, projects, machine: me, env: { ...process.env }, say: (line) => complain(`${line}\n`) });
+      // sync and ctl ring this socket when they append what the loop waits for; without it, the loop ticks by its period
+      const listener = await listenWake(join(root, WAKE_FILE), coordinator.wake.ring).catch(async (error) => {
+        await complain(`the wake socket cannot listen (${error.message}): the loop ticks every ${TICK_MS / 1000} s only\n`);
+        return null;
+      });
       await print(`coordinator of ${projects.length} project(s) on ${me}, pid ${process.pid}\n`);
-      await coordinator.run(controller.signal);
+      try {
+        await coordinator.run(controller.signal);
+      } finally {
+        await listener?.close();
+      }
       // a merge under way is given up, not waited for: its suite may take long, and the next start runs it again
       await coordinator.halt();
       await coordinator.idle();

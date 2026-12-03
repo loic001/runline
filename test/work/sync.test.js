@@ -68,3 +68,60 @@ test('sync without a machine from its forced command is refused before reading a
   assert.equal(code, 2);
   assert.match(out.join(''), /--machine/);
 });
+
+// ---------------------------------------------------------------- react at once
+
+const syncOnce = async (root, line, more = {}) => {
+  const out = [];
+  const code = await COMMANDS.sync.run(['--machine', 'beta'], {
+    print: (t) => out.push(t), complain: (t) => out.push(t), cwd: root, stdin: Readable.from([`${line}\n`]), now: () => 2_000, ...more,
+  });
+  return { code, answer: JSON.parse(out.join('')) };
+};
+
+test('a line that ends an attempt rings the coordinator, and the answer carries the orders the loop decided from it', async (t) => {
+  const { listenWake } = await import('../../src/work/wake.js');
+  const root = fleetRoot();
+  const state = openState(join(root, STATE_FILE));
+  t.after(() => state.close());
+  const id = 'atlas/billing/2.2/a1';
+  state.put('attempts', { id, item: 'atlas/billing/2.2', n: 1, kind: 'work', machine: 'beta', life: { state: 'running', startedAt: 900, head: null } });
+  state.put('orders', { machine: 'beta', line: encode({ v: 1, kind: 'orders', machine: 'beta', at: 1, run: [], stop: [], ack: { attempts: [], usage: 0, logs: [] }, drain: null }) });
+  const review = { v: 1, kind: 'orders', machine: 'beta', at: 2, run: [], stop: [], ack: { attempts: [id], usage: 0, logs: [] }, drain: null };
+  let rings = 0;
+  // the loop, as the coordinator runs it: a ring brings a tick that applies the line and writes the orders
+  const listener = await listenWake(join(root, '.runline/wake.sock'), () => {
+    rings += 1;
+    setTimeout(() => {
+      const [row] = state.since('inbox', 0).slice(-1);
+      state.transaction(() => {
+        state.put('meta', { name: 'inbox', seq: row.seq });
+        state.put('orders', { machine: 'beta', line: encode(review) });
+        state.put('meta', { name: 'decided', inbox: row.seq });
+      });
+    }, 50);
+  });
+  t.after(() => listener.close());
+  const done = { ...REPORT, attempts: [{ id, state: 'done', endedAt: 1_500, head: 'a'.repeat(40) }], usage: [], logs: [] };
+  const got = await syncOnce(root, encode(done));
+  assert.equal(rings, 1);
+  assert.deepEqual(got.answer.ack.attempts, [id], 'the answer is the one decided after the line, not the one before');
+
+  const again = await syncOnce(root, encode({ ...done, attempts: [{ id, state: 'running', startedAt: 900, head: null }] }));
+  assert.equal(again.code, 0);
+  assert.equal(rings, 1, 'a line that changes nothing the state holds rings nothing');
+});
+
+test('with no coordinator listening, or one that does not decide in time, sync answers the last orders without waiting long', async (t) => {
+  const { listenWake } = await import('../../src/work/wake.js');
+  const root = fleetRoot();
+  const line = encode({ ...REPORT, usage: [], logs: [] });
+  const started = Date.now();
+  assert.equal((await syncOnce(root, line)).answer.kind, 'orders');
+  assert.ok(Date.now() - started < 1_000, 'nobody listens: no wait');
+  const listener = await listenWake(join(root, '.runline/wake.sock'), () => {});
+  t.after(() => listener.close());
+  const held = Date.now();
+  assert.equal((await syncOnce(root, line, { holdMs: 300 })).answer.kind, 'orders');
+  assert.ok(Date.now() - held >= 300 && Date.now() - held < 2_000, `held ${Date.now() - held} ms`);
+});

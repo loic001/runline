@@ -218,3 +218,22 @@ test('runCtl --help says the verbs, and nothing is appended', async () => {
   for (const verb of ['status', 'items', 'pause', 'resume', 'drain', 'retry', 'hold', 'log']) assert.match(out.join(''), new RegExp(verb));
   assert.deepEqual(w.state.list('requests'), []);
 });
+
+test('runCtl rings the coordinator when its request is written, so the loop applies it now', async (t) => {
+  const { mkdtempSync, mkdirSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { listenWake } = await import('../../src/work/wake.js');
+  const root = mkdtempSync(join(tmpdir(), 'runline-ctl-'));
+  mkdirSync(join(root, '.runline'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const w = world();
+  let rings = 0;
+  const listener = await listenWake(join(root, '.runline/wake.sock'), () => {
+    rings += 1;
+  });
+  t.after(() => listener.close());
+  const { io } = session(w, { cwd: root });
+  assert.equal(await runCtl(['--as', 'maya', 'hold', '--item', 'atlas/billing/2.1'], io), 0);
+  assert.equal(rings, 1);
+});

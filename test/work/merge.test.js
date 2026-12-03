@@ -444,3 +444,15 @@ test('the step that applies a finished merge starts the next one in the same ste
   assert.equal(w.remoteFile('a.txt'), 'a');
   assert.equal(w.remoteFile('b.txt'), 'b');
 });
+
+test('a merge job that ends rings its loop, so the step that applies it comes at once', async () => {
+  const w = world();
+  const ended = [];
+  const merger = createMerger({ clock: w.clock, state: w.state, project: 'atlas', folder: w.folder, review: async () => ({ findings: [] }), shell: async () => ({ code: 0, output: 'ok' }),
+    nextRun: ({ attempts }) => ({ kind: 'merge', attempt: attempts.at(-1).id }), specOf: ({ item, run }) => ({ id: `${item.id}/a${run.n}`, kind: run.run }),
+    read: async () => ({ work: WORK, items: [...w.items], project: {} }), onEnd: (why) => ended.push(why) });
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  await merger.step(w.clock.now());
+  await merger.idle();
+  assert.deepEqual(ended, ['merge']);
+});
