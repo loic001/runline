@@ -1,0 +1,289 @@
+// The merger of one project (part D, tasks 5.1, 5.2), on a real repository with a bare remote,
+// the fake state, a fake suite and a fake review.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createMerger } from '../../src/work/merge.js';
+import { openFakeState } from './fakes/state.js';
+import { fakeClock } from './fakes/clock.js';
+import { fakeRepo, gitSync } from './fakes/repo.js';
+import { SECRETS } from './fixtures.js';
+
+const WORK = { integration: 'integ/main', tests: { full: 'npm test', folders: {} }, agents: { attempts: 3 }, guard: { protect: ['.runline/'] }, numbered: { migrations: { folder: 'packages/db/migrations', name: 'NNNN_*.sql' } } };
+const itemOf = (task, rank, folders = []) => ({ id: `atlas/billing/${task}`, project: 'atlas', change: 'billing', task, group: task.split('.')[0], title: `Task ${task}`, folders, numbered: [], rank, wait: null });
+
+/** A coordinator clone of the remote, as the merger sees it, and a way to push an attempt branch the way a machine does. */
+function world({ files = {} } = {}) {
+  const repo = fakeRepo({ files: { 'packages/db/migrations/0001_init.sql': 'create table a;\n', ...files } });
+  repo.git('push', '-q', 'origin', repo.integration);
+  const folder = `${repo.folder}-coordinator`;
+  gitSync(repo.folder, 'clone', '-q', repo.remote, folder);
+  const clock = fakeClock();
+  const state = openFakeState();
+  const suites = [];
+  const reviews = [];
+  const config = { findings: [], redWhen: 'RED', during: null };
+  const shell = async (command, cwd) => {
+    suites.push({ command, cwd, files: existsSync(join(cwd, 'packages')) });
+    await config.during?.();
+    const red = existsSync(join(cwd, config.redWhen));
+    return { code: red ? 1 : 0, output: red ? 'suite: 1 failing' : 'suite: ok' };
+  };
+  const review = async (spec, cwd) => {
+    reviews.push({ spec, cwd });
+    return { findings: config.findings };
+  };
+  const items = [];
+  const nextRun = ({ attempts }) => {
+    const last = attempts.filter((a) => a.life.state === 'done').at(-1);
+    return last ? { kind: 'merge', attempt: last.id } : { kind: 'wait' };
+  };
+  const specOf = ({ item, run }) => ({ id: `${item.id}/a${run.n}`, kind: run.run, project: 'atlas', from: run.from });
+  const read = async () => ({ work: WORK, items: [...items], project: {} });
+  const merger = createMerger({ clock, state, project: 'atlas', folder, review, shell, nextRun, specOf, read });
+
+  /** Pushes `run/billing/<task>/a<n>` from the base of the integration branch, as a machine does. */
+  const finish = (task, files, { n = 1, rank = Number(task.split('.')[1]), folders = [], push = [] } = {}) => {
+    const id = `atlas/billing/${task}`;
+    if (!items.some((i) => i.id === id)) items.push(itemOf(task, rank, folders));
+    const branch = `run/billing/${task}/a${n}`;
+    const from = repo.head(`origin/${repo.integration}`);
+    repo.git('checkout', '-q', '-B', branch, from);
+    repo.write(files);
+    const head = repo.commit(`task ${task}`);
+    repo.git('push', '-q', 'origin', branch);
+    for (const extra of push) repo.git('push', '-q', 'origin', `${head}:refs/heads/${extra}`);
+    repo.git('checkout', '-q', repo.integration);
+    state.put('attempts', { id: `${id}/a${n}`, item: id, n, kind: 'work', machine: 'beta', branch, from, orderedAt: 1, life: { state: 'done', endedAt: 2, head } });
+    return head;
+  };
+  const remoteTip = () => gitSync(repo.folder, 'ls-remote', 'origin', `refs/heads/${repo.integration}`).split('\t')[0];
+  const remoteFile = (file) => gitSync(repo.remote, 'show', `${remoteTip()}:${file}`);
+  const step = () => merger.step(clock.now());
+  return { repo, folder, clock, state, suites, reviews, config, merger, finish, step, remoteTip, remoteFile, items };
+}
+
+const row = (w, task) => w.state.get('merges', `atlas/billing/${task}/a1`);
+
+test('a finished item is merged, the suite and the review ran on the merge, and only then it was pushed', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  const head = w.finish('2.1', { 'apps/api/billing.js': 'export const a = 1;\n' });
+  await w.step();
+  const merged = row(w, '2.1');
+  assert.equal(merged.life.state, 'merged');
+  assert.equal(w.remoteTip(), merged.life.commit);
+  assert.notEqual(w.remoteTip(), before);
+  assert.equal(w.remoteFile('apps/api/billing.js'), 'export const a = 1;');
+  assert.equal(gitSync(w.repo.remote, 'rev-list', '--parents', '-n', '1', w.remoteTip()).split(' ')[2], head);
+  assert.equal(w.suites.length, 1);
+  assert.equal(w.suites[0].command, 'npm test');
+  assert.equal(w.reviews.length, 1);
+  assert.equal(w.reviews[0].spec.kind, 'review');
+});
+
+test('a red suite is undone: nothing is pushed, the clone is clean, the attempt fails with the output', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  w.finish('2.1', { RED: 'x\n' });
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.equal(row(w, '2.1').life.state, 'red');
+  const attempt = w.state.get('attempts', 'atlas/billing/2.1/a1');
+  assert.equal(attempt.life.state, 'failed');
+  assert.equal(attempt.life.reason.kind, 'red-merge');
+  assert.match(attempt.life.reason.output, /suite: 1 failing/);
+  assert.equal(existsSync(join(w.folder, 'RED')), false);
+  assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
+  assert.equal(gitSync(w.folder, 'rev-parse', 'HEAD'), before);
+  assert.equal(w.reviews.length, 0);
+});
+
+test('findings of the merge review undo the merge the same way', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  w.config.findings = ['the table is dropped without a way back'];
+  w.finish('2.1', { 'a.txt': 'x\n' });
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.equal(row(w, '2.1').life.state, 'red');
+  assert.match(w.state.get('attempts', 'atlas/billing/2.1/a1').life.reason.output, /dropped without a way back/);
+});
+
+test('a branch that does not merge is a red merge with the conflict said', async () => {
+  const w = world({ files: { 'shared.txt': 'one\n' } });
+  w.finish('2.1', { 'shared.txt': 'two\n' });
+  const first = w.remoteTip();
+  w.finish('2.2', { 'shared.txt': 'three\n' });
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  await w.step();
+  assert.notEqual(w.remoteTip(), first);
+  assert.equal(row(w, '2.2').life.state, 'red');
+  assert.match(w.state.get('attempts', 'atlas/billing/2.2/a1').life.reason.output, /does not merge/);
+  assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
+});
+
+test('two items merge one after the other, and the second is tested with the first inside', async () => {
+  const w = world();
+  w.finish('2.2', { 'b.txt': 'b\n' });
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(row(w, '2.2'), null);
+  await w.step();
+  assert.equal(row(w, '2.2').life.state, 'merged');
+  assert.equal(w.remoteFile('a.txt'), 'a');
+  assert.equal(w.remoteFile('b.txt'), 'b');
+  assert.equal(w.suites.length, 2);
+});
+
+test('a step run again after the merge changes nothing', async () => {
+  const w = world();
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  await w.step();
+  const tip = w.remoteTip();
+  await w.step();
+  await w.step();
+  assert.equal(w.remoteTip(), tip);
+  assert.equal(w.suites.length, 1);
+});
+
+test('an item waits while an item that owns a folder it touched is running, then merges', async () => {
+  const w = world();
+  w.finish('2.1', { 'packages/db/schema.sql': 'x\n' });
+  w.items.push(itemOf('1.1', 0, ['packages/db']));
+  w.state.put('attempts', { id: 'atlas/billing/1.1/a1', item: 'atlas/billing/1.1', n: 1, kind: 'work', machine: 'alpha', branch: 'run/billing/1.1/a1', from: 'a'.repeat(40), orderedAt: 1, life: { state: 'running', startedAt: 2, head: null } });
+  await w.step();
+  assert.equal(row(w, '2.1'), null);
+  w.state.put('attempts', { id: 'atlas/billing/1.1/a1', item: 'atlas/billing/1.1', n: 1, kind: 'work', machine: 'alpha', branch: 'run/billing/1.1/a1', from: 'a'.repeat(40), orderedAt: 1, life: { state: 'failed', endedAt: 3, reason: { kind: 'no-commit' } } });
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+});
+
+test('the remote moved while the suite ran: nothing is lost, the next step merges on the new head', async () => {
+  const w = world();
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  w.config.during = async () => {
+    w.config.during = null;
+    w.repo.git('checkout', '-q', w.repo.integration);
+    w.repo.git('pull', '-q', 'origin', w.repo.integration);
+    w.repo.write({ 'other.txt': 'o\n' });
+    w.repo.commit('someone else');
+    w.repo.git('push', '-q', 'origin', w.repo.integration);
+  };
+  await w.step();
+  assert.equal(row(w, '2.1'), null);
+  assert.equal(w.remoteFile('other.txt'), 'o');
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(w.remoteFile('other.txt'), 'o');
+  assert.equal(w.remoteFile('a.txt'), 'a');
+});
+
+test('a crash after the push: the row says merging, the remote has it, the step records the merge and pushes nothing', async () => {
+  const w = world();
+  const head = w.finish('2.1', { 'a.txt': 'a\n' });
+  await w.step();
+  const tip = w.remoteTip();
+  w.state.put('merges', { project: 'atlas', item: 'atlas/billing/2.1', attempt: 'atlas/billing/2.1/a1', life: { state: 'merging', startedAt: 5 } });
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(row(w, '2.1').life.commit, tip);
+  assert.equal(w.remoteTip(), tip);
+  assert.equal(gitSync(w.repo.remote, 'rev-list', '--parents', '-n', '1', tip).split(' ')[2], head);
+  assert.equal(w.suites.length, 1);
+});
+
+test('a crash in the middle: a half merge in the clone is undone and the item merges in the same step', async () => {
+  const w = world();
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  const head = w.state.get('attempts', 'atlas/billing/2.1/a1').life.head;
+  gitSync(w.folder, 'fetch', '-q', 'origin');
+  gitSync(w.folder, 'merge', '--no-ff', '--no-commit', head);
+  w.state.put('merges', { project: 'atlas', item: 'atlas/billing/2.1', attempt: 'atlas/billing/2.1/a1', life: { state: 'merging', startedAt: 5 } });
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
+  assert.equal(w.remoteFile('a.txt'), 'a');
+});
+
+test('an attempt that is not the live one never merges: requeued, or older than a newer attempt', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  const a1 = w.state.get('attempts', 'atlas/billing/2.1/a1');
+  w.state.put('attempts', { ...a1, life: { state: 'requeued', endedAt: 9, why: 'lost' } });
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.equal(row(w, '2.1'), null);
+  w.state.put('attempts', { ...a1, life: a1.life });
+  w.state.put('attempts', { id: 'atlas/billing/2.1/a2', item: 'atlas/billing/2.1', n: 2, kind: 'work', machine: 'alpha', branch: 'run/billing/2.1/a2', from: a1.from, orderedAt: 5, life: { state: 'running', startedAt: 6, head: null } });
+  // the policy (part C) says merge for the done a1, but a2 is the live one: refused as expired
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.equal(row(w, '2.1').life.state, 'refused');
+  assert.equal(row(w, '2.1').life.rule, 'expired-attempt');
+});
+
+test('a protected file refuses the merge with the file named, and the item stops for a person', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  w.finish('2.1', { '.runline/work.yaml': 'version: 1\n', 'a.txt': 'a\n' });
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule, row(w, '2.1').life.file], ['refused', 'protected-file', '.runline/work.yaml']);
+  const control = w.state.get('controls', 'atlas/billing/2.1');
+  assert.equal(control.kind, 'stop');
+  assert.match(control.reason, /\.runline\/work\.yaml/);
+  assert.equal(w.suites.length, 0);
+  await w.step();
+  assert.equal(w.state.list('merges').length, 1);
+});
+
+test('a number held for another item is refused, and so is one already on the integration branch; a free one merges', async () => {
+  const w = world();
+  w.state.put('reservations', { id: 'atlas/migrations/2', project: 'atlas', resource: 'migrations', number: 2, item: 'atlas/billing/1.4', state: 'held', at: 1 });
+  w.finish('2.1', { 'packages/db/migrations/0002_other.sql': 'x\n' });
+  w.finish('2.2', { 'packages/db/migrations/0001_again.sql': 'x\n' });
+  w.finish('2.3', { 'packages/db/migrations/0003_free.sql': 'x\n' });
+  await w.step();
+  assert.equal(row(w, '2.1').life.rule, 'number-used');
+  await w.step();
+  assert.equal(row(w, '2.2').life.rule, 'number-used');
+  await w.step();
+  assert.equal(row(w, '2.3').life.state, 'merged');
+});
+
+test('a secret in an added line is refused with its file', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  w.finish('2.1', { 'apps/api/config.js': `export const key = '${SECRETS.__SK__}';\n` });
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.deepEqual([row(w, '2.1').life.rule, row(w, '2.1').life.file], ['secret', 'apps/api/config.js']);
+  assert.doesNotMatch(JSON.stringify(w.state.list('controls')), /4f9a8b7c/);
+});
+
+test('an attempt that pushed its commit to main, dev or the integration branch is refused', async () => {
+  const w = world();
+  w.finish('2.1', { 'a.txt': 'a\n' }, { push: ['main'] });
+  await w.step();
+  assert.deepEqual([row(w, '2.1').life.rule, row(w, '2.1').life.file], ['protected-branch', 'main']);
+  const v = world();
+  v.finish('2.1', { 'a.txt': 'a\n' }, { push: ['dev'] });
+  await v.step();
+  assert.equal(row(v, '2.1').life.file, 'dev');
+});
+
+test('a secret the suite prints never reaches the failed attempt', async () => {
+  const w = world();
+  w.config.during = null;
+  const shell = async () => ({ code: 1, output: `boom ${SECRETS.__SK__}` });
+  const merger = createMerger({ clock: w.clock, state: w.state, project: 'atlas', folder: w.folder, review: async () => ({ findings: [] }), shell, nextRun: ({ attempts }) => ({ kind: 'merge', attempt: attempts.at(-1).id }), specOf: () => ({}), read: async () => ({ work: WORK, items: w.items, project: {} }) });
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  await merger.step(w.clock.now());
+  assert.doesNotMatch(JSON.stringify(w.state.get('attempts', 'atlas/billing/2.1/a1')), /4f9a8b7c/);
+  assert.equal(readFileSync(join(w.folder, '.git/HEAD'), 'utf8').startsWith('ref:'), true);
+});
