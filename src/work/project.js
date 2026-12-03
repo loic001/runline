@@ -2,6 +2,9 @@
 // listed changes, from the integration branch of its repository, and the files of its numbered
 // folders. Reads git only; writes nothing. The pure part is src/work/core/queue.js.
 
+import { git } from './git.js';
+import { readWork, WORK_FILE } from './core/work-file.js';
+
 /**
  * A project as the coordinator sees it at one tick.
  * @typedef {object} ProjectSnapshot
@@ -23,5 +26,55 @@
  * @returns {Promise<ProjectSnapshot>}
  */
 export async function readProject(folder, deps = {}) {
-  throw new Error('not built: 2.1');
+  const run = deps.git ?? git;
+  const stopped = (message, remote = '', problems = []) => ({
+    folder, remote, integrationHead: null, work: null, tasks: {}, numberedFiles: {}, rules: '',
+    problems: problems.length ? problems : [{ file: WORK_FILE, line: 0, key: null, message }],
+  });
+  const show = async (ref, path) => {
+    const got = await run(folder, ['show', `${ref}:${path}`]);
+    return got.code === 0 ? got.out : null;
+  };
+
+  const fetched = await run(folder, ['fetch', '--quiet', '--prune', 'origin']);
+  const remote = (await run(folder, ['remote', 'get-url', 'origin'])).out.trim();
+  if (fetched.code !== 0) return stopped(`git fetch failed: ${fetched.err.trim() || `exit ${fetched.code}`}`, remote);
+
+  // The integration branch is named by the work file, so the file is first read where the
+  // remote starts (its default branch), then again on the branch it names.
+  let first = null;
+  for (const ref of ['origin/HEAD', 'HEAD']) {
+    first = await show(ref, WORK_FILE);
+    if (first !== null) break;
+  }
+  if (first === null) return stopped(`${WORK_FILE} not found on the remote's default branch`, remote);
+  const named = readWork(first);
+  const integration = named.work?.integration ?? /^integration:\s*(\S+)/m.exec(first)?.[1];
+  if (!integration) return stopped(`${WORK_FILE} names no integration branch`, remote, named.problems);
+  const ref = `origin/${integration}`;
+  const head = await run(folder, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  if (head.code !== 0) return stopped(`the integration branch ${integration} is not on the remote`, remote);
+
+  const text = await show(ref, WORK_FILE);
+  if (text === null) return stopped(`${WORK_FILE} not found on ${integration}`, remote);
+  const { work, problems } = readWork(text);
+  const integrationHead = head.out.trim();
+  if (!work) return { ...stopped('', remote, problems), integrationHead };
+
+  const tasks = {};
+  for (const { change } of work.run) tasks[change] = await show(ref, `openspec/changes/${change}/tasks.md`);
+
+  const numberedFiles = {};
+  for (const [resource, { folder: where }] of Object.entries(work.numbered)) {
+    const listed = await run(folder, ['ls-tree', '--name-only', ref, `${where.replace(/\/$/, '')}/`]);
+    numberedFiles[resource] = listed.code === 0 ? listed.out.split('\n').filter(Boolean).map((path) => path.split('/').at(-1)) : [];
+  }
+
+  let rules = '';
+  if (work.agents.rules) {
+    const read = await show(ref, work.agents.rules);
+    if (read === null) return { ...stopped('', remote, [{ file: WORK_FILE, line: 0, key: 'agents.rules', message: `${work.agents.rules} is not on ${integration}: agents would run without the rules` }]), integrationHead };
+    rules = read;
+  }
+  return { folder, remote, integrationHead, work, problems: [], tasks, numberedFiles, rules };
 }

@@ -2,6 +2,9 @@
 // wait for a person, the order between items, and the folders each owns.
 // Pure: a snapshot of the project in, a Queue out. Built by tasks 2.1 to 2.4.
 
+import { itemId, parseItemId } from './types.js';
+import { sameFolder } from './work-file.js';
+
 /** @typedef {import('./types.js').Task} Task */
 /** @typedef {import('./types.js').Item} Item */
 /** @typedef {import('./types.js').ItemId} ItemId */
@@ -18,6 +21,10 @@
  * @property {ItemId[]} active
  */
 
+const CHECKBOX = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]\s*(\S.*)$/;
+const NUMBERED = /^(\d+(?:\.\d+){0,2})\.?\s+(\S.*)$/;
+const TASK = /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){0,2}$/;
+
 /**
  * The tasks of one tasks.md, with their group and heading. 2.1.
  * @param {string} text
@@ -25,7 +32,20 @@
  * @returns {Task[]}
  */
 export function readTasks(text, change) {
-  throw new Error('not built: 2.1');
+  const found = new Map();
+  let heading = '';
+  for (const line of String(text).split(/\r?\n/)) {
+    const head = line.match(/^##\s+(\S.*?)\s*$/);
+    if (head) {
+      heading = head[1];
+      continue;
+    }
+    const [, tick, rest] = line.match(CHECKBOX) ?? [];
+    const [, task, title] = rest?.match(NUMBERED) ?? [];
+    if (!task || !TASK.test(task) || found.has(task)) continue;
+    found.set(task, { change, task, group: task.split('.')[0], title: title.trim(), heading, done: /x/i.test(tick) });
+  }
+  return [...found.values()];
 }
 
 /**
@@ -36,7 +56,11 @@ export function readTasks(text, change) {
  * @returns {string | null}
  */
 export function personReason(task, people) {
-  throw new Error('not built: 2.2');
+  if (/\(a person\)\s*$/i.test(task.heading)) return `its group is for a person: "${task.heading.trim()}"`;
+  const blocked = task.title.match(/[[(]blocked:\s*([^\])]*\S)\s*[\])]/i);
+  if (blocked) return `blocked: ${blocked[1]}`;
+  const named = people.find((name) => name && new RegExp(`(^|[^\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(task.title));
+  return named ? `names ${named}` : null;
 }
 
 /**
@@ -44,8 +68,67 @@ export function personReason(task, people) {
  * @param {QueueInput} input
  * @returns {Queue}
  */
-export function buildQueue(input) {
-  throw new Error('not built: 2.1');
+export function buildQueue({ work, tasks, active = [] }) {
+  const { project } = work;
+  const lines = work.run.map(({ change, waits }) => ({
+    change, waits, open: readTasks(tasks[change] ?? '', change).filter((t) => !t.done).sort(byNumber),
+  }));
+  const isOpen = new Set(lines.flatMap(({ change, open }) => open.map((t) => `${change} ${t.task}`)));
+  const foldersOf = (change, task) => work.owners[change]?.[ownerKey(work.owners[change], task)] ?? [];
+  const busy = active.flatMap((id) => {
+    const at = parseItemId(id);
+    return at ? [{ id, folders: foldersOf(at.change, at.task) }] : [];
+  });
+
+  const items = [];
+  const persons = [];
+  const refused = [];
+  for (const { change, waits, open } of lines) {
+    const owners = work.owners[change];
+    const bare = owners ? [...new Set(open.filter((t) => ownerKey(owners, t.task) === null).map((t) => t.group))] : [];
+    if (bare.length) {
+      const names = bare.length === 1 ? `group ${bare[0]} has` : `groups ${bare.slice(0, -1).join(', ')} and ${bare.at(-1)} have`;
+      refused.push({ change, reason: `${names} no owner in owners.${change}` });
+      continue;
+    }
+    const chains = new Map(); // the line of work a task is in -> the open task before it
+    for (const task of open) {
+      const chain = owners ? ownerKey(owners, task.task) : '';
+      const before = chains.get(chain);
+      chains.set(chain, task);
+      const reason = personReason(task, work.people);
+      if (reason) {
+        persons.push({ change, task: task.task, title: task.title, reason });
+        continue;
+      }
+      const id = itemId(project, change, task.task);
+      const folders = foldersOf(change, task.task);
+      const needs = waits.find((w) => w.task === task.task)?.after;
+      const other = busy.find((b) => b.id !== id && foldersOverlap(folders, b.folders));
+      items.push({
+        id, project, change, task: task.task, group: task.group, title: task.title, folders,
+        numbered: Object.keys(work.numbered).filter((name) => folders.some((f) => holds(sameFolder(f), sameFolder(work.numbered[name].folder)))),
+        rank: items.length,
+        wait: before ? { kind: 'order', after: itemId(project, change, before.task) }
+          : needs && isOpen.has(`${needs.change} ${needs.task}`) ? { kind: 'depends', after: itemId(project, needs.change, needs.task) }
+            : other ? { kind: 'owner', busy: other.id, folder: foldersOverlap(folders, other.folders) } : null,
+      });
+    }
+  }
+  return { project, items, persons, refused };
+}
+
+const numbers = (task) => task.split('.').map(Number);
+function byNumber(a, b) {
+  const [x, y] = [numbers(a.task), numbers(b.task)];
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) if ((x[i] ?? -1) !== (y[i] ?? -1)) return (x[i] ?? -1) - (y[i] ?? -1);
+  return 0;
+}
+
+/** The key of `owners` a task belongs to (`3.1` before `3`), or null. Keys are the independent lines of work. */
+function ownerKey(owners, task) {
+  const two = task.split('.').slice(0, 2).join('.');
+  return Object.hasOwn(owners, two) ? two : Object.hasOwn(owners, task.split('.')[0]) ? task.split('.')[0] : null;
 }
 
 /**
@@ -56,5 +139,14 @@ export function buildQueue(input) {
  * @returns {string | null}
  */
 export function foldersOverlap(a, b) {
-  throw new Error('not built: 2.4');
+  for (const one of a.map(sameFolder)) {
+    for (const other of b.map(sameFolder)) {
+      if (holds(one, other)) return other.length > one.length ? other : one;
+      if (holds(other, one)) return one;
+    }
+  }
+  return null;
 }
+
+/** Whether `outer` is `inner` or a folder above it. Both in `sameFolder` form. */
+const holds = (outer, inner) => outer === '.' || outer === inner || inner.startsWith(`${outer}/`);
