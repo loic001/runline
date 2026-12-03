@@ -63,7 +63,7 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 ## 5b. Release cycle
 
 - [x] 5b.1 Read the `release` section of `.runline/work.yaml` (stages in order, from, deploy or branch, check, soak, approve, rollback, runner), test first, and verify a stage without a check, an unknown approver and a cycle are refused with their line, and the schema agrees
-  - Note: the release machine is fleet.yaml's `release:` (Open points settled 3), read with the machines of the file and in `schemas/fleet.schema.json` (`test/hosts-fleet-yaml.test.js`, `test/work/schemas.test.js`). A release machine other than the coordinator runs nothing yet.
+  - Note: the release machine is fleet.yaml's `release:` (Open points settled 3), read with the machines of the file and in `schemas/fleet.schema.json` (`test/hosts-fleet-yaml.test.js`, `test/work/schemas.test.js`). A release machine other than the coordinator is refused by `runline work check` and at start (`test/work/check.test.js`, `test/work/coordinator.test.js`).
 - [x] 5b.2 Write the pure release decisions (what each stage may take next, promotion only of a passed commit, newest wins in the first stage, stop and resume of a stage), test first, and verify the scenarios of work-release on snapshots
 - [x] 5b.3 Write the stage runner on the release machine (deploy, check, soak, way back, one at a time per stage, environment kept from attempts), test first with fake commands, and verify a failed check goes back and stops promotions, and a failed way back marks the stage broken
 - [x] 5b.4 Add approvals to `runline work ctl` (approve, refuse, by a named person, for one commit), test first, and verify an agent's request, an unnamed person and another commit are refused and logged

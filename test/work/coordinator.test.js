@@ -275,6 +275,19 @@ test('a second coordinator exits naming the holder of the lock, and changes noth
   rmSync(root, { recursive: true });
 });
 
+test('a fleet whose release machine is not the coordinator is refused at start, with what to change, and nothing is written', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'runline-release-'));
+  mkdirSync(join(root, '.runline'));
+  writeFileSync(join(root, '.runline/fleet.yaml'), 'version: 1\ncoordinator: alpha\nrelease: beta\naccounts:\n  main: subscription\nmachines:\n  alpha:\n    local: true\n    account: main\n    slots: 2\n  beta:\n    ssh: dev@10.0.0.12\n    root: /srv/work\n');
+  const said = [];
+  const code = await runCoordinator(['--root', root], { print: (t) => said.push(t), complain: (t) => said.push(t), cwd: root, hostname: 'alpha' });
+  assert.equal(code, 1);
+  assert.match(said.join(''), /release: is beta, not the coordinator alpha: the deploy and check commands run in the coordinator's process, and no other machine runs them yet\. Remove release, or name alpha/);
+  assert.equal(existsSync(join(root, STATE_FILE)), false);
+  assert.equal(existsSync(join(root, LOCK_FILE)), false);
+  rmSync(root, { recursive: true });
+});
+
 /** A state whose k-th write, once armed, throws as a crash would stop the process there. */
 function crashAt(k) {
   const real = openState(':memory:');

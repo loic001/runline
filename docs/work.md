@@ -178,7 +178,7 @@ machines:
 | --- | --- | --- |
 | `version` | `1`, and it comes first | refused |
 | `coordinator` | the name of the machine that holds the queue, one of `machines`; it may have no slots | no work is placed; the machines are shown |
-| `release` | the machine that runs the deploy and check commands of the stages, one of `machines` | the coordinator |
+| `release` | the machine that runs the deploy and check commands of the stages. Only the coordinator can be it today: the stages run in the coordinator's process, and `runline work check` and `runline work coordinator` refuse a fleet that names another machine | the coordinator |
 | `accounts` | by label, `subscription` or `api-key`; or `kind` with `monthlyCap`, what an api-key may spend in a month. A label, never a login | no machine can be given work |
 | `machines` | by name (a to z, digits, single dashes, 16 at most), 1 to 32 of them | refused |
 
@@ -420,4 +420,4 @@ numbers: migrations 0015 (0015_*.sql)
 
 ## Not built yet
 
-`runline work report` says so and ends with 1. `status.json` is not written, so the page does not show the work yet. A release machine other than the coordinator is read and runs nothing: the stages run in the coordinator process. `guard.blockHosts` is read and not enforced yet: an agent can reach those hosts.
+`runline work report` says so and ends with 1. `status.json` is not written, so the page does not show the work yet. `guard.blockHosts` is read and not enforced yet: an agent can reach those hosts.

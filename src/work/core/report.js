@@ -98,6 +98,17 @@ export function describePlan(work, fleet) {
   ]);
 }
 
+/**
+ * Why a fleet cannot run as written, or null: its release machine is not its coordinator. The
+ * stages run in the coordinator's process; no other machine runs them yet.
+ * @param {{ coordinator: string | null, release: string | null }} fleet
+ * @returns {string | null}  the message, for the key `release`
+ */
+export function releaseElsewhere(fleet) {
+  if (!fleet.coordinator || !fleet.release || fleet.release === fleet.coordinator) return null;
+  return `is ${fleet.release}, not the coordinator ${fleet.coordinator}: the deploy and check commands run in the coordinator's process, and no other machine runs them yet. Remove release, or name ${fleet.coordinator}`;
+}
+
 /** The last line of a check with problems: how many, where, and what stops. */
 export function describeProblems(inWork, inFleet, workFile, fleetFile) {
   const n = inWork + inFleet;

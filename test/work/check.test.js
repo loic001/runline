@@ -242,3 +242,11 @@ test('a pipe in the place of one of the files does not hang check: it is said no
     else assert.match(got.err, /fleet\.yaml does not exist: /, 'the old file is not opened to say that it is there');
   }
 });
+
+test('a release machine other than the coordinator is a problem: the stages run only in the coordinator\'s process', async (t) => {
+  const got = await check(place(t, { work: WORK['ok-release'], fleet: FLEET['ok-release'] }));
+  assert.equal(got.code, 1);
+  assert.equal(got.err, ".runline/fleet.yaml:3  release: is beta, not the coordinator alpha: the deploy and check commands run in the coordinator's process, and no other machine runs them yet. Remove release, or name alpha\n\n1 problem in .runline/fleet.yaml: no work is placed on any machine until it is read. Nothing was started.\n");
+  const same = await check(place(t, { work: WORK['ok-release'], fleet: FLEET['ok-release'].replace('release: beta', 'release: alpha') }));
+  assert.equal(same.code, 0, same.err);
+});
