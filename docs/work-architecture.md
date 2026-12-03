@@ -257,3 +257,15 @@ These are contradictions in the plan, or requirements that cannot be met as writ
 7. **Usage fields.** They are unknown until task 4.1 runs a real agent. `readStreamLine` and `UsageSample` are provisional, and C reads them in one file only.
 8. **A second review with findings** is not said by work-attempts. The decision above counts a failure.
 9. **Real names before this change.** `src/core/eta.js` names a real person in its rules for person waits, and the plan's documents name real machines and a real project. The release check of task 8.1 will find them.
+
+## Open points settled (2026-12-03, by the session that runs the build; a person may overturn each)
+
+1. **Unowned groups.** `owners` stays optional. A change with no `owners` entry runs as one line of work, task after task. A change that lists owners for some of its groups and not all is refused, with the group named.
+2. **Independent groups.** The groups `owners` lists for a change are the independent ones; no other key.
+3. **Release machine.** It is named in `.runline/fleet.yaml` as `release: <machine>`, by default the coordinator. `work.yaml` names no machine.
+4. **ctl and deployments (5.4).** A stage run is not an item. `retry`, `hold` and `drain` apply to items and machines only; a stage moves only by promotion, `approve` and `refuse`. Any other verb aimed at a stage is refused and logged.
+5. **`--as`.** A session running as the coordinator's own user can claim any name: known limit until 5.5 (own system user, state in mode 600) is set up on a real fleet. The proof says so.
+6. **Machine `root`.** The folder under which runline keeps one checkout per project on that machine: `<root>/<project>`.
+7. **Usage fields.** Provisional until 4.1.
+8. **Second review with findings.** One failure for the item; it is queued again and counts toward the three.
+9. **Real names from before this change.** Left to 8.1.
