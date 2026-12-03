@@ -26,6 +26,7 @@ import { redact } from '../redact.js';
 const PUSH_EVERY_MS = 30_000;
 const KEEP_OUTPUT = 4_000; // characters of a red test's output kept in its reason
 const KILL_GRACE_MS = 5_000;
+const SHELL_NOT_FOUND = 127; // the exit code of sh for a program it cannot find: the tests did not run
 const BOOT_SLACK_S = 120; // two readings of the boot time differ by less: more means the machine started again
 /** Writes its own pid, the id of the process group it leads, to the file given, then becomes the program. */
 const RECORD_GROUP = 'printf %s "$$" > "$1.tmp" && mv "$1.tmp" "$1" && shift && exec "$@"';
@@ -270,10 +271,11 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     facts.testsGreen = true;
     for (const command of ownedTests(spec)) {
       note(rec, `runline: tests: ${command}\n`);
-      const run = await runProgram(rec, command.trim().split(/\s+/), { cwd: tree, env: agentEnv, deadline, keep: true });
+      // read by the shell, as the merger reads tests.full and the stage runner its commands
+      const run = await runProgram(rec, ['/bin/sh', '-c', command], { cwd: tree, env: agentEnv, deadline, keep: true });
       if (run.error) note(rec, `runline: the tests did not start: ${run.error.message}\n`);
       facts.timedOut ||= run.timedOut;
-      facts.testsRan &&= !run.error;
+      facts.testsRan &&= !run.error && run.code !== SHELL_NOT_FOUND;
       facts.testsGreen &&= run.code === 0;
       if (run.code !== 0) facts.testsOutput += run.output;
       if (run.error || run.timedOut || rec.requeue) return facts;

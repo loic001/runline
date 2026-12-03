@@ -101,7 +101,7 @@
       "properties": {
         "full": {
           "$ref": "#/$defs/command",
-          "description": "The command of the whole suite, as npm test."
+          "description": "The command of the whole suite, as npm test, on one line, read by sh -c."
         },
         "folders": {
           "description": "The suite of one folder: packages/db: npm test -w db.",

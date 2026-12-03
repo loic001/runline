@@ -83,6 +83,14 @@ test('a misspelled key is refused with its file, its line, its key and the neare
   assert.equal(readWork(fixture('no-key-misspelled').text, { file: 'apps/x/.runline/work.yaml' }).problems[0].file, 'apps/x/.runline/work.yaml');
 });
 
+test('a test command the shell cannot read, a quote left open, is refused with its key', () => {
+  const text = (full) => `version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests:\n  full: ${full}\n  folders:\n    db: npm test -w db\n`;
+  assert.deepEqual(readWork(text("npm test && npm run lint -- --grep 'a b'")).problems, []);
+  const { problems } = readWork(text("npm test -- --grep 'a b"));
+  assert.deepEqual(problems.map((p) => [p.line, p.key]), [[6, 'tests.full']]);
+  assert.match(problems[0].message, /quote/);
+});
+
 test('a time limit written 2 is refused, naming the units it takes', () => {
   const [problem, ...more] = read('no-time-bare').problems;
   assert.deepEqual(more, []);

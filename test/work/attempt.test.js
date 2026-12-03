@@ -183,6 +183,14 @@ test('the runner runs the tests of the owned folders itself: red tests fail the 
   assert.match(got.reason.output, /db-suite-red/);
 });
 
+test('a test command is read by the shell, as the merger and the stages read theirs', async () => {
+  const { runner } = runnerFor({ commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { tests: { full: 'false || test -n "$RUNLINE_ATTEMPT"', folders: {} } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['done', undefined]);
+});
+
 test('a ticked task whose tests could not run is a failure, tests-not-run', async () => {
   const { runner } = runnerFor({ commit: true, tick: true });
   const spec = specOn(fakeRepo(), { tests: { full: 'runline-no-such-test-program', folders: {} } });
@@ -194,7 +202,7 @@ test('a ticked task whose tests could not run is a failure, tests-not-run', asyn
 test('a change to a protected file fails the checks, and the tests ran in the attempt with the removed names gone', async () => {
   const seen = join(temp('seen'), 'tests.json');
   const { runner } = runnerFor({ commit: true, tick: true }, { env: { PAYMENT_KEY: 'x' } });
-  const probe = `node -e require("fs").writeFileSync(${JSON.stringify(seen)},JSON.stringify(process.env))`;
+  const probe = `node -e 'require("fs").writeFileSync(${JSON.stringify(seen)},JSON.stringify(process.env))'`;
   const spec = specOn(fakeRepo(), { folders: ['.runline'], protect: ['.runline/'], removeEnv: ['PAYMENT_*'], tests: { full: probe, folders: {} } });
   runner.start(spec);
   const got = await ended(runner, spec.id);
