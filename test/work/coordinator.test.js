@@ -421,3 +421,14 @@ test('an ordered attempt its machine never acknowledges is requeued after a few 
   assert.equal(attempt(fleet.state, a1).life.why, 'lost');
   assert.ok(!fleet.state.list('attempts').some((a) => a.life.state === 'failed'), 'no failure counted');
 });
+
+test('the coordinator reads the end of an attempt on its own clock, whatever time the machine says', async () => {
+  const fleet = fleetOf({ fleet: slots({ beta: 1 }) });
+  await rounds(fleet, 2);
+  fleet.machines.beta.runner.finish('atlas/billing/1.1/a1', { state: 'done', endedAt: 7, head: SHA('b') });
+  await rounds(fleet, 2);
+  const row = attempt(fleet.state, 'atlas/billing/1.1/a1');
+  assert.equal(row.life.endedAt, 7, 'what the machine said is kept');
+  const applied = fleet.state.list('inbox').find((r) => r.line.includes('"state":"done"'));
+  assert.equal(row.endSeenAt, applied.at);
+});

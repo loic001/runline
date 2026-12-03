@@ -495,12 +495,12 @@ An agent that runs `runline work ctl` with `RUNLINE_ATTEMPT` set is always refus
 
 `runline work report [--root <folder>] [--since <time>] [--until <time>] [--json]` reads the state of a run and prints, for the run or the window: tasks merged per hour; time from ready to merged (median, 90th percentile); time from merged to each stage; the share of slot time idle per machine; attempts failed by cause; agent usage per account; and where the time of the items went, cause by cause, with the largest limiter named. An item waiting for the order of its plan waits for whatever its predecessors waited for, so when that order is the largest wait the report also names the largest wait besides it. `runline work report --compare <state A> <state B>` prints two runs side by side. When they ran the same slots on the same machines and differ by more than a tenth, it says they are not repeatable and gives both numbers.
 
-An item is ready when the coordinator first sees its task open, and merged when its merge commit is pushed. Every piece of that time goes to one cause, so the causes of an item add up to its time:
+An item is ready when the coordinator first sees its task open, and merged when its merge commit is pushed. Every time in the report is read on one clock, the coordinator's: an attempt starts when it is ordered and ends when the coordinator reads its end, never at the time a machine says. Ready to merged counts merged items only; items that stopped or did not finish are listed beside it with their time so far, and the report says when there are any. Every piece of that time goes to one cause, so the causes of an item add up to its time:
 
 | Cause | The item was |
 | --- | --- |
-| agents at work, reviewing, fixing | an attempt of it was running, from its order to its end |
-| waiting for the next tick | done or failed on its machine, and the coordinator had not read it yet |
+| agents at work, reviewing, fixing | an attempt of it was running, from its order to when the coordinator read its end |
+| waiting for the next tick | its attempt's end was read, and the coordinator had not decided its next step yet |
 | no free slot | ready, and every slot was taken |
 | no machine could take it | ready, slots were free, and no machine could take work: lost, drained, away or saturated |
 | usage pacing | ready, and the pace of the account withheld the slots that were free |

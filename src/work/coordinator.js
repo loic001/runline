@@ -251,7 +251,7 @@ export function createCoordinator(deps) {
           states.set(item, { state: 'running', cause: spec.kind, machine, attempt: spec.id });
         } else if (decision.kind === 'stop') {
           const row = state.get('attempts', decision.attempt);
-          if (row && canMove(row.life.state, 'requeued')) state.put('attempts', { ...row, life: { state: 'requeued', endedAt: now, why: decision.why } });
+          if (row && canMove(row.life.state, 'requeued')) state.put('attempts', { ...row, life: { state: 'requeued', endedAt: now, why: decision.why }, endSeenAt: now });
         }
       }
       writeOrders(state, fleet, now);
@@ -339,13 +339,15 @@ function applyReport(state, parts, received, report, branches, now, { account, s
       state.put('attempts', {
         id: said.id, item: parsed.item, n: parsed.n, kind: 'work', machine, branch: attemptBranch(said.id), from: head, orderedAt: received.at,
         life: said.state === 'running' ? { state: 'running', startedAt: said.startedAt, head: said.head } : { state: 'done', endedAt: said.endedAt, head: said.head },
+        ...(said.state !== 'running' && { endSeenAt: received.at }),
         pushed: head, spec: null,
       });
       continue;
     }
     if (row.machine !== machine) continue;
     const next = attemptAfter(row, said);
-    if (next) state.put('attempts', next);
+    // the end on the coordinator's clock, beside the one the machine said: the report reads this one
+    if (next) state.put('attempts', isLive(next) ? next : { ...next, endSeenAt: received.at });
   }
   // a machine speaks for its own account only: a sample naming another is dropped, and said
   const fresh = report.usage.filter((u) => u.at > (before.usageUpTo ?? 0));
