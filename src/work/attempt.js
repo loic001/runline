@@ -13,11 +13,12 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git as nodeGit } from './git.js';
-import { attemptEnv, instructions } from './core/attempts.js';
+import { attemptEnv, instructions, isTicked, ownedTests, protectedFiles, verdict } from './core/attempts.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
 import { redact } from '../redact.js';
 
 const PUSH_EVERY_MS = 30_000;
+const KEEP_OUTPUT = 4_000; // characters of a red test's output kept in its reason
 const KILL_GRACE_MS = 5_000;
 
 /**
@@ -84,20 +85,20 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     appendFileSync(paths(rec.id).log, clean);
   };
   /** Whole lines go to the log redacted; `onLine` reads each stdout line before. */
-  const lines = (rec, stream, onLine) => {
+  const lines = (rec, stream, onLine = () => {}) => {
     let partial = '';
     stream.setEncoding('utf8');
     stream.on('data', (text) => {
       const parts = (partial + text).split('\n');
       partial = parts.pop();
       for (const line of parts) {
-        onLine?.(line);
+        onLine(line);
         note(rec, `${line}\n`);
       }
     });
     return () => {
       if (!partial) return;
-      onLine?.(partial);
+      onLine(partial);
       note(rec, `${partial}\n`);
       partial = '';
     };
@@ -154,15 +155,19 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
   };
 
   /** Runs one program with stdin closed, until it ends or the deadline or a stop; never throws. */
-  async function runProgram(rec, args, { cwd, env: programEnv, deadline, onLine }) {
+  async function runProgram(rec, args, { cwd, env: programEnv, deadline, onLine = () => {}, keep = false }) {
+    let output = '';
+    const kept = (line) => {
+      if (keep) output = `${output}${line}\n`.slice(-KEEP_OUTPUT);
+    };
     let child;
     try {
       child = spawn(args[0], args.slice(1), { cwd, env: programEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     } catch (error) {
       return { code: null, timedOut: false, error };
     }
-    const flushOut = lines(rec, child.stdout, onLine);
-    const flushErr = lines(rec, child.stderr);
+    const flushOut = lines(rec, child.stdout, (line) => (onLine(line), kept(line)));
+    const flushErr = lines(rec, child.stderr, kept);
     const ended = new Promise((resolve) => {
       child.once('error', (error) => resolve({ code: null, error }));
       child.once('close', (code, signal) => resolve({ code: code ?? (signal ? 128 : null) }));
@@ -184,7 +189,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     rec.child = null;
     flushOut();
     flushErr();
-    return { ...got, timedOut };
+    return { ...got, timedOut, output };
   }
 
   // ------------------------------------------------------------------ one attempt
@@ -212,10 +217,40 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (rec.stopWhy) return finish(rec, {});
     if (agent.timedOut) return finish(rec, { state: 'failed', reason: { kind: 'time-limit' } });
     if (agent.code !== 0) return finish(rec, { state: 'failed', reason: { kind: 'exit', code: agent.code ?? -1 } });
+    return finish(rec, verdict(await proof(rec, agent, deadline, agentEnv)));
+  }
+
+  /** The facts of a work or fix attempt, read by the runner itself after the agent ended. */
+  async function proof(rec, agent, deadline, agentEnv) {
+    const { spec } = rec;
+    const { tree } = paths(rec.id);
     const head = await headOf(rec);
-    if (head === spec.from) return finish(rec, { state: 'failed', reason: { kind: 'no-commit' } });
-    if (!(await push(rec))) return finish(rec, { state: 'failed', reason: { kind: 'checks-red', output: `the branch ${spec.branch} could not be pushed` } });
-    return finish(rec, { state: 'done', head });
+    const facts = {
+      timedOut: agent.timedOut, exitCode: agent.code, newCommit: Boolean(head) && head !== spec.from, head,
+      ticked: false, testsRan: false, testsGreen: false, testsOutput: '', checksGreen: false, checksOutput: '', pushed: false,
+    };
+    if (facts.newCommit) facts.pushed = await push(rec); // kept on the remote, done or not
+    if (agent.timedOut || agent.code !== 0 || !facts.newCommit) return facts;
+    facts.ticked = isTicked((await git(tree, ['show', `${head}:openspec/changes/${spec.change}/tasks.md`])).out, spec.task);
+    if (!facts.ticked) return facts;
+    facts.testsRan = true;
+    facts.testsGreen = true;
+    for (const command of ownedTests(spec)) {
+      note(rec, `runline: tests: ${command}\n`);
+      const run = await runProgram(rec, command.trim().split(/\s+/), { cwd: tree, env: agentEnv, deadline, keep: true });
+      if (run.error) note(rec, `runline: the tests did not start: ${run.error.message}\n`);
+      facts.timedOut ||= run.timedOut;
+      facts.testsRan &&= !run.error;
+      facts.testsGreen &&= run.code === 0;
+      if (run.code !== 0) facts.testsOutput += run.output;
+      if (run.error || run.timedOut || rec.stopWhy) return facts;
+    }
+    if (!facts.testsGreen) return facts;
+    const changed = (await must(tree, ['diff', '--name-only', spec.from, head], 'git diff')).split('\n').filter(Boolean);
+    const touched = protectedFiles(changed, spec.protect);
+    facts.checksGreen = touched.length === 0;
+    facts.checksOutput = touched.length ? `protected files changed: ${touched.join(', ')}` : '';
+    return facts;
   }
 
   /** While the agent runs, its new commits are pushed, so a lost attempt resumes from the last. */

@@ -7,6 +7,17 @@ import { attemptBranch, attemptId } from './types.js';
 
 const TICK = (task) => `- [x] ${task}`;
 
+/** Whether a tasks.md ticks the task. */
+export const isTicked = (tasksMd, task) => new RegExp(`^\\s*- \\[x\\] ${task.replaceAll('.', '\\.')}(?:\\s|$)`, 'm').test(tasksMd ?? '');
+
+const globRe = (pattern) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\0').replace(/\*/g, '[^/]*').replaceAll('\0', '.*')}$`);
+
+/** The changed files that `protect` covers: a folder ending in /, a file, or a glob. */
+export function protectedFiles(files, protect) {
+  const covers = protect.map((p) => (p.endsWith('/') ? (f) => f.startsWith(p) : p.includes('*') ? (f) => globRe(p).test(f) : (f) => f === p || f.startsWith(`${p}/`)));
+  return files.filter((f) => covers.some((c) => c(f)));
+}
+
 /** The test commands of the owned folders, or the full suite when none of them has one. */
 export function ownedTests(spec) {
   const owned = Object.entries(spec.tests.folders)
@@ -110,7 +121,18 @@ export function attemptEnv(env, removeEnv, attempt) {
  * @returns {{ state: 'done', head: string } | { state: 'failed', reason: import('./types.js').FailReason }}
  */
 export function verdict(facts) {
-  throw new Error('not built: 4.3');
+  const proofs = [
+    [!facts.timedOut, { kind: 'time-limit' }],
+    [facts.exitCode === 0, { kind: 'exit', code: facts.exitCode ?? -1 }],
+    [facts.newCommit, { kind: 'no-commit' }],
+    [facts.ticked, { kind: 'not-ticked' }],
+    [facts.testsRan, { kind: 'tests-not-run' }],
+    [facts.testsGreen, { kind: 'tests-red', output: facts.testsOutput }],
+    [facts.checksGreen, { kind: 'checks-red', output: facts.checksOutput }],
+    [facts.pushed && Boolean(facts.head), { kind: 'checks-red', output: 'the branch could not be pushed' }],
+  ];
+  const broken = proofs.find(([held]) => !held);
+  return broken ? { state: 'failed', reason: broken[1] } : { state: 'done', head: facts.head };
 }
 
 /**

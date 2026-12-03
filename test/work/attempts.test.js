@@ -1,7 +1,7 @@
 // What an attempt is told and what follows it (part C, src/work/core/attempts.js). Pure.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attemptEnv, instructions, specOf } from '../../src/work/core/attempts.js';
+import { attemptEnv, instructions, isTicked, protectedFiles, specOf, verdict } from '../../src/work/core/attempts.js';
 import { readWork } from '../../src/work/core/work-file.js';
 import { parseOrders, encode } from '../../src/work/core/protocol.js';
 import { ORDERS } from './fakes/messages.js';
@@ -90,4 +90,38 @@ test('a project command is carried as written', () => {
   const work = { ...WORK, agents: { ...WORK.agents, command: 'node scripts/agent.mjs {file}' } };
   const spec = specOf({ item: ITEM, run: { run: 'work', n: 1, from: null }, project: { ...PROJECT, work }, numbers: [], account: null });
   assert.equal(spec.command, 'node scripts/agent.mjs {file}');
+});
+
+const PROVED = deepFreeze({ timedOut: false, exitCode: 0, newCommit: true, ticked: true, testsRan: true, testsGreen: true, testsOutput: '', checksGreen: true, checksOutput: '', head: SHA('e'), pushed: true });
+const failedFor = (facts) => {
+  const got = verdict({ ...PROVED, ...facts });
+  return got.state === 'failed' ? got.reason : got;
+};
+
+test('done only with a commit, the tick, tests run and green, checks green and the branch pushed', () => {
+  assert.deepEqual(verdict(PROVED), { state: 'done', head: SHA('e') });
+  assert.deepEqual(failedFor({ timedOut: true, exitCode: null }), { kind: 'time-limit' });
+  assert.deepEqual(failedFor({ exitCode: 2 }), { kind: 'exit', code: 2 });
+  assert.deepEqual(failedFor({ newCommit: false, ticked: false }), { kind: 'no-commit' });
+  assert.deepEqual(failedFor({ ticked: false }), { kind: 'not-ticked' });
+  assert.deepEqual(failedFor({ testsRan: false, testsGreen: false }), { kind: 'tests-not-run' });
+  assert.deepEqual(failedFor({ testsGreen: false, testsOutput: '1 failing' }), { kind: 'tests-red', output: '1 failing' });
+  assert.deepEqual(failedFor({ checksGreen: false, checksOutput: '.runline/x changed' }), { kind: 'checks-red', output: '.runline/x changed' });
+  assert.equal(failedFor({ pushed: false }).kind, 'checks-red');
+});
+
+test('the first broken proof is the reason: a timed-out agent with no commit failed on its time', () => {
+  assert.deepEqual(failedFor({ timedOut: true, exitCode: null, newCommit: false, ticked: false, testsRan: false }), { kind: 'time-limit' });
+  assert.deepEqual(failedFor({ ticked: false, testsGreen: false }), { kind: 'not-ticked' });
+});
+
+test('the tick of 2.2 is its own line, not the tick of 2.20 nor an open 2.2', () => {
+  assert.equal(isTicked('- [x] 2.20 Other\n- [ ] 2.2 Fill the table\n', '2.2'), false);
+  assert.equal(isTicked('- [ ] 2.20 Other\n  - [x] 2.2 Fill the table\n', '2.2'), true);
+});
+
+test('protect covers a folder, a file and its folder, and a glob', () => {
+  const files = ['.runline/work.yaml', 'openspec/config.yaml', 'db/0015_a.sql', 'db/x/0016_b.sql', 'src/a.js'];
+  assert.deepEqual(protectedFiles(files, ['.runline/', 'openspec/config.yaml', 'db/*.sql']), ['.runline/work.yaml', 'openspec/config.yaml', 'db/0015_a.sql']);
+  assert.deepEqual(protectedFiles(files, ['db/**']), ['db/0015_a.sql', 'db/x/0016_b.sql']);
 });

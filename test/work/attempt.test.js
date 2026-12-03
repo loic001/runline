@@ -140,3 +140,34 @@ test('the agent of the default command is found on the path, and goes through th
   assert.match(args[1], /^project: atlas\n/);
   assert.ok(existsSync(bin));
 });
+
+test('the runner runs the tests of the owned folders itself: red tests fail the attempt with their output', async () => {
+  const { runner } = runnerFor({ commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { tests: { full: 'true', folders: { 'packages/db': 'node -e process.stdout.write("db-suite-red");process.exit(1)' } } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'tests-red']);
+  assert.match(got.reason.output, /db-suite-red/);
+});
+
+test('a ticked task whose tests could not run is a failure, tests-not-run', async () => {
+  const { runner } = runnerFor({ commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { tests: { full: 'runline-no-such-test-program', folders: {} } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'tests-not-run']);
+});
+
+test('a change to a protected file fails the checks, and the tests ran in the attempt with the removed names gone', async () => {
+  const seen = join(temp('seen'), 'tests.json');
+  const { runner } = runnerFor({ commit: true, tick: true }, { env: { PAYMENT_KEY: 'x' } });
+  const probe = `node -e require("fs").writeFileSync(${JSON.stringify(seen)},JSON.stringify(process.env))`;
+  const spec = specOn(fakeRepo(), { folders: ['.runline'], protect: ['.runline/'], removeEnv: ['PAYMENT_*'], tests: { full: probe, folders: {} } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'checks-red']);
+  assert.match(got.reason.output, /\.runline\/task-2\.2\.txt/);
+  const testEnv = JSON.parse(readFileSync(seen, 'utf8'));
+  assert.equal(testEnv.PAYMENT_KEY, undefined);
+  assert.equal(testEnv.RUNLINE_ATTEMPT, spec.id);
+});
