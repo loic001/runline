@@ -26,12 +26,14 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 
 ## 3. Coordinator, machines and placement
 
-- [ ] 3.1 Store run state in `node:sqlite` behind one module (items, attempts, leases, reservations, usage, log), test first, and verify a deleted state file is rebuilt from a fixture store and machine reports
-- [ ] 3.2 Hold the coordinator lock, test first, and verify a second coordinator exits naming the holder
+- [x] 3.1 Store run state in `node:sqlite` behind one module (items, attempts, leases, reservations, usage, log), test first, and verify a deleted state file is rebuilt from a fixture store and machine reports
+- [x] 3.2 Hold the coordinator lock, test first, and verify a second coordinator exits naming the holder
 - [ ] 3.3 Write `runline work sync` (one JSON line in: health and attempts; one out: orders) and the machine agent loop, test first with a fake ssh, and verify the `authorized_keys` line from `docs/work.md` lets only sync run
+  - Open: sync and the machine agent are built and tested with a fake sshd (`test/work/sync.test.js`, `machine.test.js`); the line is read from `docs/work-architecture.md`, as `docs/work.md` does not show it yet (docs/work-build/b.md, For the integrator 2).
 - [ ] 3.4 Move `headroom` to `src/work/core` with slots, measured load and memory per attempt and usage room, used by both the page's next machine and placement, test first, and verify the roomiest machine wins, a saturated one takes nothing, and the page and coordinator pick the same machine on the same input
-- [ ] 3.5 Drain on the memory floor and on a person's drain, test first, and verify the youngest attempt stops and requeues without a failure
-- [ ] 3.6 Add leases and attempt branches `run/<change>/<task>/a<n>`, test first, and verify a machine silent 3 minutes has its item resumed elsewhere from the last pushed commit and the old attempt is told to stop
+  - Open: headroom, the roomiest and the saturated machine are verified (`test/work/placement.test.js`); the page reads it only once `src/core` may import `src/work/core` (docs/work-build/b.md, For the integrator 3), and the shared pick is a todo test until then.
+- [x] 3.5 Drain on the memory floor and on a person's drain, test first, and verify the youngest attempt stops and requeues without a failure
+- [x] 3.6 Add leases and attempt branches `run/<change>/<task>/a<n>`, test first, and verify a machine silent 3 minutes has its item resumed elsewhere from the last pushed commit and the old attempt is told to stop
 
 ## 4. Attempts and usage
 
