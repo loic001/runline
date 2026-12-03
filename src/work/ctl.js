@@ -46,6 +46,7 @@ function seen(view, state) {
     ...view,
     controls: state.list('controls'), machines: state.list('machines'), approvals: state.list('approvals'),
     attempts: state.list('attempts'), merges: state.list('merges'), log: state.list('requests'),
+    itemStates: state.get('meta', 'items')?.items ?? {},
   };
 }
 
