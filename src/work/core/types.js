@@ -131,9 +131,10 @@ export const ATTEMPT_KINDS = Object.freeze(['work', 'review', 'fix']);
  *   | { kind: 'checks-red', output: string }
  *   | { kind: 'findings-after-fix', findings: string[] }
  *   | { kind: 'red-merge', output: string }
- *   | { kind: 'refused-merge', output: string }} FailReason
+ *   | { kind: 'refused-merge', output: string }
+ *   | { kind: 'wrong-end', of: AttemptKind }} FailReason
  */
-export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'findings-after-fix', 'red-merge', 'refused-merge']);
+export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'findings-after-fix', 'red-merge', 'refused-merge', 'wrong-end']);
 
 /** Why an attempt ended without counting a failure. @typedef {'drain' | 'usage' | 'lost' | 'person'} RequeueWhy */
 export const REQUEUE_WHYS = Object.freeze(['drain', 'usage', 'lost', 'person']);
@@ -159,6 +160,7 @@ export const REQUEUE_WHYS = Object.freeze(['drain', 'usage', 'lost', 'person']);
  * @property {string | null} branch  run/<change>/<task>/a<n>; null for a review
  * @property {Sha} from              the commit it starts from (a review: the head it reads)
  * @property {Ms} orderedAt
+ * @property {Ms} [endSeenAt]  when the coordinator read its end, on the coordinator's clock as orderedAt; `life.endedAt` is what the machine said
  * @property {AttemptState} life
  * @property {Sha | null} pushed      the last commit its machine reported pushed; a requeued work resumes from it
  * @property {AttemptSpec | null} spec what its machine's orders carry; null for an adopted attempt until the next tick fills it
@@ -371,12 +373,13 @@ export const STAGE_MOVES = Object.freeze({
   'checking>failed': 'E: the check failed',
   'soaking>passed': 'E: the soak time passed with every check green',
   'soaking>failed': 'E: a check failed during the soak',
-  'failed>rolling-back': 'E: always, to the last passed commit',
+  'failed>rolling-back': 'E: to the last passed commit',
+  'failed>broken': 'E: nothing passed the stage before: nothing to go back to',
   'rolling-back>rolled-back': 'E: the way back and its check passed',
   'rolling-back>broken': 'E: the way back failed; a person is asked',
 });
 
-/** @typedef {{ project: string, stage: string, commit: Sha, verdict: 'approve' | 'refuse', by: string, at: Ms, request: number }} Approval */
+/** A person's verdict on one commit for one stage; `repair` names the commit that takes a broken stage out of `broken`. @typedef {{ project: string, stage: string, commit: Sha, verdict: 'approve' | 'refuse' | 'repair', by: string, at: Ms, request: number }} Approval */
 
 // ---------------------------------------------------------------- the state (part B)
 

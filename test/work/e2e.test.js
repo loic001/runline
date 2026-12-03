@@ -199,23 +199,26 @@ test('a red merge is undone, its attempt fails, and the item is tried again and 
   assert.throws(() => gitSync(w.repo.remote, 'show', 'refs/heads/integ/main:db/POISON'), 'the red merge never reached the integration branch');
 });
 
-test('a failing staging check goes back, stops the promotions, and a later commit resumes them', async (t) => {
+test('a failing first staging check breaks the stage, promotes nothing, and a person repairs it with a later commit', async (t) => {
   const w = world({ small: true, faults: ['staging'] });
   t.after(w.cleanup);
   assert.equal((await w.ctl(['hold', '--item', 'atlas/billing/1.2'], 'maya')).code, 0);
-  await w.until(() => w.runsOf('staging').some((r) => r.life.state === 'rolled-back'));
-  const failed = w.runsOf('staging').find((r) => r.life.state === 'rolled-back');
+  await w.until(() => w.runsOf('staging').some((r) => r.life.state === 'broken'));
+  const failed = w.runsOf('staging').find((r) => r.life.state === 'broken');
   for (let i = 0; i < 3; i += 1) await w.round();
-  assert.deepEqual(w.runsOf('production'), [], 'nothing is promoted from a stopped stage');
+  assert.deepEqual(w.runsOf('production'), [], 'nothing is promoted from a broken stage');
   assert.deepEqual(w.runsOf('staging').map((r) => r.commit), [failed.commit], 'the failed commit is not tried again');
-  assert.ok(w.state.list('events', (e) => e.stage === 'staging' && e.state === 'rolling-back').length === 1);
+  assert.equal(w.state.list('events', (e) => e.stage === 'staging' && e.state === 'rolling-back').length, 0, 'nothing passed staging before: no way back is run');
 
   rmSync(join(w.dirs.faults, 'check-staging'));
   assert.equal((await w.ctl(['retry', '--item', 'atlas/billing/1.2'], 'maya')).code, 0);
+  await w.until(() => w.integrationHead() !== failed.commit && w.runsOf('development').some((r) => r.commit === w.integrationHead() && r.life.state === 'passed'));
+  assert.deepEqual(w.runsOf('staging').map((r) => r.commit), [failed.commit], 'a broken stage takes nothing by itself');
+  assert.equal((await w.ctl(['repair', '--project', 'atlas', '--stage', 'staging', '--commit', w.integrationHead()], 'maya')).code, 0);
   await finish(w);
   const promoted = w.runsOf('production').map((r) => r.commit);
   assert.ok(!promoted.includes(failed.commit), 'the failed commit never reaches production');
-  assert.ok(promoted.includes(w.integrationHead()), 'the later commit does');
+  assert.ok(promoted.includes(w.integrationHead()), 'the repaired commit does');
 });
 
 test('an agent that commits without ticking its task fails, and the next attempt merges it', async (t) => {

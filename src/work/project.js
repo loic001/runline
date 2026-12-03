@@ -4,6 +4,7 @@
 
 import { git } from './git.js';
 import { readWork, WORK_FILE } from './core/work-file.js';
+import { MAX_RULES } from './core/protocol.js';
 
 /**
  * A project as the coordinator sees it at one tick.
@@ -74,6 +75,9 @@ export async function readProject(folder, deps = {}) {
   if (work.agents.rules) {
     const read = await show(ref, work.agents.rules);
     if (read === null) return { ...stopped('', remote, [{ file: WORK_FILE, line: 0, key: 'agents.rules', message: `${work.agents.rules} is not on ${integration}: agents would run without the rules` }]), integrationHead };
+    if (read.length > MAX_RULES) {
+      return { ...stopped('', remote, [{ file: WORK_FILE, line: 0, key: 'agents.rules', message: `${work.agents.rules} holds ${read.length} characters, ${MAX_RULES} at most: an order carries the rules to the machine, and a machine refuses a larger one` }]), integrationHead };
+    }
     rules = read;
   }
   return { folder, remote, integrationHead, work, problems: [], tasks, numberedFiles, rules };

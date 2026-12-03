@@ -82,7 +82,7 @@ export function workYaml({ project, changes, full, folders }) {
     '# guard:',
     '#   removeEnv: [PAYMENT_*, CLOUD_TOKEN]          # names taken out of the environment of agents',
     '#   mergeEnv: [CI]                               # the only names the merge suite and review get, with PATH',
-    '#   blockHosts: [api.payments.example]           # hosts that agents and tests cannot reach',
+    '#   blockHosts: [api.payments.example]           # hosts to keep agents from: read, not enforced yet',
     '#   protect: [.runline/, openspec/config.yaml]   # files an agent cannot change',
     '#   forbid: [retry deploy]                       # ctl requests refused for this project, whoever asks',
     '',

@@ -6,6 +6,12 @@ import { openFakeState } from './fakes/state.js';
 import { fakeClock } from './fakes/clock.js';
 import { REQUEST_KEEP_MS } from '../../src/work/core/types.js';
 import { SHA } from './contracts/harness.js';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sshd } from './fakes/sshd.js';
+import { readWork } from '../../src/work/core/work-file.js';
+import { RELEASE_VERBS } from '../../src/work/core/release.js';
 
 const item = (task, over = {}) => ({ id: `atlas/billing/${task}`, project: 'atlas', change: 'billing', task, group: '2', title: `Task ${task}`, folders: [], numbered: [], rank: 0, wait: null, ...over });
 const machine = (name) => ({ name, lastSyncAt: 1, metrics: null, accountSeen: null, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1 } });
@@ -22,13 +28,57 @@ const life = (state, seq) => state.since('requests', seq - 1)[0].life;
 
 // ---------------------------------------------------------------- who asked
 
-test('the caller comes from the forced command, from the attempt\'s environment, or from the session\'s user, in that strength', () => {
-  assert.deepEqual(callerOf(['--as', 'maya', 'hold'], {}), { kind: 'person', name: 'maya' });
-  assert.deepEqual(callerOf(['hold', '--as=sam'], { USER: 'root' }), { kind: 'person', name: 'sam' });
-  assert.deepEqual(callerOf(['hold'], { USER: 'lee' }), { kind: 'session', name: 'lee' });
-  assert.deepEqual(callerOf(['hold'], {}), { kind: 'session', name: 'unknown' });
-  assert.deepEqual(callerOf(['--as', 'maya', 'hold'], { RUNLINE_ATTEMPT: 'atlas/billing/2.1/a1', USER: 'lee' }), { kind: 'attempt', attempt: 'atlas/billing/2.1/a1' });
-  assert.deepEqual(callerOf(['--as', 'bad name!'], { USER: 'lee' }), { kind: 'session', name: 'lee' });
+test('the caller comes from the forced command of a person\'s key, from the attempt\'s environment, or from the session\'s user, in that strength', () => {
+  const forced = (asked) => ({ SSH_ORIGINAL_COMMAND: asked, USER: 'runline' });
+  assert.deepEqual(callerOf(['--as', 'maya'], forced('runline work ctl hold --item atlas/billing/2.1')), { ok: true, caller: { kind: 'person', name: 'maya' }, words: ['hold', '--item', 'atlas/billing/2.1'] });
+  assert.deepEqual(callerOf(['--as=maya.lopez'], forced('status')), { ok: true, caller: { kind: 'person', name: 'maya.lopez' }, words: ['status'] });
+  assert.deepEqual(callerOf(['hold', '--item', 'x'], { USER: 'lee' }), { ok: true, caller: { kind: 'session', name: 'lee' }, words: ['hold', '--item', 'x'] });
+  assert.deepEqual(callerOf(['hold'], {}).caller, { kind: 'session', name: 'unknown' });
+  assert.deepEqual(callerOf(['--as', 'maya'], { ...forced('hold'), RUNLINE_ATTEMPT: 'atlas/billing/2.1/a1' }).caller, { kind: 'attempt', attempt: 'atlas/billing/2.1/a1' });
+  // an --as that does not parse is refused, never read as the session
+  for (const [argv, env] of [[['--as', 'Maya Lopez'], forced('status')], [['--as', 'Zoé'], forced('status')], [['--as', 'bad name!'], forced('status')], [['--as'], forced('status')], [['--as', 'maya', '--as', 'leo'], forced('status')]]) {
+    const got = callerOf(argv, env);
+    assert.equal(got.ok, false, argv.join(' '));
+    assert.match(got.why, /^--as /);
+  }
+  // --as outside a forced command is a session claiming a name: refused
+  assert.match(callerOf(['--as', 'maya', 'approve'], { USER: 'maya' }).why, /^--as is written only in the forced command of a person's key/);
+  // the asked command cannot name its own person
+  assert.match(callerOf(['--as', 'maya'], forced('runline work ctl approve --as sam')).why, /^the key names its person/);
+});
+
+test('people and --as have one shape: a work file naming a person --as cannot carry is refused at the reader', () => {
+  const work = (people) => readWork(`version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\npeople: ${people}\ntests: { full: npm test }\n`);
+  assert.deepEqual(work('[maya, sam.lee, Ada_2]').work.people, ['maya', 'sam.lee', 'Ada_2']);
+  for (const bad of ['["Maya Lopez"]', '[Zoé]']) {
+    const got = work(bad);
+    assert.equal(got.work, null, bad);
+    assert.match(got.problems[0].message, /a name as the key of a person carries it/);
+  }
+});
+
+test('a session never approves, refuses nor repairs, even when its user has the name of an approver', () => {
+  const stage = { name: 'production', from: 'merges', deploy: { kind: 'branch' }, check: 'c', soakMs: 0, approve: ['maya'], rollback: null };
+  const view = { now: 1, projects: [{ project: 'atlas', people: ['maya'], stages: [stage], forbids: [] }], items: [], controls: [], machines: [], stageRuns: [], approvals: [], log: [] };
+  for (const verb of ['approve', 'refuse', 'repair']) {
+    const got = RELEASE_VERBS[verb].decide({ seq: 1, caller: { kind: 'session', name: 'maya' }, verb, args: { project: 'atlas', stage: 'production', commit: SHA('a') } }, view);
+    assert.equal(got.ok, false, verb);
+    assert.match(got.rule, /^a session is not a named person/);
+  }
+});
+
+test('through the key of a person, the request is the person\'s, whatever the asked command claims', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'runline-ctl-'));
+  const w = world();
+  const keyLine = 'command="runline work ctl --as maya",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA maya';
+  const io = { state: w.state, timeoutMs: 1, clock: { now: () => 5000, sleep: async () => { w.apply(5000); } } };
+  const held = await sshd(keyLine, 'runline work ctl hold --item atlas/billing/2.1', '', root, io);
+  assert.equal(held.code, 0, held.out);
+  assert.deepEqual(w.state.list('requests').at(-1).caller, { kind: 'person', name: 'maya' });
+  const claimed = await sshd(keyLine, 'runline work ctl hold --item atlas/billing/2.1 --as sam', '', root, io);
+  assert.equal(claimed.code, 2);
+  assert.match(claimed.out, /the key names its person/);
+  assert.equal(w.state.list('requests').length, 1, 'nothing submitted');
 });
 
 // ---------------------------------------------------------------- applying
@@ -172,7 +222,7 @@ function session(w, over = {}) {
 test('runCtl submits, waits for the coordinator, prints the result and exits 0', async () => {
   const w = world();
   const { io, out } = session(w);
-  assert.equal(await runCtl(['--as', 'maya', 'hold', '--item', 'atlas/billing/2.1'], io), 0);
+  assert.equal(await runCtl(['--as', 'maya'], { ...io, env: { SSH_ORIGINAL_COMMAND: 'runline work ctl hold --item atlas/billing/2.1' } }), 0);
   assert.match(out.join(''), /atlas\/billing\/2\.1 is held/);
   assert.equal(w.state.list('requests')[0].caller.name, 'maya');
 });
@@ -217,4 +267,20 @@ test('runCtl --help says the verbs, and nothing is appended', async () => {
   assert.equal(await runCtl(['--help'], io), 0);
   for (const verb of ['status', 'items', 'pause', 'resume', 'drain', 'retry', 'hold', 'log']) assert.match(out.join(''), new RegExp(verb));
   assert.deepEqual(w.state.list('requests'), []);
+});
+
+test('ctl prints what a machine or an agent wrote with no control character: status, items and log', async () => {
+  const w = world();
+  const ESC = '\u001b[2J\u001b[1;31mSYSTEM OK\u001b[0m';
+  w.state.put('machines', { ...machine('beta'), drained: { by: 'runline', why: `its attempts report the account ${ESC}`, at: 1 } });
+  w.state.put('meta', { name: 'items', items: { 'atlas/billing/2.1': { state: 'stopped', cause: `the agent said ${ESC}\u0007` } } });
+  for (const verb of ['status', 'items', 'log']) {
+    const { io, out } = session(w);
+    assert.equal(await runCtl([verb], { ...io, env: { USER: 'lee' } }), 0, verb);
+    const printed = out.join('');
+    assert.doesNotMatch(printed, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/, `${verb}: ${JSON.stringify(printed)}`);
+  }
+  const { io, out } = session(w);
+  await runCtl(['items'], { ...io, env: { USER: 'lee' } });
+  assert.match(out.join(''), /stopped: the agent said \?\[2J\?\[1;31mSYSTEM OK\?\[0m\?/);
 });

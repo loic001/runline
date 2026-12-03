@@ -8,6 +8,8 @@ import { ATTEMPT_KINDS, FAIL_KINDS, REQUEUE_WHYS, isSha, parseAttemptId } from '
 export const PROTOCOL = 1;
 export const MAX_LINE = 4 * 1024 * 1024; // one line, either way
 export const MAX_LOG_CHUNK = 64 * 1024;
+/** The longest agents.rules an order carries: readProject refuses a larger rules file. */
+export const MAX_RULES = 64 * 1024;
 
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isMs = (v) => Number.isSafeInteger(v) && v >= 0;
@@ -32,6 +34,7 @@ function failReason(raw) {
   need(isObject(raw) && FAIL_KINDS.includes(raw.kind), 'a failure without a known kind');
   if (raw.kind === 'exit') need(Number.isInteger(raw.code), 'an exit without its code');
   if (['tests-red', 'checks-red', 'red-merge', 'refused-merge'].includes(raw.kind)) need(isText(raw.output), `${raw.kind} without its output`);
+  if (raw.kind === 'wrong-end') need(ATTEMPT_KINDS.includes(raw.of), 'a wrong end without the kind of its attempt');
   if (raw.kind === 'findings-after-fix') need(words(raw.findings), 'findings that are not a list of words');
   return structuredClone(raw);
 }
@@ -121,7 +124,7 @@ export function parseReport(text, machine) {
 
 function spec(raw) {
   need(isObject(raw) && parseAttemptId(raw.id) && ATTEMPT_KINDS.includes(raw.kind), 'a spec without id or kind');
-  need(isSha(raw.from) && isText(raw.repo, 1024) && isText(raw.rules) && Number.isSafeInteger(raw.timeLimitMs), `${raw.id}: a spec without from, repo, rules or timeLimitMs`);
+  need(isSha(raw.from) && isText(raw.repo, 1024) && isText(raw.rules, MAX_RULES) && Number.isSafeInteger(raw.timeLimitMs), `${raw.id}: a spec without from, repo, rules or timeLimitMs`);
   need((raw.branch === null) === (raw.kind === 'review'), `${raw.id}: a review has no branch, work and fix have one`);
   need(words(raw.folders) && words(raw.removeEnv) && words(raw.blockHosts) && words(raw.protect), `${raw.id}: folders, removeEnv, blockHosts, protect are lists`);
   need(Array.isArray(raw.numbers) && isObject(raw.tests) && isText(raw.tests.full, 1024), `${raw.id}: numbers and tests`);

@@ -215,3 +215,14 @@ test('a lost work resumes from its last pushed commit when the coordinator kept 
   assert.deepEqual(next([{ ...lost, pushed: null }]), { kind: 'run', run: 'work', n: 2, from: null }, 'nothing pushed: from the integration head');
   assert.deepEqual(next([lost, done(2, 'work', SHA('b'), SHA('a'))]), { kind: 'run', run: 'review', n: 3, from: SHA('b'), base: SHA('c') });
 });
+
+test('an end that does not fit the kind of the attempt counts a failure: a work reported reviewed, a review reported done', () => {
+  const reviewed = (n) => at(n, 'work', { state: 'reviewed', endedAt: n, findings: [] });
+  assert.deepEqual(nextRun({ attempts: [reviewed(1)], control: null, allowed: 3 }), { kind: 'run', run: 'work', n: 2, from: null });
+  const six = [1, 2, 3, 4, 5, 6].map(reviewed);
+  assert.deepEqual(nextRun({ attempts: six, control: null, allowed: 3 }), { kind: 'stopped', reason: '6 failures, the last: its machine reported an end that does not fit a work attempt' });
+  const done = at(1, 'work', { state: 'done', endedAt: 1, head: SHA('d') });
+  const reviewDone = at(2, 'review', { state: 'done', endedAt: 2, head: SHA('d') }, SHA('d'));
+  const three = [done, reviewDone, at(3, 'review', { state: 'done', endedAt: 3, head: SHA('d') }, SHA('d')), at(4, 'review', { state: 'done', endedAt: 4, head: SHA('d') }, SHA('d'))];
+  assert.equal(nextRun({ attempts: three, control: null, allowed: 3 }).kind, 'stopped');
+});

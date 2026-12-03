@@ -13,16 +13,18 @@ const ends = (rows) => {
 /**
  * @param {import('./core/types.js').State} state
  * @param {string} machine
- * @param {import('./core/types.js').LogChunk[]} chunks
+ * @param {import('./core/types.js').LogChunk[]} chunks  only those of an attempt row on `machine` are kept
  * @param {number} now
  * @returns {{ attempt: string, upTo: number }[]}  what to ack, per attempt
  */
 export function storeLogs(state, machine, chunks, now) {
-  if (!chunks.length) return [];
-  const attempts = new Set(chunks.map((c) => c.attempt));
+  // a machine writes only the logs of the attempts placed on it: any other chunk is dropped, not acked
+  const own = chunks.filter((c) => state.get('attempts', c.attempt)?.machine === machine);
+  if (!own.length) return [];
+  const attempts = new Set(own.map((c) => c.attempt));
   return state.transaction(() => {
     const stored = ends(state.list('logs', (row) => attempts.has(row.attempt)));
-    for (const { attempt, offset, text } of chunks) {
+    for (const { attempt, offset, text } of own) {
       const end = stored.get(attempt) ?? 0;
       if (offset + text.length <= end) continue;
       const from = Math.max(offset, end);

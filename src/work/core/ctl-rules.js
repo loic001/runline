@@ -1,8 +1,9 @@
 // What `runline work ctl` may do (part D, tasks 5.3, 5.4; part E adds its verbs, 5b.4). Pure:
-// a request and a view in, a verdict out. The coordinator applies the effects.
+// a request and a view in, a verdict out. The coordinator applies the effects. Results and rules
+// hold words as machines, agents and callers gave them: ctl.js makes them printable as it prints.
 
-import { RELEASE_VERBS, liveStages, offerOf } from './release.js';
-import { hasControl, hasUnseen, printable } from './secret.js';
+import { RELEASE_VERBS, liveStages, offerOf, stageStatus } from './release.js';
+import { hasControl, hasUnseen } from './secret.js';
 import { nearest } from './words.js';
 import { parseItemId } from './types.js';
 
@@ -11,7 +12,8 @@ import { parseItemId } from './types.js';
  * @typedef {{ kind: 'control', control: import('./types.js').Control }
  *   | { kind: 'machine', machine: string, drained: { by: string, why: string, at: number } | null }
  *   | { kind: 'placement', project: string | null, paused: boolean }
- *   | { kind: 'approval', approval: import('./types.js').Approval }} Effect
+ *   | { kind: 'approval', approval: import('./types.js').Approval }
+ *   | { kind: 'usage', account: string, cleared: { by: string, at: number } }} Effect
  */
 
 /**
@@ -19,6 +21,8 @@ import { parseItemId } from './types.js';
  * @typedef {object} CtlView
  * @property {number} now
  * @property {{ project: string, people: string[], stages: import('./types.js').Stage[], forbids: string[] }[]} projects
+ * @property {string[]} [accounts]  the account labels of `.runline/fleet.yaml`
+ * @property {string | null} [owner]  the person `.runline/fleet.yaml` names: repairs a broken stage of a project that names no people
  * @property {import('./types.js').Item[]} items
  * @property {import('./types.js').Control[]} controls
  * @property {import('./types.js').MachineRow[]} machines
@@ -46,7 +50,7 @@ export const VERBS = {
 };
 
 /** The names an argument may have, whatever the verb. */
-const ARGUMENTS = ['item', 'machine', 'project', 'stage', 'commit'];
+const ARGUMENTS = ['item', 'machine', 'project', 'stage', 'commit', 'account'];
 /** Arguments a verb may leave out. The others of its `args` are required. */
 const OPTIONAL = { pause: ['project'], resume: ['project', 'machine'] };
 const MAX_VALUE = 200;
@@ -55,7 +59,6 @@ const LIVE = new Set(['ordered', 'running']);
 
 const nameOf = (caller) => (caller.kind === 'attempt' ? `attempt ${caller.attempt}` : caller.kind === 'session' ? `${caller.name} (session)` : caller.name);
 const lastControl = (view, item) => view.controls.findLast((control) => control.item === item) ?? null;
-const word = (text) => printable(text);
 
 function control(request, view, kind, reason) {
   return { kind: 'control', control: { item: request.args.item, kind, reason, by: request.caller.name, at: view.now, afterAttempt: 0 } };
@@ -64,7 +67,7 @@ function control(request, view, kind, reason) {
 /** The item of the request, or the refusal. */
 function itemOf(request, view) {
   const item = view.items.find((candidate) => candidate.id === request.args.item);
-  return item ? { item } : { rule: `no item ${word(request.args.item)}` };
+  return item ? { item } : { rule: `no item ${request.args.item}` };
 }
 
 function stateOf(item, view) {
@@ -111,6 +114,13 @@ function awaiting(view) {
     }));
 }
 
+/** The stages a person should know about: broken, or with a run whose phase could not run and waits to try again. */
+function stageTroubles(view) {
+  return view.projects.flatMap(({ project, stages }) => stageStatus({ stages, runs: view.stageRuns.filter((run) => run.project === project) })
+    .filter((one) => one.state === 'broken' || one.waiting)
+    .map((one) => (one.state === 'broken' ? `broken: ${project} ${one.stage}, ${one.why}; runline work ctl repair names the commit that takes it out` : `waiting: ${project} ${one.stage} run ${one.run}, ${one.waiting}`)));
+}
+
 function status(request, view) {
   const states = view.items.map((item) => stateOf(item, view));
   const count = (start) => states.filter((state) => state.startsWith(start)).length;
@@ -121,6 +131,7 @@ function status(request, view) {
     `${plural(view.log.length, 'request')} logged`,
     ...liveByStage(view).map(([stage, ids]) => `live in ${stage}: ${ids.toSorted().join(', ')}`),
     ...awaiting(view).map(({ project, stage, commit, by }) => `awaiting approval: ${project} ${stage} ${commit}, by ${by.join(', ')}`),
+    ...stageTroubles(view),
   ].join('\n');
   return { ok: true, effects: [], result };
 }
@@ -134,7 +145,7 @@ function log(request, view) {
   const lines = view.log.slice(-LOG_LINES).map((entry) => {
     const args = Object.entries(entry.args).map(([name, value]) => ` --${name} ${value}`).join('');
     const end = entry.life.state === 'applied' ? `applied, ${entry.life.result}` : entry.life.state === 'refused' ? `refused, ${entry.life.rule}` : 'pending';
-    return word(`#${entry.seq} ${nameOf(entry.caller)} ${entry.verb}${args}: ${end}`);
+    return `#${entry.seq} ${nameOf(entry.caller)} ${entry.verb}${args}: ${end}`;
   });
   return { ok: true, effects: [], result: lines.join('\n') || 'nothing logged yet' };
 }
@@ -156,7 +167,7 @@ const hasProject = (view, project) => view.projects.some((p) => p.project === pr
 
 function pause(request, view) {
   const { project } = request.args;
-  if (project !== undefined && !hasProject(view, project)) return { ok: false, rule: `no project ${word(project)}` };
+  if (project !== undefined && !hasProject(view, project)) return { ok: false, rule: `no project ${project}` };
   return { ok: true, effects: [{ kind: 'placement', project: project ?? null, paused: true }], result: `nothing new is placed for ${project ?? 'any project'}` };
 }
 
@@ -165,20 +176,27 @@ function resume(request, view) {
   if (project !== undefined && machine !== undefined) return { ok: false, rule: 'resume takes --project or --machine, not both' };
   if (machine !== undefined) {
     const row = view.machines.find((m) => m.name === machine);
-    if (!row) return { ok: false, rule: `no machine ${word(machine)}` };
+    if (!row) return { ok: false, rule: `no machine ${machine}` };
     return { ok: true, effects: row.drained ? [{ kind: 'machine', machine, drained: null }] : [], result: row.drained ? `${machine} takes work again` : `${machine} is not drained` };
   }
-  if (project !== undefined && !hasProject(view, project)) return { ok: false, rule: `no project ${word(project)}` };
+  if (project !== undefined && !hasProject(view, project)) return { ok: false, rule: `no project ${project}` };
   return { ok: true, effects: [{ kind: 'placement', project: project ?? null, paused: false }], result: `work is placed again for ${project ?? 'every project'}` };
 }
 
 function drain(request, view) {
   const { machine } = request.args;
   const row = view.machines.find((m) => m.name === machine);
-  if (!row) return { ok: false, rule: `no machine ${word(machine)}` };
+  if (!row) return { ok: false, rule: `no machine ${machine}` };
   if (row.drained) return { ok: true, effects: [], result: `${machine} is already drained by ${row.drained.by}` };
   const name = request.caller.name;
   return { ok: true, effects: [{ kind: 'machine', machine, drained: { by: name, why: `asked by ${name}`, at: view.now } }], result: `${machine} finishes its attempts and takes nothing new` };
+}
+
+/** Clears the usage pause of an account: limits said before now pause nothing; the next one pauses again. */
+function unpause(request, view) {
+  const { account } = request.args;
+  if (!(view.accounts ?? []).includes(account)) return { ok: false, rule: `no account ${account} in .runline/fleet.yaml` };
+  return { ok: true, effects: [{ kind: 'usage', account, cleared: { by: request.caller.name, at: view.now } }], result: `the usage pause of ${account} is cleared: its machines take work until the next limit` };
 }
 
 function workVerbs() {
@@ -189,6 +207,7 @@ function workVerbs() {
     pause: { about: 'place nothing new, of a project or of all', args: ['project'], acts: true, decide: pause },
     resume: { about: 'place again, for a project, for all, or for a drained machine', args: ['project', 'machine'], acts: true, decide: resume },
     drain: { about: 'a machine finishes its attempts and takes nothing new', args: ['machine'], acts: true, decide: drain },
+    unpause: { about: 'clear the usage pause of an account, until its next limit', args: ['account'], acts: true, decide: unpause },
     retry: { about: 'a stopped item starts again, its failures counted from here', args: ['item'], acts: true, decide: retry },
     hold: { about: 'an item is not placed until retried', args: ['item'], acts: true, decide: hold },
     log: { about: 'the requests and what came of them', args: [], acts: false, decide: log },
@@ -207,13 +226,13 @@ export function parseRequest(argv, caller) {
   if (verb === undefined) return { ok: false, why: `which verb? one of ${Object.keys(VERBS).join(', ')}` };
   if (!Object.hasOwn(VERBS, verb)) {
     const near = nearest(verb, Object.keys(VERBS));
-    return { ok: false, why: `ctl does not know ${word(verb).slice(0, 40)}${near ? `, did you mean ${near}?` : ''}` };
+    return { ok: false, why: `ctl does not know ${verb.slice(0, 40)}${near ? `, did you mean ${near}?` : ''}` };
   }
   const args = {};
   for (let i = 0; i < rest.length; i += 1) {
     const [flag, inline] = rest[i].startsWith('--') ? rest[i].slice(2).split(/=(.*)/su) : [null];
-    if (flag === null) return { ok: false, why: `ctl reads no loose words, name each argument, as --item <value>: ${word(rest[i]).slice(0, 40)}` };
-    if (!ARGUMENTS.includes(flag)) return { ok: false, why: `ctl does not know --${word(flag).slice(0, 40)}; it knows ${ARGUMENTS.map((a) => `--${a}`).join(', ')}` };
+    if (flag === null) return { ok: false, why: `ctl reads no loose words, name each argument, as --item <value>: ${rest[i].slice(0, 40)}` };
+    if (!ARGUMENTS.includes(flag)) return { ok: false, why: `ctl does not know --${flag.slice(0, 40)}; it knows ${ARGUMENTS.map((a) => `--${a}`).join(', ')}` };
     const value = inline !== undefined ? inline : rest[++i];
     if (value === undefined || value === '') return { ok: false, why: `--${flag} needs a value` };
     if (Object.hasOwn(args, flag)) return { ok: false, why: `--${flag} is given twice` };
@@ -249,14 +268,14 @@ function forbidden(request, view) {
  * @returns {{ ok: true, effects: Effect[], result: string } | { ok: false, rule: string }}
  */
 export function decide(request, view) {
-  if (!Object.hasOwn(VERBS, request.verb)) return { ok: false, rule: `ctl does not know ${word(request.verb).slice(0, 40)}` };
+  if (!Object.hasOwn(VERBS, request.verb)) return { ok: false, rule: `ctl does not know ${request.verb.slice(0, 40)}` };
   const verb = VERBS[request.verb];
   if (verb.acts && request.caller.kind === 'attempt') return { ok: false, rule: 'an attempt never acts on the work' };
   const given = Object.keys(request.args);
   if (given.includes('stage') && !verb.args.includes('stage')) return { ok: false, rule: `a stage moves only by promotion, approve and refuse: ${request.verb} does not take --stage` };
   const extra = given.find((name) => !verb.args.includes(name));
-  if (extra) return { ok: false, rule: `${request.verb} does not take --${word(extra)}` };
+  if (extra) return { ok: false, rule: `${request.verb} does not take --${extra}` };
   const rule = verb.acts ? forbidden(request, view) : null;
-  if (rule) return { ok: false, rule: `the project forbids it: ${word(rule)}` };
+  if (rule) return { ok: false, rule: `the project forbids it: ${rule}` };
   return verb.decide(request, view);
 }

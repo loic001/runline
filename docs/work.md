@@ -56,7 +56,7 @@ agents:
   attempts: 3
   command: claude -p {text} --output-format stream-json --verbose
 
-guard:                          # enforced by the runner and the merge, not only said
+guard:                          # enforced by the runner and the merge, blockHosts not yet
   removeEnv: [PAYMENT_*, CLOUD_TOKEN]
   mergeEnv: [CI]                # all the merge suite and review get of the coordinator's environment, with PATH and LANG
   blockHosts: [api.payments.example]
@@ -80,12 +80,12 @@ release:                        # where merged work goes live, stage after stage
 | `project` | a name of lower case letters, digits and dashes, 24 at most | refused |
 | `integration` | the branch finished work is merged into: a name git takes, so not `HEAD`, no part that begins with a dot or a dash, no `.lock` at the end | refused |
 | `run` | a list of changes, each the name of its folder in `openspec/changes`, in the order to build them. An item is a name, or `change` with `waits`: tasks of that change that start after a task of another, `"4.2": billing 2.4`, or after several, `"4.2": [billing 2.4, search 1.1]`. The other change may be listed later. The number of a task has one spelling: `4.2`, never `04.2` or `4.02`. No task waits for itself, or in a circle, counting that a task comes after the ones before it in its change | refused. An empty list is read: nothing is queued |
-| `people` | a list of names. A task that names one of them waits for a person | nobody: no task waits for a person by name |
+| `people` | a list of names, each a letter a to z, then letters, digits, dots, dashes or underscores, 32 at most: the shape `--as` takes in the key of that person (below). `Maya Lopez` and `Zoé` are refused; write `maya.lopez`, `zoe`. A task that names one of them waits for a person | nobody: no task waits for a person by name |
 | `tests` | `full`, the command of the whole suite, on one line; `folders`, the suite of one folder. Each is read by `sh -c`, by the runner on a machine and by the merger alike, so `npm test && npm run lint` works; a quote left open is refused | `full` is required; without `folders` only the full suite is known |
 | `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, and a folder has one owner in the file: written once, in one group of one change. `Db` and `db` are two folders | no folder is owned |
 | `numbered` | by name, a `folder` and the `name` of its files, with `NN` where the number goes | nothing is numbered |
-| `agents` | `rules`, a file of the project given word for word to every agent; `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10; `command`, the agent an attempt runs (below) | no rules, `2h`, `3`, the default agent |
-| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `mergeEnv`, the only names of the coordinator's environment the merge suite and the merge review get, beside `PATH` and `LANG` (`removeEnv` still takes them out); `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, nothing of the coordinator's environment given to the merge, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
+| `agents` | `rules`, a file of the project given word for word to every agent, 65536 characters at most (each order carries it to the machine; a larger one refuses the project); `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10; `command`, the agent an attempt runs (below) | no rules, `2h`, `3`, the default agent |
+| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `mergeEnv`, the only names of the coordinator's environment the merge suite and the merge review get, beside `PATH` and `LANG` (`removeEnv` still takes them out); `blockHosts`, hosts to keep agents and tests from, read and not enforced yet (see Not built yet); `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, nothing of the coordinator's environment given to the merge, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
 
 | `release` | `stages`, where merged work goes live, in order (below) | nothing is deployed: work is merged and stays there |
 
@@ -144,7 +144,9 @@ release:
 
 The first stage follows the merges without a person: one deployment at a time, and when several items merged meanwhile, the next deployment takes the newest. A later stage takes only the last commit the stage before passed. Each stage runs one deployment at a time.
 
-After the deployment, the check runs; with a `soak`, it runs again until that time has passed, and the commit passes only if every check was green. When the deployment or a check fails, the stage goes back to the last commit that passed it and stops: it promotes nothing to the stages after it until a newer commit passes it. When the way back fails too, the stage is broken: nothing is deployed to it until a person named for it approves a commit there.
+After the deployment, the check runs; with a `soak`, it runs again until that time has passed, and the commit passes only if every check was green. Only the project's own commands fail a run: the deploy, check or rollback command ending with a code other than 0. When runline could not run a step (git or the remote did not answer, a command could not be started), the run stays where it is and tries the step again, after 5 seconds, then twice as long each time up to 5 minutes; `runline work ctl status` says why it waits, and a deploy command that already ended 0 is not run again. When the deployment or a check fails, the stage goes back to the last commit that passed it and stops: it promotes nothing to the stages after it until a newer commit passes it. When the way back fails too, or when nothing passed the stage before (its first deployment failed, so there is nothing to go back to, the rollback command is not run, and `env/<name>` stays where the failed run left it), the stage is broken: nothing is deployed to it until a person repairs it.
+
+`runline work ctl repair --project harbour --stage staging --commit <sha>` repairs a broken stage with one commit the stage before passed (a merged commit, for a first stage), often the last that was good there. The commit is deployed and checked with no approval more, `env/<name>` is moved to it even when that is back, under a lease on the head the branch holds, and the run is recorded as a repair by its person. When it passes, it is live and the stage is open again; when it fails, the stage stays broken. The stage's approvers may repair it; for a stage that names none, any person of `people`; for a project with no `people`, the `owner` that `.runline/fleet.yaml` names. `approve` does not take a stage out of broken: it says to use `repair`.
 
 `runline work ctl approve --project harbour --stage production --commit <sha>` approves one commit, and `refuse` refuses it. Only a person the stage names may, never an attempt, and every request is logged with its caller. A stage that waits for approval offers the newest commit the stage before passed, and `runline work ctl status` names it: with frequent merges, one approval takes the newest, not every commit in turn. A person may still approve an older commit the stage before passed, if it is newer than the one live in the stage: that one is deployed, and the newest is offered after it. Any other commit is refused, and the refusal says which commit is offered.
 
@@ -180,6 +182,7 @@ machines:
 | --- | --- | --- |
 | `version` | `1`, and it comes first | refused |
 | `coordinator` | the name of the machine that holds the queue, one of `machines`; it may have no slots | no work is placed; the machines are shown |
+| `owner` | a person, written as a name of `people`: repairs a broken stage of a project whose work.yaml names no people | nobody may repair such a stage |
 | `release` | the machine that runs the deploy and check commands of the stages. Only the coordinator can be it today: the stages run in the coordinator's process, and `runline work check` and `runline work coordinator` refuse a fleet that names another machine | the coordinator |
 | `accounts` | by label, `subscription` or `api-key`; or `kind` with `monthlyCap`, what an api-key may spend in a month. A label, never a login | no machine can be given work |
 | `machines` | by name (a to z, digits, single dashes, 16 at most), 1 to 32 of them | refused |
@@ -354,7 +357,7 @@ $ runline work check
   agents     rules .runline/rules.md, 2h at most for one attempt, 3 attempts for a task
              agent: claude -p {text} --output-format stream-json --verbose
   guard      removes PAYMENT_*, CLOUD_TOKEN from the environment of agents
-             blocks api.payments.example
+             names api.payments.example to block: not enforced yet, agents can reach it
              refuses in ctl: retry deploy
              protects .runline/, openspec/config.yaml
   release    production: the newest merge, approved by Ada, deployed by npm run deploy, checked by npm run check for 10m, back by npm run rollback
@@ -431,7 +434,24 @@ The coordinator merges one finished item at a time per project into the integrat
 
 Before merging, the merger reads the branch itself and refuses it, stopping the item for a person, when: the attempt is not the live one; a file of `guard.protect` is changed, renamed away or deleted; a numbered file takes a number another item holds; an added line has the shape of a secret; the branch was pushed to `main`, `dev` or the integration branch; the item's own task is not ticked; or a `tasks.md` of any change is changed in any other way than that one line going from `[ ]` to `[x]`. The runner holds a work or fix attempt to the same rule on task lists, so a done attempt is one the merger takes. The refused attempt is failed (`the merge was refused: ...`), so after `runline work ctl retry` the item starts again with a new work attempt. A merge review cut short by a restart of the coordinator is no verdict: the merge runs again and its review is asked again under a new id (`<item>/m<n>.2`), counting no failure.
 
-A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts. A request that `guard.forbid` names is refused and logged with the rule, whoever asks: with `forbid: [retry deploy]`, `runline work ctl retry --item atlas/billing/2.2` of a task titled "Deploy the worker" says `refused: the project forbids it: retry deploy`.
+### Who asks: what runline can vouch for
+
+A person is named by their own ssh key on the coordinator, whose line in the coordinator's `authorized_keys` forces the command and names them:
+
+```text
+command="runline work ctl --as maya",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... maya
+```
+
+Maya then runs `ssh <coordinator> runline work ctl approve --project harbour --stage production --commit <sha>`. sshd runs the forced command and gives what she asked in `SSH_ORIGINAL_COMMAND`; ctl reads the request from there, and the request cannot name another person (`--as` or `--root` in it is refused). An `--as` that does not fit the shape of `people`, or written twice, is refused, never read as someone else.
+
+What runline vouches for today, and what it does not:
+
+- A request through a person's key is that person's, as far as the key is theirs alone.
+- `ctl` run on the coordinator without `--as` is a session, named by its unix user. A session is never a person: it never approves, refuses or repairs, even when its user is called `maya`. It may pause, resume, drain, unpause, retry and hold.
+- `--as` outside a forced command is refused. Anyone who runs as the coordinator's own unix user can still set `SSH_ORIGINAL_COMMAND` themselves, or write the state file directly: runline cannot tell them from the coordinator. Until the coordinator runs as its own system user, with its state in mode 600 and no other login to that user (task 5.5), an approval is only as strong as the access to that user.
+- `RUNLINE_ATTEMPT` is set by the runner in each attempt's environment, and a caller that has it is an attempt, which never acts. It is the caller's own word: an agent that removes it is a session, and a session cannot approve. It cannot become a person without a person's key.
+
+A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `unpause`, `retry`, `hold`, `log`, `approve`, `refuse`, `repair`). The coordinator applies each request in order and logs it with its caller for 90 days. What ctl prints may hold words a machine or an agent wrote: every line it prints has each control character shown as `?`. An attempt never acts. A request that `guard.forbid` names is refused and logged with the rule, whoever asks: with `forbid: [retry deploy]`, `runline work ctl retry --item atlas/billing/2.2` of a task titled "Deploy the worker" says `refused: the project forbids it: retry deploy`.
 
 ## The agent contract
 
@@ -470,18 +490,20 @@ An agent that runs `runline work ctl` with `RUNLINE_ATTEMPT` set is always refus
 
 **What `review` must print.** On its standard output, one line per finding, each beginning `finding: `, or the one line `review: clean`. Any other line is ignored; a review that prints neither counts as one finding. A stream-json agent says it in the `result` of its last line. Exit code 0 is required. A finding gives one `fix` attempt and a second review; findings after the fix count one failure.
 
-**Time and failures.** An attempt that outlives `agents.timeLimit` is stopped (SIGTERM, then SIGKILL) and fails. A task fails `agents.attempts` times at most before it stops for a person (`runline work ctl retry`). A machine that is lost, drained or paused for usage requeues the attempt without a failure, and the next one starts from the last pushed commit. The standard output and error are the attempt's log, kept on the coordinator 30 days.
+**Time and failures.** An attempt that outlives `agents.timeLimit` is stopped (SIGTERM, then SIGKILL) and fails. A task fails `agents.attempts` times at most before it stops for a person (`runline work ctl retry`). A machine that is lost, drained or paused for usage requeues the attempt without a failure, and the next one starts from the last pushed commit.
+
+**Usage limits.** Only the stream's structured `rate_limit_event` with the status `rejected` pauses an account; words in the agent's answer, such as "rate limit reached", never do. The pause lasts until the reset the event names, an hour when it names none, and 8 days at most. A machine reports usage for its own account only, the one `.runline/fleet.yaml` gives it: a sample that names another account is dropped and the coordinator says so, and the machine is drained, as below. `runline work ctl unpause --account main` clears the pause of an account: its machines take work again until its next limit. The standard output and error are the attempt's log, kept on the coordinator 30 days. Every line of the log, every finding of a review and the output of red tests is redacted on the machine before it enters a report; the attempt's files there are in mode 600.
 
 ## The report
 
 `runline work report [--root <folder>] [--since <time>] [--until <time>] [--json]` reads the state of a run and prints, for the run or the window: tasks merged per hour; time from ready to merged (median, 90th percentile); time from merged to each stage; the share of slot time idle per machine; attempts failed by cause; agent usage per account; and where the time of the items went, cause by cause, with the largest limiter named. An item waiting for the order of its plan waits for whatever its predecessors waited for, so when that order is the largest wait the report also names the largest wait besides it. `runline work report --compare <state A> <state B>` prints two runs side by side. When they ran the same slots on the same machines and differ by more than a tenth, it says they are not repeatable and gives both numbers.
 
-An item is ready when the coordinator first sees its task open, and merged when its merge commit is pushed. Every piece of that time goes to one cause, so the causes of an item add up to its time:
+An item is ready when the coordinator first sees its task open, and merged when its merge commit is pushed. Every time in the report is read on one clock, the coordinator's: an attempt starts when it is ordered and ends when the coordinator reads its end, never at the time a machine says. Ready to merged counts merged items only; items that stopped or did not finish are listed beside it with their time so far, and the report says when there are any. Every piece of that time goes to one cause, so the causes of an item add up to its time:
 
 | Cause | The item was |
 | --- | --- |
-| agents at work, reviewing, fixing | an attempt of it was running, from its order to its end |
-| waiting for the next tick | done or failed on its machine, and the coordinator had not read it yet |
+| agents at work, reviewing, fixing | an attempt of it was running, from its order to when the coordinator read its end |
+| waiting for the next tick | its attempt's end was read, and the coordinator had not decided its next step yet |
 | no free slot | ready, and every slot was taken |
 | no machine could take it | ready, slots were free, and no machine could take work: lost, drained, away or saturated |
 | usage pacing | ready, and the pace of the account withheld the slots that were free |

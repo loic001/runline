@@ -71,7 +71,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
 
   const save = (rec, report = rec.report) => {
     const { state } = paths(rec.id);
-    writeFileSync(`${state}.tmp`, JSON.stringify({ id: rec.id, report, forgotten: rec.forgotten, logAcked: rec.logAt }));
+    writeFileSync(`${state}.tmp`, JSON.stringify({ id: rec.id, report, forgotten: rec.forgotten, logAcked: rec.logAt }), { mode: 0o600 });
     renameSync(`${state}.tmp`, state);
   };
 
@@ -103,7 +103,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
   const note = (rec, text) => {
     const clean = redact(text);
     rec.logText += clean;
-    appendFileSync(paths(rec.id).log, clean);
+    appendFileSync(paths(rec.id).log, clean, { mode: 0o600 });
   };
   /** Whole lines go to the log redacted; `onLine` reads each stdout line before. */
   const lines = (rec, stream, onLine = () => {}) => {
@@ -178,8 +178,9 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
   /** Runs one program with stdin closed, until it ends or the deadline or a stop; never throws. */
   async function runProgram(rec, args, { cwd, env: programEnv, deadline, onLine = () => {}, keep = false }) {
     let output = '';
+    // what is kept goes into the report, which leaves the machine: redacted as the log is
     const kept = (line) => {
-      if (keep) output = `${output}${line}\n`.slice(-KEEP_OUTPUT);
+      if (keep) output = `${output}${redact(line)}\n`.slice(-KEEP_OUTPUT);
     };
     let child;
     const { group } = paths(rec.id);
@@ -238,7 +239,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     const polling = spec.branch ? pollPushes(rec) : null;
     const said = [];
     const heard = (line) => {
-      if (spec.kind === 'review') said.push(line);
+      if (spec.kind === 'review') said.push(redact(line)); // findings leave the machine in the report
       const sample = readStreamLine(line, { attempt: spec.id, at: clock.now() });
       if (!sample) return;
       samples.push({ ...sample, account: sample.account ?? spec.account });

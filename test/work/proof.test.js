@@ -147,6 +147,13 @@ test('on a recorded run of the real coordinator, every item merged adds up, and 
   assert.ok(r.notes.some((n) => /agents took/.test(n)), 'the report says the agents took almost no time, so the number measures the loop');
 });
 
+test('a refused merge and a wrong end are counted among the causes of failed attempts', () => {
+  const end = RUN.attempts.find((a) => a.life.state === 'reviewed');
+  const failedAs = (n, reason) => ({ ...end, id: end.id.replace(/a\d+$/, `a9${n}`), kind: 'work', life: { state: 'failed', endedAt: end.life.endedAt, reason } });
+  const r = reportOf({ ...RUN, attempts: [...RUN.attempts, failedAs(1, { kind: 'refused-merge', output: 'not-ticked' }), failedAs(2, { kind: 'wrong-end', of: 'work' })] });
+  assert.deepEqual(r.failed.map((f) => f.cause).sort(), ['red-merge', 'refused-merge', 'wrong-end']);
+});
+
 // ---------------------------------------------------------------- the command
 
 function stateFrom(record) {
@@ -213,4 +220,25 @@ test('when the order of the plan is the largest wait, the report also names the 
   assert.deepEqual([r.limiter.cause, r.besideOrder.cause, r.besideOrder.ms], ['order', 'slots', 300 * S]);
   assert.match(reportLines(r).join('\n'), /largest limiter: order after another task, 6.7 min, 47% of the time from ready to merged; besides the order of the plan: no free slot, 5.0 min, 35%/);
   assert.equal(reportOf(HAND).besideOrder, null, 'said only when order is the largest');
+});
+
+test('agent time is read on one clock, the coordinator\'s: a machine whose clock is an hour behind changes nothing', () => {
+  const behind = { ...HAND, attempts: HAND.attempts.map((a) => (a.id === `${A11}/a1` ? { ...a, life: { ...a.life, endedAt: a.life.endedAt - 3_600_000 }, endSeenAt: T0 + 60 * S } : a)) };
+  const a11 = reportOf(behind).items.find((i) => i.item === A11);
+  assert.equal(a11.causes.work, 60 * S, 'from its order to when the coordinator read its end');
+  assert.equal(reportOf(behind).idle[0].busyMs, reportOf(HAND).idle[0].busyMs + 10 * S, 'the slot is busy until the coordinator read the end');
+});
+
+test('items that stopped or did not finish are shown beside the merged ones, with their time so far, and the report says they exist', () => {
+  const C11 = 'atlas/gamma/1.1';
+  const C12 = 'atlas/gamma/1.2';
+  const more = { ...HAND, events: [...HAND.events, ev(10, C11, 'running', 'work', `${C11}/a1`), ev(100, C11, 'stopped', '3 failures'), ev(200, C12, 'ready', 'slots')].sort((a, b) => a.at - b.at).map((e, i) => ({ ...e, seq: i + 1 })) };
+  const r = reportOf(more);
+  assert.deepEqual(r.readyToMerged, { count: 3, median: 165 * S, p90: 240 * S }, 'merged items only, as before');
+  assert.deepEqual(r.open, [{ item: C11, state: 'stopped', readyAt: T0 + 10 * S, soFar: 230 * S }, { item: C12, state: 'unfinished', readyAt: T0 + 200 * S, soFar: 40 * S }]);
+  const lines = reportLines(r);
+  assert.ok(lines.includes('not merged: 1 stopped and 1 unfinished item, left out of ready to merged; their time so far:'), lines.join('\n'));
+  assert.ok(lines.includes(`  ${C11}  stopped  3.8 min`), lines.join('\n'));
+  assert.ok(r.notes.some((n) => /^ready to merged counts merged items only: 2 items stopped or not finished/.test(n)), r.notes.join('\n'));
+  assert.deepEqual(reportOf(HAND).open, []);
 });

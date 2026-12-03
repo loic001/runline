@@ -109,11 +109,11 @@ test('way back fails too: the stage is broken, nothing else is deployed to it, n
   // C merged after it broke: development takes nothing, staging gets nothing through it; production still takes what staging passed
   assert.deepEqual(kinds(releaseActions(v)), [['start', 'production', A]]);
   assert.deepEqual(status(v, 'development'), { stage: 'development', live: null, passed: A, state: 'broken', why: 'the way back failed' });
-  // a person named for it acts: an approval of a commit after it broke starts that commit again
-  const acted = view({ stageRuns: broken, merges: merged(A, B, C), approvals: [approval('development', C, 'approve', 'sam', 41)] });
-  assert.deepEqual(releaseActions(acted)[0], { kind: 'start', stage: 'development', commit: C, waitsApproval: false });
-  const before = view({ stageRuns: broken, merges: merged(A, B, C), approvals: [approval('development', C, 'approve', 'sam', 39)] });
-  assert.deepEqual(kinds(releaseActions(before)), [['start', 'production', A]], 'an approval older than the break is not a person acting on it');
+  // a person named for it acts: a repair with a commit after it broke starts that commit again
+  const acted = view({ stageRuns: broken, merges: merged(A, B, C), approvals: [approval('development', C, 'repair', 'sam', 41)] });
+  assert.deepEqual(releaseActions(acted)[0], { kind: 'start', stage: 'development', commit: C, waitsApproval: false, repair: { by: 'sam' } });
+  const before = view({ stageRuns: broken, merges: merged(A, B, C), approvals: [approval('development', C, 'repair', 'sam', 39)] });
+  assert.deepEqual(kinds(releaseActions(before)), [['start', 'production', A]], 'a repair older than the break is not a person acting on it');
 });
 
 test('a failed first deployment has no way back: nothing passed there before', () => {
@@ -151,7 +151,7 @@ test('a person the stage names approves one commit: one approval effect, for tha
   const refused = RELEASE_VERBS.refuse.decide(ask('refuse', A), CTL_VIEW(waitingA));
   assert.equal(refused.effects[0].approval.verdict, 'refuse');
   const session = RELEASE_VERBS.approve.decide(ask('approve', A, { kind: 'session', name: 'maya' }), CTL_VIEW(waitingA));
-  assert.equal(session.ok, true, 'a session names its person: a known limit until 5.5');
+  assert.match(session.rule, /^a session is not a named person/, 'a session never stands for an approver, whatever its user name');
 });
 
 test('an agent, a person the stage does not name, and another commit are refused with the rule', () => {
@@ -170,12 +170,9 @@ test('an agent, a person the stage does not name, and another commit are refused
   assert.match(rule(ask('approve', A, undefined, 'staging')), /^staging asks no approval/);
 });
 
-test('a commit that already ran in the stage is not approved again; a broken stage is approved by its people', () => {
+test('a commit that already ran in the stage is not approved again', () => {
   const done = runs(['development', A, passed()], ['staging', A, passed(20)], ['production', A, passed(30)]);
   assert.match(RELEASE_VERBS.approve.decide(ask('approve', A), CTL_VIEW(done)).rule, /^production offers nothing now; aaaaaaaaaaaa is not one to approve: production already ran it/);
-  const broken = runs(['development', A, passed()], ['development', B, { state: 'broken', at: 40, why: 'the way back failed' }]);
-  const acted = RELEASE_VERBS.approve.decide(ask('approve', A, { kind: 'person', name: 'sam' }, 'development'), CTL_VIEW(broken));
-  assert.equal(acted.ok, true, acted.rule);
 });
 
 // Where is my task (task 5b.5): the furthest stage whose live commit holds the item, and since when.
@@ -208,4 +205,39 @@ test('approve takes the offered commit, or a passed one newer than what is live;
   const E = SHA('e');
   const older = runs(['staging', E, passed(5)], ['staging', A, passed(10)], ['staging', C, passed(40)], ['production', A, passed(20)]);
   assert.match(RELEASE_VERBS.approve.decide(ask('approve', E), CTL_VIEW(older)).rule, /^production offers cccccccccccc; eeeeeeeeeeee is not one to approve: it is older than aaaaaaaaaaaa, live in production/);
+});
+
+test('repair: who may repair a broken stage, with which commit; approve is not the way out of a broken stage', () => {
+  const broken = runs(['development', A, passed()], ['staging', A, passed(20)], ['staging', B, { state: 'broken', at: 40, why: 'the way back failed' }]);
+  const repair = (caller, stage, more = {}, commit = A) => RELEASE_VERBS.repair.decide(ask('repair', commit, caller, stage), deepFreeze({ ...CTL_VIEW(broken), ...more }));
+  const person = (name) => ({ kind: 'person', name });
+  // staging names no approver: any person of people may
+  const done = repair(person('sam'), 'staging');
+  assert.equal(done.ok, true, done.rule);
+  assert.deepEqual(done.effects, [{ kind: 'approval', approval: { project: 'harbour', stage: 'staging', commit: A, verdict: 'repair', by: 'sam', at: 500, request: 7 } }]);
+  assert.match(done.result, /^sam repairs staging with aaaaaaaaaaaa/);
+  // a project with no people: the owner the fleet file names, and nobody else
+  const nobody = { projects: [{ project: 'harbour', people: [], stages: STAGES, forbids: [] }] };
+  assert.equal(repair(person('ada'), 'staging', { ...nobody, owner: 'ada' }).ok, true);
+  assert.match(repair(person('sam'), 'staging', { ...nobody, owner: 'ada' }).rule, /^sam may not repair staging: ada may/);
+  assert.match(repair(person('sam'), 'staging', { ...nobody, owner: null }).rule, /nobody may: name an owner in \.runline\/fleet\.yaml/);
+  // a stage that names approvers: only them
+  const prodBroken = runs(['development', A, passed()], ['staging', A, passed(20)], ['production', A, passed(30)], ['production', B, { state: 'broken', at: 40, why: 'the way back failed' }]);
+  const inProd = (name) => RELEASE_VERBS.repair.decide(ask('repair', A, person(name), 'production'), CTL_VIEW(prodBroken));
+  assert.equal(inProd('maya').ok, true);
+  assert.match(inProd('sam').rule, /^sam may not repair production: maya may/);
+  // only a broken stage, only a commit the stage before passed, never an attempt
+  assert.match(RELEASE_VERBS.repair.decide(ask('repair', A, person('maya'), 'production'), CTL_VIEW(waitingA)).rule, /^production is not broken: repair is for a broken stage/);
+  assert.match(repair(person('sam'), 'staging', {}, C).rule, /^development never passed cccccccccccc/);
+  assert.match(repair({ kind: 'attempt', attempt: 'harbour/billing/1.1/a1' }, 'staging').rule, /^an attempt never/);
+  // approve on a broken stage points at repair
+  assert.match(RELEASE_VERBS.approve.decide(ask('approve', A, person('sam'), 'staging'), CTL_VIEW(broken)).rule, /^staging is broken: runline work ctl repair/);
+});
+
+test('a repair starts its commit without waiting for approval, as a repair; an approval does not', () => {
+  const broken = runs(['development', A, passed()], ['development', B, { state: 'broken', at: 40, why: 'the way back failed' }]);
+  const repaired = view({ stageRuns: broken, merges: merged(A, B, C), approvals: [approval('development', A, 'repair', 'sam', 41)] });
+  assert.deepEqual(releaseActions(repaired)[0], { kind: 'start', stage: 'development', commit: A, waitsApproval: false, repair: { by: 'sam' } });
+  const approved = view({ stageRuns: broken, merges: merged(A, B, C), approvals: [approval('development', A, 'approve', 'sam', 41)] });
+  assert.ok(!releaseActions(approved).some((a) => a.stage === 'development'), 'an approval is not a repair');
 });

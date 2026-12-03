@@ -95,3 +95,12 @@ test('rules named by the work file but absent from the integration branch refuse
   assert.equal(snap.work, null);
   assert.match(snap.problems[0].message, /rules\.md/);
 });
+
+test('a rules file larger than an order carries is refused at reading, with the size said: a machine would refuse every order', async () => {
+  const r = repo({ '.runline/rules.md': `${'r'.repeat(66_000)}\n` });
+  const snap = await readProject(r.folder);
+  assert.equal(snap.work, null);
+  assert.deepEqual([snap.problems[0].key, snap.problems[0].message], ['agents.rules', '.runline/rules.md holds 66001 characters, 65536 at most: an order carries the rules to the machine, and a machine refuses a larger one']);
+  const fits = await readProject(repo({ '.runline/rules.md': 'r'.repeat(65_536) }).folder);
+  assert.equal(fits.rules.length, 65_536);
+});

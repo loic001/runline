@@ -37,6 +37,15 @@ test('an attempt report that breaks its shape refuses the report', () => {
   assert.match(parseOrders(encode(review), 'beta').why, /a review has no branch/);
 });
 
+test('both failures the coordinator writes, a refused merge and a wrong end, are known kinds with their shapes', () => {
+  const one = (reason) => parseReport(encode({ ...REPORT, attempts: [{ id: 'atlas/billing/2.2/a1', state: 'failed', endedAt: 1, reason }] }), 'beta');
+  assert.equal(one({ kind: 'refused-merge', output: 'not-ticked' }).ok, true);
+  assert.equal(one({ kind: 'wrong-end', of: 'work' }).ok, true);
+  assert.equal(one({ kind: 'refused-merge' }).ok, false, 'a refusal without its rules');
+  assert.equal(one({ kind: 'wrong-end' }).ok, false, 'a wrong end without the kind it did not fit');
+  assert.equal(one({ kind: 'wrong-end', of: 'nap' }).ok, false, 'a wrong end of no known kind');
+});
+
 test('what the parser gives is frozen, and says why a machine takes nothing now', () => {
   const { report } = parseReport(encode({ ...REPORT, away: 'on battery' }), 'beta');
   assert.equal(report.away, 'on battery');

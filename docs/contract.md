@@ -104,7 +104,7 @@ The page filters every list by `project` (`src/web/model/projects.js`); an attem
 
 ## status.json
 
-What `runline work coordinator` writes for the page, schema 1, at `.runline/status.json` beside its state (`<root>/.runline/state.db`). It is written at the first tick and then every 15 seconds, to a temporary file renamed into place, so a reader always reads a whole file. It holds no secret and is readable by the person (mode 644). The value is `statusOf` of `src/work/core/status.js`, pure; `test/work/status.test.js` checks that every field below is written and that nothing else is. A file older than 60 seconds (`STATUS_STALE_MS`) means the coordinator is not answering.
+What `runline work coordinator` writes for the page, schema 1, at `.runline/status.json` beside its state (`<root>/.runline/state.db`). It is written at the first tick and then every 15 seconds, to a temporary file renamed into place, so a reader always reads a whole file. It holds words machines and agents wrote, redacted where they leave a machine, and is written in mode 600: the page reads it when it runs as the coordinator's user. The value is `statusOf` of `src/work/core/status.js`, pure; `test/work/status.test.js` checks that every field below is written and that nothing else is. A file older than 60 seconds (`STATUS_STALE_MS`) means the coordinator is not answering.
 
 | Field | What it holds |
 | --- | --- |

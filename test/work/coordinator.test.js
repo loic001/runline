@@ -18,7 +18,10 @@ import { ORDERS } from './fakes/messages.js';
 import { takeLock } from '../../src/work/lock.js';
 import { readFleet } from '../../src/hosts/config.js';
 import { LEASE_MS } from '../../src/work/core/types.js';
+import { UNACKNOWLEDGED_SYNCS } from '../../src/work/core/placement.js';
 import { highestPresent, numberedName, reserve } from '../../src/work/core/numbers.js';
+import { pace } from '../../src/work/core/usage.js';
+import { applyRequests, submit } from '../../src/work/ctl.js';
 
 const slots = (by) => ({ ...FLEET, machines: FLEET.machines.map((m) => ({ ...m, slots: by[m.name] ?? 0 })) });
 const TWO_CHANGES = () => {
@@ -149,15 +152,21 @@ test('a machine drained by a person finishes its attempts and takes nothing new'
   assert.deepEqual(ordersOf(fleet.state, 'beta').drain, { why: 'maintenance' });
 });
 
-test('a machine whose attempts report another account than its own is drained with the reason', async () => {
-  const fleet = fleetOf({ fleet: slots({ beta: 1 }) });
+test('a machine whose attempts report another account than its own is drained with the reason; that usage is dropped and said', async () => {
+  const said = [];
+  const fleet = fleetOf({ fleet: slots({ beta: 1 }), say: (line) => said.push(line) });
   await rounds(fleet, 2);
-  fleet.machines.beta.runner.usage = () => [{ attempt: 'atlas/billing/1.1/a1', account: 'spare', at: 10, tokens: null, costUsd: 0.1, window: null, limit: null }];
+  fleet.machines.beta.runner.usage = () => [
+    { attempt: 'atlas/billing/1.1/a1', account: 'spare', at: 10, tokens: null, costUsd: 0.1, window: null, limit: { resetAt: 9999999999000 } },
+    { attempt: 'atlas/billing/1.1/a1', account: 'main', at: 11, tokens: null, costUsd: 0.2, window: null, limit: null },
+    { attempt: 'atlas/billing/1.1/a1', account: null, at: 12, tokens: null, costUsd: 0.3, window: null, limit: null },
+  ];
   await fleet.round();
   assert.match(fleet.state.get('machines', 'beta').drained.why, /account spare/);
-  assert.equal(fleet.state.list('usage').length, 1);
+  assert.deepEqual(fleet.state.list('usage').map((u) => [u.account, u.costUsd]), [['main', 0.2], [null, 0.3]], 'only the machine\'s own account is kept');
+  assert.deepEqual(said, ['beta reported 1 usage sample for the account spare, not its own main: dropped']);
   await fleet.round();
-  assert.equal(fleet.state.list('usage').length, 1, 'a sample sent again is kept once');
+  assert.equal(fleet.state.list('usage').length, 2, 'a sample sent again is kept once');
 });
 
 test('a crash at any write of a tick converges, on the next tick, to the state one clean tick gives', async () => {
@@ -412,4 +421,43 @@ test('a ready item held back by its account pace is recorded as waiting for usag
   const fleet = fleetOf({ project: TWO_CHANGES, fleet: slots({ beta: 2 }), parts: { pace: () => ({ kind: 'half', percent: 85, window: 'week' }) } });
   await fleet.round();
   assert.deepEqual(fleet.state.list('events').filter((e) => e.state === 'ready').map((e) => [e.item, e.cause]), [['atlas/search/1.1', 'usage']]);
+});
+
+test('ctl unpause clears the usage pause of an account: its machines take work again, and a later limit pauses again', async () => {
+  const fleet = fleetOf({ fleet: slots({ beta: 1 }), parts: { pace, applyRequests } });
+  await rounds(fleet, 2);
+  const limit = (at) => [{ attempt: 'atlas/billing/1.1/a1', account: 'main', at, tokens: null, costUsd: null, window: null, limit: { resetAt: at + 3_600_000 } }];
+  fleet.machines.beta.runner.usage = () => limit(fleet.clock.now());
+  await rounds(fleet, 3);
+  const liveOnBeta = () => fleet.state.list('attempts', (a) => a.machine === 'beta' && ['ordered', 'running'].includes(a.life.state));
+  assert.equal(liveOnBeta().length, 0, 'paused: nothing runs on beta');
+  submit(fleet.state, { caller: { kind: 'person', name: 'maya' }, verb: 'unpause', args: { account: 'main' } }, fleet.clock.now());
+  fleet.machines.beta.runner.usage = () => [];
+  await rounds(fleet, 3);
+  assert.equal(fleet.state.list('requests').at(-1).life.result, 'the usage pause of main is cleared: its machines take work until the next limit');
+  assert.equal(liveOnBeta().length, 1, 'beta takes work again');
+});
+
+test('an ordered attempt its machine never acknowledges is requeued after a few syncs, with no failure', async () => {
+  // orders the machine refuses whole: rules larger than an order carries
+  const big = () => ({ ...snapshotOf(), rules: 'r'.repeat(70_000) });
+  const fleet = fleetOf({ project: big, fleet: slots({ beta: 1 }) });
+  await rounds(fleet, 2);
+  const a1 = 'atlas/billing/1.1/a1';
+  assert.equal(lifeOf(fleet.state, a1), 'ordered');
+  await rounds(fleet, UNACKNOWLEDGED_SYNCS + 1);
+  assert.deepEqual(attempt(fleet.state, a1).life.state, 'requeued');
+  assert.equal(attempt(fleet.state, a1).life.why, 'lost');
+  assert.ok(!fleet.state.list('attempts').some((a) => a.life.state === 'failed'), 'no failure counted');
+});
+
+test('the coordinator reads the end of an attempt on its own clock, whatever time the machine says', async () => {
+  const fleet = fleetOf({ fleet: slots({ beta: 1 }) });
+  await rounds(fleet, 2);
+  fleet.machines.beta.runner.finish('atlas/billing/1.1/a1', { state: 'done', endedAt: 7, head: SHA('b') });
+  await rounds(fleet, 2);
+  const row = attempt(fleet.state, 'atlas/billing/1.1/a1');
+  assert.equal(row.life.endedAt, 7, 'what the machine said is kept');
+  const applied = fleet.state.list('inbox').find((r) => r.line.includes('"state":"done"'));
+  assert.equal(row.endSeenAt, applied.at);
 });

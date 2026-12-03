@@ -40,7 +40,8 @@ export function describeWork(work, defaults, file) {
   const open = !guard.protect.some((path) => sameFolder(path) === '.runline') && '.runline/ is not protected, an agent can change this file and the rules it is given';
   const guarded = [
     guard.removeEnv.length && `removes ${guard.removeEnv.join(', ')} from the environment of agents`,
-    guard.blockHosts.length && `blocks ${guard.blockHosts.join(', ')}`,
+    // read and not enforced yet (docs/work.md, Not built yet): say so, never "blocks"
+    guard.blockHosts.length && `names ${guard.blockHosts.join(', ')} to block: not enforced yet, agents can reach ${guard.blockHosts.length === 1 ? 'it' : 'them'}`,
     guard.forbid.length && `refuses in ctl: ${guard.forbid.join(', ')}`,
     guard.protect.length ? `protects ${guard.protect.join(', ')}` : `protects nothing: ${open}`,
     guard.protect.length && open,
@@ -68,6 +69,7 @@ export function describeFleet(fleet, defaults, file) {
   return clean([
     `${file}: read. ${many(fleet.machines.length, 'machine')}; ${fleet.coordinator ? `the coordinator is ${fleet.coordinator}` : 'no coordinator'}.`,
     ...(accounts.length ? row('accounts', [accounts.join(', ')]) : []),
+    ...(fleet.owner ? row('owner', [`${fleet.owner} repairs a broken stage of a project that names no people`]) : []),
     ...fleet.machines.flatMap((machine) => {
       const { load, freeMemory, freeDisk } = machine.limits;
       const limits = [load !== null && `above a load of ${load}`, freeMemory && `under ${freeMemory.written} of memory free`, freeDisk && `under ${freeDisk.written} of the disk free`].filter(Boolean);

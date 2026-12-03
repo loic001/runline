@@ -220,7 +220,8 @@ test('characters that are not seen, or that turn the text around, are refused in
       [readFleet(`version: 1\nmachines: { "al${char}pha": { local: true } }\n`), 'machines.(a key)'],
     ]) assert.deepEqual(got.problems.map((p) => [p.key, p.message]), [[key, UNSEEN]], `${char} in ${key}`);
   }
-  assert.deepEqual(withTests('people: ["\\ud83d\\ude00 Ada"]\n').problems, [], 'two halves that make one character are a character');
+  // people take one shape, the --as of a key: a free text field of the work file, then
+  assert.deepEqual(withTests('guard: { forbid: ["retry \\ud83d\\ude00 Ada"] }\n').problems, [], 'two halves that make one character are a character');
 });
 
 test('a space that is not a plain space at the edge of a value or of a key is refused, in quotes too', () => {
@@ -230,7 +231,7 @@ test('a space that is not a plain space at the edge of a value or of a key is re
     assert.deepEqual(work(`tests: { full: "npm test${char}" }\n`).problems.map((p) => [p.key, p.message]), [['tests.full', EDGE]], char);
     assert.deepEqual(withTests(`numbered: { "${char}a": { folder: a, name: NN } }\n`).problems.map((p) => [p.key, p.message]), [['numbered.(a key)', EDGE]], char);
     assert.deepEqual(readFleet(`version: 1\ncoordinator: "alpha${char}"\nmachines: { alpha: { local: true } }\n`).problems.map((p) => [p.key, p.message]), [['coordinator', EDGE]], char);
-    assert.deepEqual(withTests(`people: ["Ada${char}Lovelace"]\n`).problems, [], 'inside a name it is a character of the name');
+    assert.deepEqual(withTests(`guard: { forbid: ["retry Ada${char}Lovelace"] }\n`).problems, [], 'inside words it is a character of the words');
   }
 });
 

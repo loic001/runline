@@ -36,7 +36,8 @@ const NO_ACCOUNT = { kind: 'none', percent: 100, window: 'no account', resetAt: 
  *   projects: { project: string, stages: import('./types.js').Stage[], queue: import('./types.js').Queue }[],
  *   items: Record<string, { state: string, cause: string | null, machine?: string | null, attempt?: string | null }>,
  *   merges: import('./types.js').Merge[], stageRuns: import('./types.js').StageRun[], usage: (import('./types.js').UsageSample & { machine: string })[],
- * }} rows  `items`: the derived state of each item at the last tick (the meta row `items`)
+ *   cleared?: Record<string, number>,
+ * }} rows  `cleared`: when a person last cleared the usage pause of each account;  `items`: the derived state of each item at the last tick (the meta row `items`)
  * @returns {WorkStatus}
  */
 export function statusOf(rows) {
@@ -44,7 +45,7 @@ export function statusOf(rows) {
   const declared = new Map(fleet.machines.map((m) => [m.name, m.account ?? null]));
   const paces = new Map(Object.entries(fleet.accounts ?? {}).map(([label, account]) => [label, pace({
     samples: usage.filter((u) => u.account === label || (u.account === null && declared.get(u.machine) === label)),
-    account: { label, kind: account.kind, monthlyCapUsd: account.monthlyCap ?? null }, now,
+    account: { label, kind: account.kind, monthlyCapUsd: account.monthlyCap ?? null }, now, clearedAt: rows.cleared?.[label] ?? null,
   })]));
   const live = attempts.filter(isLive);
 

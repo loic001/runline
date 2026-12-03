@@ -21,6 +21,10 @@
       "$ref": "#/$defs/name",
       "description": "The machine that runs the deploy and check commands of the stages of each project, one of machines. Without it, the coordinator."
     },
+    "owner": {
+      "$ref": "#/$defs/person",
+      "description": "The person who may repair a broken stage of a project whose work.yaml names no people (runline work ctl repair). Without it, nobody may there."
+    },
     "accounts": {
       "description": "The accounts of the agents, as labels. Logins stay on each machine.",
       "type": "object",
@@ -390,6 +394,15 @@
           }
         }
       ]
+    },
+    "person": {
+      "description": "A name as the key of a person carries it (--as): a letter a to z, then letters, digits, dots, dashes or underscores, 32 at most.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,31}$"
     }
   }
 }

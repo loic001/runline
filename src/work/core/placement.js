@@ -127,6 +127,13 @@ export function leaseOf(machine, attempt, startedAt) {
 const age = (attempt) => attempt.life.startedAt ?? attempt.orderedAt ?? 0;
 
 /**
+ * How many reports of its machine may leave an ordered attempt unnamed before it is requeued
+ * (`lost`, no failure): the machine refused its orders, or never took them. One report may cross
+ * the orders on the way, so a few, not one.
+ */
+export const UNACKNOWLEDGED_SYNCS = 3;
+
+/**
  * What to do at one tick. Ready runs in queue order go to the machine with the most headroom
  * (byRoom); two runs whose folders overlap never start in the same tick. A lost lease stops
  * every attempt of its machine (`lost`), a paused account every attempt of its machines
@@ -189,6 +196,7 @@ function machineRooms({ now, startedAt, machines, live }) {
       rooms.push({ name: row.name, busy: true, room: 0, running: 0, slots });
       continue;
     }
+    for (const attempt of mine) if (attempt.life.state === 'ordered' && (attempt.unnamed ?? 0) >= UNACKNOWLEDGED_SYNCS) stop(attempt, 'lost');
     if (pace.kind === 'paused') for (const attempt of mine) stop(attempt, 'usage');
     else if (ramFree(row.metrics) !== null && row.metrics.ram.available < memoryFloor(row.metrics, limits)) {
       const keep = (row.running ?? mine.length) - 1;

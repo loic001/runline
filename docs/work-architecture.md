@@ -21,7 +21,7 @@ Every shape below is a typedef in `src/work/core/types.js`. A shape with several
 | `Report` | one line from a machine: metrics, `away`, attempt reports, usage, log chunks | `inbox` as received | machine (B), runner (C) |
 | `Orders` | one line to a machine: the whole set it must run, stops with their reason, acks, drain | `orders`, the last per machine | B |
 | `MachineRow` | what the coordinator keeps of a machine: last sync, metrics, account seen, drain, measured cost of an attempt | `machines` | B |
-| `UsageSample` | what an attempt's stream said of tokens, cost, window and limit | `usage` | C reads, B stores |
+| `UsageSample` | what an attempt's stream said of tokens, cost, window and limit; a limit comes only from `rate_limit_event`, and `pace` holds it 8 days at most (`MAX_PAUSE_MS`) and not before a person's `unpause` | `usage` | C reads, B stores |
 | `Pace` | the room of an account: `free`, `half`, `none`, `paused`, `unread` | no, derived | C |
 | `Placement` | a decision of one tick: `start`, `stop` (a drain is written on the machine row) | no | B |
 | `Merge` | one merge of one item: `merging`, `merged`, `red`, `refused` | `merges` | D |
@@ -73,7 +73,7 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 3. A first `review` with findings: one `fix` attempt from the reviewed head, then a second `review`.
 4. A second review with findings: a failure, `findings-after-fix`.
 5. A clean review: `merge`.
-6. As many failures as `agents.attempts` since the last retry: `stopped`. A requeue counts no failure.
+6. As many failures as `agents.attempts` since the last retry: `stopped`. A requeue counts no failure. An end that does not fit the kind (a `work` or `fix` reported `reviewed`, a `review` reported `done`) counts one, `wrong-end`.
 
 ### The life of an attempt
 
@@ -82,7 +82,7 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 | From | To | Event | Part |
 | --- | --- | --- | --- |
 | `ordered` | `running` | the machine reports that the attempt started | B, sync |
-| `ordered` | `requeued` | the machine was lost or drained before it started | B, placement |
+| `ordered` | `requeued` | the machine was lost or drained before it started, or `UNACKNOWLEDGED_SYNCS` (3) of its reports did not name it: it refused its orders or never took them | B, placement |
 | `running` | `done` | the machine reports that the proof held, for `work` and `fix` | B, sync |
 | `running` | `reviewed` | the machine reports the end of a review, with its findings | B, sync |
 | `running` | `failed` | the machine reports a failure with its `FailReason` | B, sync |
@@ -107,10 +107,14 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 | `checking` | `soaking` or `passed` | the check passed, with or without a soak time |
 | `checking` | `failed` | the check failed |
 | `soaking` | `passed` or `failed` | the soak time passed with every check green, or a check failed |
-| `failed` | `rolling-back` | always, toward the last passed commit |
+| `failed` | `rolling-back` | toward the last passed commit |
+| `failed` | `broken` | nothing passed the stage before: no way back is run |
 | `rolling-back` | `rolled-back` or `broken` | the way back and its check passed, or the way back failed |
+| (new) | `deploying`, as a repair | a person repairs a broken stage with `ctl repair`: the run holds `repair: { by }` and may move `env/<stage>` back under a lease on its head |
 
-A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` after a failure until a later commit passes, `broken` until a person acts.
+A move above follows only what the project's commands did. A phase that could not run (git or the remote failed, a command could not be started) is no move: the run keeps its phase, holds `retry: { why, tries, next, deployed }`, and the runner starts the phase again at `next`, 5 seconds after the first try and twice as long each time up to 5 minutes. `stageStatus` gives its `waiting` reason.
+
+A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` after a failure until a later commit passes, `broken` until a person repairs it. `repair` (E, in `RELEASE_VERBS`) is allowed to the stage's approvers, else to the project's `people`, else to the fleet's `owner`; it writes an `Approval` with the verdict `repair`.
 
 ## Modules
 
@@ -149,7 +153,7 @@ A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` aft
 The coordinator runs one tick every few seconds. Each step reads what is there and writes only the difference, so a tick that runs twice, or after a crash at any point, ends in the same state.
 
 1. Read `fleet.yaml` and each project with `readProject` (A). A refused work file stops that project only.
-2. Apply the `inbox` rows after the last applied `seq` (B): machine rows, attempt moves, usage, log chunks (`storeLogs`, C). The last applied `seq` is in `meta`, written in the same transaction.
+2. Apply the `inbox` rows after the last applied `seq` (B): machine rows, attempt moves, usage, log chunks (`storeLogs`, C). A usage sample that names another account than the one fleet.yaml gives its machine is dropped and said; the account it named still drains the machine (`wrongAccounts`). The last applied `seq` is in `meta`, written in the same transaction.
 3. Apply the pending `requests` in `seq` order (`applyRequests`, D). Each effect and the request's `life` are written in one transaction.
 4. Decide, with pure calls only: `buildQueue` (A), `nextRun` for each item (C), `reserve` (A), `pace` and `wrongAccounts` (C), `place` (B).
 5. Write the new attempts, the `orders` row of each machine, and an `events` row for each item whose derived state changed. The merger of each project (D) and the stage runner of each project (E) take one `step(now)`.
@@ -201,7 +205,7 @@ The state is one SQLite file on the coordinator, behind `src/work/state.js`, in 
 
 | Table | Key or order | Holds | Writer |
 | --- | --- | --- | --- |
-| `meta` | `name` | coordinator start time, the last applied `inbox` seq, pauses, schema version | B, D |
+| `meta` | `name` | coordinator start time, the last applied `inbox` seq, pauses, when a person last cleared each account's usage pause (`usage-cleared`), schema version | B, D |
 | `machines` | `name` | `MachineRow` | B |
 | `attempts` | `id` | `Attempt` | B, and D for `done` to `failed` |
 | `controls` | `item` | `Control`, the last per item | D |
@@ -214,7 +218,7 @@ The state is one SQLite file on the coordinator, behind `src/work/state.js`, in 
 | `requests` | `seq` | `Request`, kept 90 days | ctl appends, D sets `life` |
 | `events` | `seq` | `{ at, item, state, cause, machine, attempt, stage }`: the record | B for items, E for stages |
 | `usage` | `seq` | `UsageSample` with its machine | B |
-| `logs` | `seq` | log chunks with their machine, kept 30 days | C |
+| `logs` | `seq` | log chunks with their machine, kept 30 days; only chunks of an attempt placed on the reporting machine are kept | C |
 
 The state is rebuildable. When the file is lost, `rebuild` (B) lists the attempt branches `run/<change>/<task>/a<n>` of each project. The first report of each machine then names the attempts it runs, and the coordinator adopts an attempt whose item is open and has no newer attempt. It tells the machine to stop any other attempt. Tasks come from `tasks.md` again. The merges come back from the merge commits of each integration branch, the numbers an item holds from the numbered files its newest attempt branch adds, and one run per stage from the commit its branch `env/<stage>` holds: that run's check runs again, nothing is deployed again, and a stage that names approvers asks them again for a commit not yet deployed there. Only the history is lost: events, usage, logs, the ctl log, approvals.
 
@@ -241,7 +245,7 @@ A person can overturn each of these. Each names the simplest choice that keeps c
 | The groups that `owners` lists for a change are independent of each other. The tasks of one group, and every task of a change `owners` does not name, keep their order. | The spec asks for groups "the project declares independent", and work.yaml has no key for it. Owned folders are what makes two groups safe together. |
 | `agents.command` is one line, split on spaces, with no shell. `{file}` becomes the instructions file and `{text}` its text. With neither, the runner adds the file last. The default is `claude -p {text} --output-format stream-json --verbose`. | One contract for the real agent and a scripted one. |
 | The instructions file begins with `project:`, `change:`, `task:`, `kind:`, `folders:` and `numbers:` lines, then a blank line. | A scripted agent reads its task without parsing prose. |
-| Ctl knows its caller from the forced command of a person's key (`--as maya`). `RUNLINE_ATTEMPT` in the environment always makes the caller an attempt, which never acts. | The request cannot name its own caller. |
+| Ctl knows its caller from the forced command of a person's key (`--as maya`), and reads the request from `SSH_ORIGINAL_COMMAND`, which cannot hold `--as`. `--as` outside a forced command, twice, or not of the shape of `people`, is refused. A session (no `--as`) never matches an approver. `RUNLINE_ATTEMPT` in the environment always makes the caller an attempt, which never acts. | The request cannot name its own caller. What runline cannot vouch for is in docs/work.md, "Who asks". |
 | E's `approve` and `refuse` sit in `RELEASE_VERBS`, which D's `VERBS` table spreads. | One table of verbs. D owns its use and E owns its two entries. |
 | The coordinator lock is a file made with `O_EXCL` that holds the machine, the pid and the start time. A lock whose pid is dead on this machine is stale. | The coordinator's machine is named in fleet.yaml, so a pid check is enough. |
 | Builders do not tick `tasks.md`, do not edit `docs/decisions.md`, and do not edit the contracts. | Adjacent lines of one file conflict at merge. The person who merges ticks and folds the decisions in. |
@@ -266,7 +270,7 @@ These are contradictions in the plan, or requirements that cannot be met as writ
 2. **Independent groups.** The groups `owners` lists for a change are the independent ones; no other key.
 3. **Release machine.** It is named in `.runline/fleet.yaml` as `release: <machine>`, by default the coordinator. `work.yaml` names no machine.
 4. **ctl and deployments (5.4).** A stage run is not an item. `retry`, `hold` and `drain` apply to items and machines only; a stage moves only by promotion, `approve` and `refuse`. Any other verb aimed at a stage is refused and logged.
-5. **`--as`.** A session running as the coordinator's own user can claim any name: known limit until 5.5 (own system user, state in mode 600) is set up on a real fleet. The proof says so.
+5. **`--as`.** Only the forced command of a person's key names a person; the request comes from `SSH_ORIGINAL_COMMAND`. A session never stands for a person. Anyone who runs as the coordinator's own user can still fake a forced command: known limit until 5.5 (own system user, state in mode 600) is set up on a real fleet. docs/work.md, "Who asks", says so.
 6. **Machine `root`.** The folder under which runline keeps one checkout per project on that machine: `<root>/<project>`.
 7. **Usage fields.** Provisional until 4.1.
 8. **Second review with findings.** One failure for the item; it is queued again and counts toward the three.

@@ -52,12 +52,18 @@ function quantiles(values) {
   return { count: n, median, p90: sorted[Math.ceil(0.9 * n) - 1] };
 }
 
+/**
+ * When the coordinator read the end of an attempt: one clock, the coordinator's, as its order. A
+ * row from before `endSeenAt` was written gives the end its machine said.
+ */
+const endOf = (attempt) => attempt.endSeenAt ?? attempt.life.endedAt;
+
 /** The time of one piece of an item's life, [a, b), split by cause. */
 function pieceCauses(event, a, b, { attempts, mergesOf }) {
   const causes = {};
   if (event.state === 'running') {
     const attempt = attempts.get(event.attempt);
-    const agent = attempt ? overlap(a, b, attempt.orderedAt, attempt.life.endedAt ?? Infinity) : 0;
+    const agent = attempt ? overlap(a, b, attempt.orderedAt, endOf(attempt) ?? Infinity) : 0;
     add(causes, attempt?.kind ?? event.cause ?? 'work', agent);
     add(causes, 'tick', b - a - agent);
   } else if (['merge-queued', 'merging', 'merged', 'gone'].includes(event.state)) {
@@ -161,6 +167,11 @@ export function reportOf(record, window = {}) {
     items.push({ item: merge.item, readyAt, mergedAt, causes, stages });
   }
 
+  // the items ready in the window that did not merge: stopped, or not finished, with their time so far
+  const open = [...itemEvents].filter(([item, list]) => !lastMerge.has(item) && list[0].at <= to && list.at(-1).state !== 'gone')
+    .map(([item, list]) => ({ item, state: list.at(-1).state === 'stopped' ? 'stopped' : 'unfinished', readyAt: list[0].at, soFar: to - list[0].at }))
+    .sort((a, b) => a.readyAt - b.readyAt || (a.item < b.item ? -1 : 1));
+
   const total = sum(items.map((i) => i.mergedAt - i.readyAt));
   const tally = (list) => {
     const all = {};
@@ -181,7 +192,7 @@ export function reportOf(record, window = {}) {
   const machinesOf = new Set([...history.flatMap((h) => Object.keys(h.machines)), ...record.attempts.map((a) => a.machine)]);
   const idle = [...machinesOf].sort().map((machine) => {
     const slotMs = sum(history.map((h, i) => (h.machines[machine]?.slots ?? 0) * overlap(from, to, h.at, history[i + 1]?.at ?? Infinity)));
-    const busy = (a) => overlap(from, to, a.orderedAt, a.life.endedAt ?? to);
+    const busy = (a) => overlap(from, to, a.orderedAt, endOf(a) ?? to);
     const own = record.attempts.filter((a) => a.machine === machine);
     const busyMs = sum(own.map(busy));
     return {
@@ -196,7 +207,7 @@ export function reportOf(record, window = {}) {
     for (const row of rows) n.set(key(row), (n.get(key(row)) ?? 0) + 1);
     return [...n].map(([cause, c]) => ({ cause, count: c })).sort((a, b) => b.count - a.count || a.cause.localeCompare(b.cause));
   };
-  const ended = record.attempts.filter((a) => (a.life.endedAt ?? a.orderedAt) >= from && (a.life.endedAt ?? a.orderedAt) <= to);
+  const ended = record.attempts.filter((a) => (endOf(a) ?? a.orderedAt) >= from && (endOf(a) ?? a.orderedAt) <= to);
   const failed = count(ended.filter((a) => a.life.state === 'failed'), (a) => a.life.reason?.kind ?? 'unknown');
   const requeued = count(ended.filter((a) => a.life.state === 'requeued'), (a) => a.life.why ?? 'unknown');
 
@@ -218,6 +229,7 @@ export function reportOf(record, window = {}) {
   if (unrecorded.length) notes.push(`${unrecorded.length} merged item(s) have no record of when they were ready (the state was rebuilt), left out: ${unrecorded.join(', ')}`);
   const agentMs = sum(waits.filter((w) => AGENT.has(w.cause)).map((w) => w.ms));
   if (total && agentMs / total < 0.1) notes.push(`agents took ${Math.round((100 * agentMs) / total)}% of the time from ready to merged: this number measures the loop and its waits, not the agents' work`);
+  if (open.length) notes.push(`ready to merged counts merged items only: ${many(open.length, 'item')} stopped or not finished, listed apart with their time so far`);
   const other = waits.find((w) => w.cause === 'other');
   if (other) notes.push(`${fmt(other.ms)} of item time has no recorded cause (a record from before the causes were written, or an item with no integration head)`);
 
@@ -225,7 +237,7 @@ export function reportOf(record, window = {}) {
     window: { from, to }, setting: Object.fromEntries(Object.entries(setting).map(([m, v]) => [m, v.slots])),
     merged: items.length + unrecorded.length, perHour: to > from ? (items.length + unrecorded.length) / ((to - from) / 3_600_000) : null,
     readyToMerged: quantiles(items.map((i) => i.mergedAt - i.readyAt)), toStage,
-    idle, failed, requeued, usage, waits, stageWaits, limiter, besideOrder, items, unbalanced, notes,
+    idle, failed, requeued, usage, waits, stageWaits, limiter, besideOrder, items, open, unbalanced, notes,
   };
 }
 
@@ -255,6 +267,7 @@ export function reportLines(r) {
     `run: ${iso(r.window.from)} to ${iso(r.window.to)} UTC; slots ${settingWords(r.setting)}`,
     `${many(r.merged, 'task')} merged in ${fmt(r.window.to - r.window.from)}: ${r.perHour === null ? '-' : r.perHour.toFixed(1)} an hour`,
     `ready to merged: median ${fmt(r.readyToMerged.median)}, 90th percentile ${fmt(r.readyToMerged.p90)}`,
+    ...openLines(r.open ?? []),
     ...r.toStage.map((s) => `merged to ${s.stage}: median ${fmt(s.median)}, 90th percentile ${fmt(s.p90)} (${many(s.count, 'item')})`),
     'idle slot time:',
     ...r.idle.map((m) => `  ${m.machine}  ${m.slots === null ? '? slots' : many(m.slots, 'slot')}  ${pct(m.idleShare)} idle (${fmt(m.slotMs - m.busyMs)} of ${fmt(m.slotMs)}), ${fmt(m.lostMs)} on attempts that failed or were lost`),
@@ -266,6 +279,17 @@ export function reportLines(r) {
     r.limiter ? `largest limiter: ${label(r.limiter.cause)}, ${fmt(r.limiter.ms)}, ${pct(r.limiter.ms / total)} of the time from ready to merged${r.besideOrder ? `; besides the order of the plan: ${label(r.besideOrder.cause)}, ${fmt(r.besideOrder.ms)}, ${pct(r.besideOrder.ms / total)}` : ''}` : 'largest limiter: none recorded',
     ...(r.unbalanced.length ? [`the waits of ${r.unbalanced.join(', ')} do not add up: a defect of the record, report it`] : []),
     ...r.notes.map((n) => `note: ${n}`),
+  ];
+}
+
+/** The items that did not merge, beside ready to merged. */
+function openLines(open) {
+  if (!open.length) return [];
+  const stopped = open.filter((o) => o.state === 'stopped').length;
+  const width = Math.max(...open.map((o) => o.item.length));
+  return [
+    `not merged: ${stopped} stopped and ${many(open.length - stopped, 'unfinished item')}, left out of ready to merged; their time so far:`,
+    ...open.map((o) => `  ${o.item.padEnd(width)}  ${o.state}  ${fmt(o.soFar)}`),
   ];
 }
 
