@@ -41,6 +41,7 @@ export function describeWork(work, defaults, file) {
   const guarded = [
     guard.removeEnv.length && `removes ${guard.removeEnv.join(', ')} from the environment of agents`,
     guard.blockHosts.length && `blocks ${guard.blockHosts.join(', ')}`,
+    guard.forbid.length && `refuses in ctl: ${guard.forbid.join(', ')}`,
     guard.protect.length ? `protects ${guard.protect.join(', ')}` : `protects nothing: ${open}`,
     guard.protect.length && open,
   ].filter(Boolean);

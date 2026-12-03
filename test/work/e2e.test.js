@@ -221,6 +221,21 @@ test('an approval by a person the stage does not name, by an attempt, or of anot
   await finish(w);
 });
 
+test('a retry the project forbids in its work.yaml is refused and logged; one it allows goes through (5.4)', async (t) => {
+  // billing 1.1 fails three times and stops; guard.forbid refuses a retry of the invoices task (1.2) only
+  const plan = Object.fromEntries([1, 2, 3].map((n) => [`billing/1.1 work ${n}`, { tick: false }]));
+  const w = world({ small: true, plan, forbid: ['retry invoices'] });
+  t.after(w.cleanup);
+  assert.equal((await w.ctl(['hold', '--item', 'atlas/billing/1.2'], 'maya')).code, 0);
+  await w.until(() => attemptsOf(w, 'atlas/billing/1.1').filter((a) => a.life.state === 'failed').length === 3);
+  const refused = await w.ctl(['retry', '--item', 'atlas/billing/1.2'], 'maya');
+  assert.deepEqual([refused.code, refused.out.trim()], [1, 'refused: the project forbids it: retry invoices']);
+  assert.equal(w.state.get('controls', 'atlas/billing/1.2').kind, 'hold', 'the item stays held');
+  assert.equal((await w.ctl(['retry', '--item', 'atlas/billing/1.1'], 'maya')).code, 0, 'a retry the rule does not name goes through');
+  const log = await w.ctl(['log'], 'sam');
+  assert.match(log.out, /maya retry --item atlas\/billing\/1\.2: refused, the project forbids it: retry invoices/);
+});
+
 // ---------------------------------------------------------------- the commands, for real
 
 test('runline work coordinator --project and runline work machine run for real: an attempt is placed, run over ssh and done', async (t) => {

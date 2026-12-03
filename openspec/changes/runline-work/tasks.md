@@ -56,8 +56,8 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 - [x] 5.1 Write the per-project merger (dependency order, full suite, review, push, undo on red), test first with a fixture repository, and verify a red merge is undone, nothing pushed, and the item gets a failed attempt
 - [x] 5.2 Refuse at merge an expired attempt, a used number, a secret, a protected file and a push of main, dev or the integration branch, test first, and verify each case
 - [x] 5.3 Write `runline work ctl` (status, items, pause, resume, drain, retry, hold, log) applied in order and logged with caller for 90 days, test first, and verify two simultaneous sessions each see the other's result
-- [ ] 5.4 Refuse ctl requests the project's rules forbid, test first, and verify a deploy item retry is refused and logged
-  - Open: the rule mechanism (`forbids`) and a deploy item retry refused and logged are tested on a view (`test/work/ctl.test.js`), and a verb aimed at a stage is refused (settled point 4). No key of work.yaml fills `forbids`, so the coordinator passes none and a real project forbids nothing yet.
+- [x] 5.4 Refuse ctl requests the project's rules forbid, test first, and verify a deploy item retry is refused and logged
+  - Note: the rules are `guard.forbid` of work.yaml (`retry` or `hold`, alone or with words of a task title), read and in the schema; through the real coordinator and ctl, a retry a project's file forbids is refused and in `ctl log`, and one it does not name goes through (`test/work/e2e.test.js`). A verb aimed at a stage is refused (settled point 4).
 - [ ] 5.5 Run the coordinator as its own system user with the state file in mode 600, and verify a session's direct write is refused
 
 ## 5b. Release cycle

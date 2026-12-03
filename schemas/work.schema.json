@@ -234,6 +234,18 @@
           "items": {
             "$ref": "#/$defs/glob"
           }
+        },
+        "forbid": {
+          "description": "The ctl requests refused for this project, whoever asks: retry or hold, alone, or with words of a task title, as \"retry deploy\" (a retry of any task whose title holds the word deploy). By default none.",
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/words"
+              }
+            ],
+            "pattern": "^(?:retry|hold)(?: \\S(?:[^\\n\\r]{0,78}\\S)?)?$"
+          }
         }
       }
     },

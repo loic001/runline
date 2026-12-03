@@ -372,7 +372,7 @@ function writeEvents(state, queues, states, now) {
 function ctlView(state, queues, now) {
   return {
     now,
-    projects: queues.map(({ snapshot: { work } }) => ({ project: work.project, people: work.people ?? [], stages: work.release?.stages ?? [], forbids: [] })),
+    projects: queues.map(({ snapshot: { work } }) => ({ project: work.project, people: work.people ?? [], stages: work.release?.stages ?? [], forbids: work.guard.forbid })),
     items: queues.flatMap(({ queue }) => queue.items),
     controls: state.list('controls'),
     machines: state.list('machines'),

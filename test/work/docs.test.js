@@ -45,7 +45,7 @@ test('the examples are the ones of the design: the five lines, the whole work fi
   const good = (file) => examples(DOCS).filter((e) => e.file === file && !e.refused).map((e) => READ[file](e.text));
   const [smallest, whole] = good(WORK_FILE);
   assert.equal(examples(DOCS).find((e) => e.file === WORK_FILE).text.trim().split('\n').length, 6, 'five lines, below the one that names the file');
-  assert.equal(smallest.defaults.length, 12);
+  assert.equal(smallest.defaults.length, 13);
   assert.deepEqual(whole.defaults, []);
   assert.deepEqual(whole.work.run.map((item) => item.change), ['billing', 'search']);
   const [fleet] = good(FLEET_FILE);

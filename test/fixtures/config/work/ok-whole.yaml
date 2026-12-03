@@ -30,6 +30,7 @@ guard:                          # enforced by the runner and the merge, not only
   removeEnv: [PAYMENT_*, CLOUD_TOKEN]
   blockHosts: [api.payments.example]
   protect: [.runline/, openspec/config.yaml]
+  forbid: [retry deploy]        # ctl requests refused for this project, whoever asks
 
 release:                        # where merged work goes live, stage after stage
   stages:

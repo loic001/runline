@@ -33,6 +33,7 @@ export const WORK_SHAPES = {
   label: '^[a-z][A-Za-z0-9-]{0,31}$',
   numbered: '^(?!-)[A-MO-Za-z0-9._*-]*N{2,}[A-MO-Za-z0-9._*-]*$',
   env: '^[A-Za-z_][A-Za-z0-9_]{0,99}\\*?$',
+  forbid: '^(?:retry|hold)(?: \\S(?:[^\\n\\r]{0,78}\\S)?)?$',
   host: '^(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$',
 };
 const P = Object.fromEntries(Object.entries(WORK_SHAPES).map(([name, source]) => [name, new RegExp(source, 'u')]));
@@ -50,6 +51,7 @@ const TAKES = {
   glob: 'a file or a folder of the project, as openspec/config.yaml or .runline/',
   env: 'the name of an environment variable, as CLOUD_TOKEN or PAYMENT_*',
   host: 'the name of a host, as api.payments.example, without https:// or a path',
+  forbid: 'retry or hold, alone or with words of a task title, as retry deploy',
 };
 
 export const WORK_DEFAULTS = { timeLimit: '2h', attempts: 3, protect: ['.runline/'] };
@@ -264,7 +266,7 @@ export function readWork(text, { file = WORK_FILE } = {}) {
   };
 
   // guard: enforced by the runner and the merge, not only said
-  const guarding = top.has('guard') ? s.map(top.get('guard'), 'guard', top.line('guard'), { known: ['removeEnv', 'blockHosts', 'protect'] }) : null;
+  const guarding = top.has('guard') ? s.map(top.get('guard'), 'guard', top.line('guard'), { known: ['removeEnv', 'blockHosts', 'protect', 'forbid'] }) : null;
   const guarded = (name, takes, pattern, each, value, given) => (guarding?.has(name)
     ? values(s.wordList(guarding.get(name), `guard.${name}`, takes, pattern, each) ?? [])
     : byDefault(`guard.${name}`, value, given));
@@ -272,6 +274,8 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     removeEnv: guarded('removeEnv', 'a list of names of environment variables', P.env, TAKES.env, 'nothing is removed from the environment of an agent', []),
     blockHosts: guarded('blockHosts', 'a list of names of hosts', P.host, TAKES.host, 'no host is blocked', []),
     protect: guarded('protect', 'a list of files and folders', P.glob, TAKES.glob, WORK_DEFAULTS.protect.join(', '), [...WORK_DEFAULTS.protect]),
+    // the ctl requests refused for this project, to anyone: `retry` or `hold`, alone or with words of the item's title (5.4)
+    forbid: guarded('forbid', 'a list of ctl requests', P.forbid, TAKES.forbid, 'no ctl request is refused for the project', []),
   };
 
   const release = top.has('release') ? readRelease(s, top, { people: top.has('people') ? people : [], byDefault }) : byDefault('release', 'none: merged work is deployed nowhere', null);

@@ -46,6 +46,7 @@ test('a good pair: what was read, the changes in order, the machines with slots,
              agent: claude -p {text} --output-format stream-json --verbose
   guard      removes PAYMENT_*, CLOUD_TOKEN from the environment of agents
              blocks api.payments.example
+             refuses in ctl: retry deploy
              protects .runline/, openspec/config.yaml
   release    production: the newest merge, approved by Ada, deployed by npm run deploy, checked by npm run check for 10m, back by npm run rollback
   defaults applied: none, every section is written

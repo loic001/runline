@@ -55,7 +55,7 @@ export function snapshotOf({ tasks = ATLAS_TASKS, head = SHA('1'), remote = '/fi
   return {
     folder, remote, integrationHead: head, problems: [], numberedFiles: {}, rules: 'Never deploy.',
     tasks: { billing: tasks },
-    work: { version: 1, project: 'atlas', integration: 'integ/main', run: [{ change: 'billing' }], people: [], numbered: {}, agents: { attempts: 3 } },
+    work: { version: 1, project: 'atlas', integration: 'integ/main', run: [{ change: 'billing' }], people: [], numbered: {}, agents: { attempts: 3 }, guard: { removeEnv: [], blockHosts: [], protect: ['.runline/'], forbid: [] } },
   };
 }
 
