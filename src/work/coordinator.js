@@ -25,12 +25,14 @@ import { git as realGit } from './git.js';
 import { storeLogs, pruneLogs } from './logs.js';
 import { applyRequests } from './ctl.js';
 import { readProject as realReadProject } from './project.js';
+import { STATE_FILE } from './state.js';
+
+export { STATE_FILE };
 
 export const TICK_MS = 3_000;
 const PRUNE_EVERY_MS = 3_600_000;
 const USAGE_READ_MS = 32 * 86_400_000;
 const INBOX_KEEP_MS = 86_400_000; // reports as received; a result not applied is sent again until acked
-export const STATE_FILE = '.runline/state.db';
 export const LOCK_FILE = '.runline/coordinator.lock';
 
 /** The pure calls of the other parts, given so a test can fake each. */
@@ -130,7 +132,9 @@ export function createCoordinator(deps) {
     const runs = [];
     const states = new Map();
     const stops = [];
-    const reserved = [];
+    // the numbers of a merged item are on the integration branch now: held as merged, never given again
+    const merged = new Set(state.list('merges', (m) => m.life.state === 'merged').map((m) => m.item));
+    const reserved = state.list('reservations', (r) => r.state === 'held' && merged.has(r.item)).map((r) => ({ ...r, state: 'merged' }));
     const filled = [];
     for (const { snapshot, queue } of queues) {
       const { work } = snapshot;
@@ -152,7 +156,7 @@ export function createCoordinator(deps) {
         if (next.kind === 'run' && !item.wait && !paused && !liveRow) wanted.push({ item, next, rows });
       }
       // numbers for every item about to run, in queue order, before any spec names them
-      const reservations = state.list('reservations', (r) => r.project === work.project);
+      const reservations = state.list('reservations', (r) => r.project === work.project).map((r) => reserved.find((m) => m.id === r.id) ?? r);
       for (const [resource, { name: pattern }] of Object.entries(work.numbered ?? {})) {
         const items = wanted.filter(({ item }) => item.numbered.includes(resource)).map(({ item }) => item.id);
         if (!items.length) continue;
@@ -165,8 +169,8 @@ export function createCoordinator(deps) {
         .map((r) => ({ resource: r.resource, number: r.number, name: parts.numberedName(work.numbered[r.resource].name, r.number) }));
       for (const { item, next, rows } of wanted) {
         const n = Math.max(next.n, (rows.at(-1)?.n ?? 0) + 1, (branches[item.id]?.n ?? 0) + 1);
-        const from = next.from ?? resumeFrom(rows, next.run) ?? snapshot.integrationHead;
-        if (from) runs.push({ spec: parts.specOf({ item, run: { run: next.run, n, from }, project: snapshot, numbers: numbersOf(item), account: null }), folders: item.folders });
+        const from = next.from ?? snapshot.integrationHead;
+        if (from) runs.push({ spec: parts.specOf({ item, run: { ...next, n, from }, project: snapshot, numbers: numbersOf(item), account: null }), folders: item.folders });
       }
       // an attempt adopted after a rebuild gets its spec back, so its orders name it
       for (const { item, row } of adopted) {
@@ -183,7 +187,7 @@ export function createCoordinator(deps) {
     });
 
     state.transaction(() => {
-      for (const r of reserved) state.put('reservations', { id: `${r.project}/${r.resource}/${r.number}`, ...r });
+      for (const r of reserved) state.put('reservations', { ...r, id: `${r.project}/${r.resource}/${r.number}` });
       for (const { machine, why } of wrong) {
         const row = state.get('machines', machine) ?? emptyMachine(machine);
         if (!row.drained) state.put('machines', { ...row, drained: { by: 'runline', why, at: now } });
@@ -245,12 +249,6 @@ function activeItems(state, project) {
   const newest = new Map();
   for (const a of state.list('attempts', (row) => row.item.startsWith(`${project}/`))) if ((newest.get(a.item)?.n ?? 0) < a.n) newest.set(a.item, a);
   return [...newest.values()].filter((a) => isLive(a) || ['done', 'reviewed'].includes(a.life.state) || state.get('merges', a.id)?.life.state === 'merging').map((a) => a.item).sort();
-}
-
-/** The commit a new work attempt starts from when the last one was requeued: its last push. */
-function resumeFrom(rows, kind) {
-  const last = rows.at(-1);
-  return kind === 'work' && last?.life.state === 'requeued' && last.pushed ? last.pushed : null;
 }
 
 /**
@@ -378,14 +376,17 @@ async function attemptBranchesOf(snapshot, git = realGit) {
   });
 }
 
-/** The review agent D's merger asks for: C's runner on the coordinator, one review at a time, waited for. */
+/**
+ * The review agent D's merger asks for: C's runner on the coordinator, one review at a time,
+ * waited for. Its verdict is kept, never forgotten: the runner starts an id once, and a merge
+ * undone by a push race asks the same review again.
+ */
 export function reviewer(runner, clock, everyMs = 2_000) {
   return async (spec) => {
     runner.start(spec);
     for (;;) {
       const got = runner.report().find((r) => r.id === spec.id);
       if (got && got.state !== 'running') {
-        runner.forget({ attempts: [spec.id], usage: Number.MAX_SAFE_INTEGER, logs: [] });
         if (got.state === 'reviewed') return { findings: got.findings };
         return { findings: [`the review did not end: ${got.state}${got.reason ? `, ${got.reason.kind}` : ''}${got.why ? `, ${got.why}` : ''}`] };
       }

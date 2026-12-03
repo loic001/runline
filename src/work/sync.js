@@ -61,8 +61,7 @@ export async function runSync(args, io) {
     await print(`${refusal(`not one line of ${MAX_LINE} characters at most`)}\n`);
     return 1;
   }
-  const { openState } = await import('./state.js');
-  const { STATE_FILE } = await import('./coordinator.js');
+  const { STATE_FILE, openState } = await import('./state.js');
   const state = openState(join(root, STATE_FILE));
   let answer;
   try {

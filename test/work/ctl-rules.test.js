@@ -150,3 +150,19 @@ test('decide does not change its view and gives the same verdict twice', () => {
   const r = request('hold', { item: 'atlas/billing/2.1' });
   assert.deepEqual(decide(r, v), decide(r, v));
 });
+
+test('status says where each merged item is live: the furthest stage that holds its merge', () => {
+  const stage = (name, from) => ({ name, from, deploy: { kind: 'command', command: 'sh deploy.sh' }, check: 'sh check.sh', soakMs: 0, approve: [], rollback: null });
+  const stages = [stage('development', 'merges'), stage('staging', 'development'), stage('production', 'staging')];
+  const merged = (task, at, commit) => ({ project: 'atlas', item: `atlas/billing/${task}`, attempt: `atlas/billing/${task}/a1`, life: { state: 'merged', at, commit } });
+  const run = (name, seq, commit, state, at) => ({ id: `atlas/${name}/${seq}`, project: 'atlas', stage: name, commit, seq, life: { state, at } });
+  const v = view({
+    projects: [{ project: 'atlas', people: ['maya'], stages, forbids: [] }],
+    merges: [merged('1.1', 10, SHA('1')), merged('1.2', 20, SHA('2')), merged('1.3', 30, SHA('3'))],
+    stageRuns: [run('development', 1, SHA('2'), 'passed', 25), run('development', 2, SHA('3'), 'passed', 35), run('staging', 1, SHA('2'), 'passed', 40), run('production', 1, SHA('2'), 'passed', 50)],
+  });
+  const status = decide(request('status'), v).result;
+  assert.match(status, /^live in production: atlas\/billing\/1\.1, atlas\/billing\/1\.2$/m);
+  assert.match(status, /^live in development: atlas\/billing\/1\.3$/m);
+  assert.doesNotMatch(decide(request('status'), view()).result, /live in/, 'nothing merged, nothing said');
+});

@@ -77,10 +77,10 @@ test('drain, pause and resume write what the coordinator and placement read', ()
   w.ask(MAYA, 'pause');
   w.apply();
   assert.deepEqual(w.state.get('machines', 'alpha').drained, { by: 'maya', why: 'asked by maya', at: 2000 });
-  assert.deepEqual(w.state.list('meta').map((r) => [r.name, r.paused]), [['pause:*', true], ['pause:atlas', true]]);
+  assert.deepEqual(w.state.list('meta').map((r) => [r.name, r.paused]), [['paused:*', true], ['paused:atlas', true]]);
   w.ask(SAM, 'resume', { project: 'atlas' });
   w.apply(3000);
-  assert.deepEqual(w.state.list('meta').map((r) => r.name), ['pause:*']);
+  assert.deepEqual(w.state.list('meta').map((r) => r.name), ['paused:*']);
   w.ask(SAM, 'resume');
   w.ask(SAM, 'resume', { machine: 'alpha' });
   w.apply(4000);

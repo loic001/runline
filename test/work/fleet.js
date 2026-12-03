@@ -21,7 +21,7 @@ export const roomy = { cores: 32, load: [1, 1, 1], ram: { total: 64 * GB, availa
 export function fakeNextRun({ attempts, control }) {
   if (control?.kind === 'hold') return { kind: 'wait' };
   const last = attempts.at(-1);
-  if (!last || ['requeued', 'failed'].includes(last.life.state)) return { kind: 'run', run: 'work', n: (last?.n ?? 0) + 1, from: null };
+  if (!last || ['requeued', 'failed'].includes(last.life.state)) return { kind: 'run', run: 'work', n: (last?.n ?? 0) + 1, from: last?.life.state === 'requeued' ? last.pushed ?? null : null };
   if (last.life.state === 'done') return { kind: 'merge', attempt: last.id };
   return { kind: 'wait' };
 }

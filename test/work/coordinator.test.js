@@ -245,7 +245,11 @@ test('the merger reviews through the runner on the coordinator, and gets the fin
   runner.finish(spec.id, { state: 'reviewed', endedAt: clock.now(), findings: ['the tick is missing'] });
   await clock.advance(2_000);
   assert.deepEqual(await pending, { findings: ['the tick is missing'] });
-  assert.deepEqual(runner.report(), []);
+  // the same review asked again (the merge was undone by a push race) gives its verdict, never waits forever
+  const again = reviewer(runner, clock)(spec);
+  const late = clock.advance(2_000).then(() => 'still waiting');
+  assert.deepEqual(await Promise.race([again, late.then(() => clock.advance(2_000)).then(() => 'still waiting')]), { findings: ['the tick is missing'] });
+  assert.equal(runner.started.size, 1, 'one review run');
 });
 
 test('ctl requests are applied each tick with the items in view, and a paused project places nothing', async () => {

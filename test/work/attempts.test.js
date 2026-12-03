@@ -210,7 +210,8 @@ test('a person holds or stops an item; the hold waits, the stop names who and wh
 });
 
 test('a lost work resumes from its last pushed commit when the coordinator kept it, and is reviewed against its first base', () => {
-  const lost = at(1, 'work', { state: 'requeued', endedAt: 2, why: 'lost', head: SHA('a') });
+  const lost = { ...at(1, 'work', { state: 'requeued', endedAt: 2, why: 'lost' }), pushed: SHA('a') };
   assert.deepEqual(next([lost]), { kind: 'run', run: 'work', n: 2, from: SHA('a') });
+  assert.deepEqual(next([{ ...lost, pushed: null }]), { kind: 'run', run: 'work', n: 2, from: null }, 'nothing pushed: from the integration head');
   assert.deepEqual(next([lost, done(2, 'work', SHA('b'), SHA('a'))]), { kind: 'run', run: 'review', n: 3, from: SHA('b'), base: SHA('c') });
 });

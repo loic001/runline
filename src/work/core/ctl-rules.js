@@ -1,7 +1,7 @@
 // What `runline work ctl` may do (part D, tasks 5.3, 5.4; part E adds its verbs, 5b.4). Pure:
 // a request and a view in, a verdict out. The coordinator applies the effects.
 
-import { RELEASE_VERBS } from './release.js';
+import { RELEASE_VERBS, whereIs } from './release.js';
 import { hasControl, hasUnseen, printable } from './secret.js';
 import { nearest } from './words.js';
 import { parseItemId } from './types.js';
@@ -80,6 +80,27 @@ function stateOf(item, view) {
 
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
+/**
+ * Where each merged item is live, by stage: `[[stage, items]]`, the furthest stage first. A
+ * project's merges sit in merge order on its integration branch, so a merge commit holds every
+ * merge of that project made before it: containment is that order, with no git to read.
+ */
+function liveByStage(view) {
+  const where = new Map();
+  for (const { project, stages } of view.projects) {
+    const merges = (view.merges ?? []).filter((m) => m.project === project && m.life.state === 'merged').toSorted((a, b) => a.life.at - b.life.at);
+    const order = new Map(merges.map((m, i) => [m.life.commit, i]));
+    const contains = (ancestor, commit) => order.has(ancestor) && order.has(commit) && order.get(ancestor) <= order.get(commit);
+    const runs = view.stageRuns.filter((run) => run.project === project);
+    for (const merge of merges) {
+      const live = whereIs({ mergeCommit: merge.life.commit, stages, runs, contains });
+      if (live) where.set(live.stage, [...(where.get(live.stage) ?? []), merge.item]);
+    }
+  }
+  const rank = (stage) => -Math.max(...view.projects.map((p) => p.stages.findIndex((s) => s.name === stage)));
+  return [...where].toSorted(([a], [b]) => rank(a) - rank(b));
+}
+
 function status(request, view) {
   const states = view.items.map((item) => stateOf(item, view));
   const count = (start) => states.filter((state) => state.startsWith(start)).length;
@@ -88,6 +109,7 @@ function status(request, view) {
     `${plural(view.items.length, 'item')}: ${count('held')} held, ${count('running')} running, ${count('stopped')} stopped`,
     `machines: ${machines.join('; ') || 'none'}`,
     `${plural(view.log.length, 'request')} logged`,
+    ...liveByStage(view).map(([stage, ids]) => `live in ${stage}: ${ids.toSorted().join(', ')}`),
   ].join('\n');
   return { ok: true, effects: [], result };
 }

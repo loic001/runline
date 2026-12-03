@@ -184,8 +184,8 @@ export function nextRun({ attempts, control, allowed }) {
       fail(a, life.reason);
       want = { run: 'work', from: null, base: null };
     } else if (life.state === 'requeued' && a.kind === 'work') {
-      // A lost work resumes from its last pushed commit when the coordinator kept it.
-      want = { run: 'work', from: life.head ?? want.from, base: want.base ?? a.from };
+      // A lost work resumes from the last commit its machine reported pushed.
+      want = { run: 'work', from: a.pushed ?? want.from, base: want.base ?? a.from };
     }
   }
   if (failures >= allowed) return { kind: 'stopped', reason: `${failures} failure${failures === 1 ? '' : 's'}, the last: ${failWords(last)}` };

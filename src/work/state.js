@@ -7,6 +7,8 @@ import { createRequire } from 'node:module';
 import { TABLES, attemptId, itemId } from './core/types.js';
 
 export const SCHEMA = 1;
+/** Where the coordinator keeps its state, from the folder of fleet.yaml. */
+export const STATE_FILE = '.runline/state.db';
 const BUSY_MS = 5_000;
 const ATTEMPT_BRANCH = /^run\/([^/]+)\/([^/]+)\/a([1-9][0-9]{0,2})$/;
 

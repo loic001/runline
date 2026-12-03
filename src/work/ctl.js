@@ -49,7 +49,7 @@ function seen(view, state) {
   };
 }
 
-const PAUSE = 'pause:';
+const PAUSE = 'paused:'; // the coordinator reads `paused:<project>` and `paused:*`
 
 function write(state, effect, request, now) {
   if (effect.kind === 'control') {
@@ -106,10 +106,10 @@ Each call is applied by the coordinator, in order, and logged with who asked.
 Exit 0 applied, 1 refused or not answered, 2 not understood.
 `;
 
-/** Where the state is when the caller gives none. One place, so B can settle it. */
+/** The coordinator's state, beside fleet.yaml. */
 async function defaultState(root) {
-  const { openState } = await import('./state.js');
-  return openState(join(root, '.runline', 'state.sqlite'));
+  const { STATE_FILE, openState } = await import('./state.js');
+  return openState(join(root, STATE_FILE));
 }
 
 /**
