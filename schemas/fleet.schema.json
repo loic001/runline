@@ -17,6 +17,10 @@
       "$ref": "#/$defs/name",
       "description": "The machine that holds the queue, one of machines; it may have no slots. Without one, machines are shown and no work is placed."
     },
+    "release": {
+      "$ref": "#/$defs/name",
+      "description": "The machine that runs the deploy and check commands of the stages of each project, one of machines. Without it, the coordinator."
+    },
     "accounts": {
       "description": "The accounts of the agents, as labels. Logins stay on each machine.",
       "type": "object",

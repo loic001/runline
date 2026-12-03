@@ -25,7 +25,7 @@ function uncommented(yaml) {
   const out = [];
   let lead = null;
   for (const line of yaml.split('\n')) {
-    const start = /^( *)# (?:people|folders|owners|numbered|agents|guard|coordinator|accounts):/.exec(line);
+    const start = /^( *)# (?:people|folders|owners|numbered|agents|guard|release|coordinator|accounts):/.exec(line);
     if (start) lead = start[1];
     else if (lead === null || !line.startsWith(`${lead}#   `)) lead = null;
     out.push(lead === null ? line : line.replace('# ', ''));
@@ -74,9 +74,9 @@ test('every section is commented, and the examples in the comments are valid onc
   const fleet = text(root, 'fleet.yaml');
   // a sentence that names the section, then the section, written or as an example in comments
   const explained = (section) => new RegExp(`^# [A-Z].*\\(.*\\b${section}\\b.*\\).*\\n(?:#.*\\n)*#? ?${section}:`, 'm');
-  for (const section of ['run', 'people', 'tests', 'owners', 'numbered', 'agents', 'guard']) assert.match(work, explained(section), `work.yaml explains ${section}`);
+  for (const section of ['run', 'people', 'tests', 'owners', 'numbered', 'agents', 'guard', 'release']) assert.match(work, explained(section), `work.yaml explains ${section}`);
   for (const section of ['coordinator', 'accounts', 'machines']) assert.match(fleet, explained(section), `fleet.yaml explains ${section}`);
-  for (const key of ['version', 'project', 'integration', 'full', 'folders', 'rules', 'timeLimit', 'attempts', 'removeEnv', 'blockHosts', 'protect', 'waits']) assert.match(work, new RegExp(`\\b${key}:`), key);
+  for (const key of ['version', 'project', 'integration', 'full', 'folders', 'rules', 'timeLimit', 'attempts', 'command', 'removeEnv', 'blockHosts', 'protect', 'waits', 'stages', 'deploy', 'check', 'soak', 'approve', 'rollback']) assert.match(work, new RegExp(`\\b${key}:`), key);
   for (const key of ['version', 'local', 'ssh', 'root', 'runline', 'account', 'slots', 'limits', 'only', 'monthlyCap']) assert.match(fleet, new RegExp(`\\b${key}:`), key);
   assert.match(work, /No secret goes here/);
   assert.match(fleet, /No secret goes here/);

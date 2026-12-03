@@ -159,6 +159,8 @@ export const REQUEUE_WHYS = Object.freeze(['drain', 'usage', 'lost', 'person']);
  * @property {Sha} from              the commit it starts from (a review: the head it reads)
  * @property {Ms} orderedAt
  * @property {AttemptState} life
+ * @property {Sha | null} pushed      the last commit its machine reported pushed; a requeued work resumes from it
+ * @property {AttemptSpec | null} spec what its machine's orders carry; null for an adopted attempt until the next tick fills it
  */
 
 /**
@@ -205,6 +207,8 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {string[]} blockHosts
  * @property {string[]} protect
  * @property {string | null} account   the label declared for the machine in fleet.yaml
+ * @property {Sha | null} base       a review: the commit the work started from, read with `git diff <base> HEAD`; null otherwise
+ * @property {string[]} findings     a fix: the findings of the review it answers; [] otherwise
  */
 
 /**
@@ -269,6 +273,11 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {string | null} away     the machine's own word from its last report: it takes nothing now
  * @property {{ by: string, why: string, at: Ms } | null} drained
  * @property {{ loadPerAttempt: number, memoryPerAttempt: number }} measured  defaults 1.8 and 1 GB
+ * @property {number} [running]        how many attempts its last report ran (the memory floor stops one per reading)
+ * @property {AttemptId[]} [reported]  the attempts its last report said run: told to stop when not wanted
+ * @property {AttemptId[]} [ackAttempts]  the ended attempts its last report named: acked in its orders
+ * @property {Ms} [usageUpTo]          the newest usage sample kept, acked as `ack.usage`
+ * @property {{ attempt: AttemptId, upTo: number }[]} [logAcks]  how much of each log is kept
  */
 
 /**
@@ -282,10 +291,10 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
 
 /**
  * What placement decides at one tick. The coordinator applies them; applying the decisions of a
- * view, then deciding again on the view that results, gives no start and no stop.
+ * view, then deciding again on the view that results, gives no start and no stop. A drain is not
+ * a placement: the coordinator writes `MachineRow.drained` from ctl and from wrong accounts.
  * @typedef {{ kind: 'start', spec: AttemptSpec, machine: MachineName }
- *   | { kind: 'stop', attempt: AttemptId, why: RequeueWhy }
- *   | { kind: 'drain', machine: MachineName, why: string }} Placement
+ *   | { kind: 'stop', attempt: AttemptId, why: RequeueWhy }} Placement
  */
 
 // ---------------------------------------------------------------- merge and control (part D)

@@ -36,9 +36,11 @@ test('the five-line file is accepted, and the defaults it takes are named', () =
     { key: 'agents.rules', value: 'no file: agents get no rules of the project' },
     { key: 'agents.timeLimit', value: '2h' },
     { key: 'agents.attempts', value: '3' },
+    { key: 'agents.command', value: 'the default agent, claude -p {text} --output-format stream-json --verbose' },
     { key: 'guard.removeEnv', value: 'nothing is removed from the environment of an agent' },
     { key: 'guard.blockHosts', value: 'no host is blocked' },
     { key: 'guard.protect', value: '.runline/' },
+    { key: 'release', value: 'none: merged work is deployed nowhere' },
   ]);
 });
 
@@ -54,22 +56,22 @@ test('the whole file of the design is read, and takes no default', () => {
     tests: { full: 'npm test', folders: { 'packages/db': 'npm test -w db' } },
     owners: { billing: { 2: ['packages/db', 'apps/api/src/billing'] } },
     numbered: { migrations: { folder: 'packages/db/migrations', name: 'NNNN_*.sql' } },
-    agents: { rules: '.runline/rules.md', timeLimit: { minutes: 120, written: '2h' }, attempts: 3, command: null },
+    agents: { rules: '.runline/rules.md', timeLimit: { minutes: 120, written: '2h' }, attempts: 3, command: 'claude -p {text} --output-format stream-json --verbose' },
     guard: { removeEnv: ['PAYMENT_*', 'CLOUD_TOKEN'], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'] },
-    release: null,
+    release: { stages: [{ name: 'production', from: 'merges', deploy: { kind: 'command', command: 'npm run deploy' }, check: 'npm run check', soakMs: 600_000, approve: ['Ada'], rollback: 'npm run rollback' }] },
   });
 });
 
 test('a section written empty is not a default, and a default is told only for what is not written', () => {
   const { work, defaults, problems } = read('ok-nothing-to-run');
   assert.deepEqual(problems, []);
-  assert.deepEqual(defaults.map((d) => d.key), ['agents.rules', 'agents.timeLimit', 'agents.attempts', 'guard.removeEnv', 'guard.blockHosts', 'guard.protect']);
+  assert.deepEqual(defaults.map((d) => d.key), ['agents.rules', 'agents.timeLimit', 'agents.attempts', 'agents.command', 'guard.removeEnv', 'guard.blockHosts', 'guard.protect', 'release']);
   assert.deepEqual([work.run, work.people, work.guard.protect], [[], [], ['.runline/']]);
   const blocks = read('ok-blocks');
   assert.deepEqual(blocks.problems, []);
   assert.deepEqual(blocks.work.run[1], { change: 'search', waits: [{ task: '4.2', after: { change: 'billing', task: '2.4' } }, { task: '1', after: { change: 'billing', task: '1.1' } }] });
   assert.deepEqual([blocks.work.agents.timeLimit, blocks.work.guard.removeEnv, blocks.work.owners.billing], [{ minutes: 90, written: '90m' }, [], { 2: ['packages/db'], 2.1: ['apps/api/src/billing'] }]);
-  assert.deepEqual(blocks.defaults.map((d) => d.key), ['agents.rules', 'agents.attempts', 'guard.protect']);
+  assert.deepEqual(blocks.defaults.map((d) => d.key), ['agents.rules', 'agents.attempts', 'agents.command', 'guard.protect', 'release']);
 });
 
 test('a misspelled key is refused with its file, its line, its key and the nearest known key', () => {
@@ -167,7 +169,7 @@ test('without a release section nothing is deployed, and without agents.command 
   assert.equal(work.release, null);
   assert.equal(work.agents.command, null);
   assert.equal(AGENT_COMMAND_DEFAULT, 'claude -p {text} --output-format stream-json --verbose');
-  assert.ok(!defaults.some((d) => d.key.startsWith('release') || d.key === 'agents.command'));
+  assert.deepEqual(defaults.filter((d) => d.key.startsWith('release') || d.key === 'agents.command').map((d) => d.key), ['agents.command', 'release'], 'both are named, as every default is');
 });
 
 test('a stage that deploys without a check is refused, and the stage is named', () => {

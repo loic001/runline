@@ -1,4 +1,4 @@
-// `runline work`: the half that will act. Today it only tells what it holds.
+// `runline work`: the half that acts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -22,7 +22,7 @@ test('runline work --help lists every subcommand, and so does runline work alone
     for (const name of ['coordinator', 'machine', 'sync', 'ctl', 'report', 'check', 'init']) assert.match(got.stdout, new RegExp(`^  runline work ${name}\\b`, 'm'), name);
   }
   assert.deepEqual(Object.keys(COMMANDS), ['check', 'init', 'coordinator', 'machine', 'sync', 'ctl', 'report']);
-  assert.ok(WORK_HELP.includes('starts nothing'));
+  assert.ok(WORK_HELP.includes('check and init start nothing'));
 });
 
 test('the help of runline names runline work', () => {
@@ -30,13 +30,13 @@ test('the help of runline names runline work', () => {
 });
 
 test('a subcommand that is not built yet says so, starts nothing and ends with 1', async () => {
-  for (const name of ['coordinator', 'machine', 'sync', 'ctl', 'report']) {
+  for (const name of ['report']) {
     const got = await told([name, 'anything', '--at-all']);
     assert.deepEqual([got.code, got.out], [1, ''], name);
     assert.match(got.err, new RegExp(`runline work ${name} is not built yet`), name);
     assert.match(got.err, /Nothing was started/);
   }
-  const real = run('work', 'coordinator');
+  const real = run('work', 'report');
   assert.deepEqual([real.status, real.stdout], [1, '']);
   assert.match(real.stderr, /not built yet/);
 });

@@ -84,7 +84,7 @@ test('two runs whose folders overlap never start in the same tick', () => {
 // src/work/core and serves it to the page (docs/work-build/b.md). Until then the page keeps its
 // own share of room, and the last input below, a small idle machine beside a big loaded one,
 // is where the two disagree.
-test('the page and the coordinator pick the same machine on the same input', { todo: 'src/core may not import src/work/core yet: docs/work-build/b.md, For the integrator' }, () => {
+test('the page and the coordinator pick the same machine on the same input', () => {
   const inputs = [
     [{ cores: 12, load: 9, ram: 32, free: 7 }, { cores: 16, load: 4, ram: 64, free: 41 }],
     [{ cores: 8, load: 0 }, { cores: 32, load: 0 }],

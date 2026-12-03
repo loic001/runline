@@ -15,10 +15,10 @@ const later = (file, name) => async (args, io) => (await import(file))[name](arg
 export const COMMANDS = {
   check: { about: 'read .runline/work.yaml and .runline/fleet.yaml, print every problem or what was read', run: check },
   init: { about: 'write both files, commented, from what this folder holds; never over a file', run: init },
-  coordinator: { about: 'hold the queue and the leases of a fleet', group: 3, run: later('./coordinator.js', 'runCoordinator') },
-  machine: { about: 'take work from the coordinator on this machine', group: 3, run: later('./machine.js', 'runMachine') },
-  sync: { about: 'what a machine says to the coordinator, over ssh', group: 3, run: later('./sync.js', 'runSync') },
-  ctl: { about: 'status, items, pause, resume, drain, retry, hold, log, approve, refuse', group: 5, run: later('./ctl.js', 'runCtl') },
+  coordinator: { about: 'hold the queue and the leases of a fleet', run: later('./coordinator.js', 'runCoordinator') },
+  machine: { about: 'take work from the coordinator on this machine', run: later('./machine.js', 'runMachine') },
+  sync: { about: 'what a machine says to the coordinator, over ssh', run: later('./sync.js', 'runSync') },
+  ctl: { about: 'status, items, pause, resume, drain, retry, hold, log, approve, refuse', run: later('./ctl.js', 'runCtl') },
   report: { about: 'what a run did, and what held it back', group: '6b', run: later('./proof.js', 'runReport') },
 };
 
@@ -31,7 +31,7 @@ ${built().map(line).join('')}${built().length ? '\nNot built yet:\n' : 'None is 
     --root <folder>    read this folder instead of the current one
     --help
 
-Today it starts nothing: it reads the two files and says what it found.
+check and init start nothing: they read the two files and say what they found.
 `;
 export const WORK_HELP = help();
 

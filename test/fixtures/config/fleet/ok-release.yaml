@@ -1,0 +1,8 @@
+version: 1
+coordinator: alpha
+release: beta                   # the deploy and check commands of the stages run here
+accounts:
+  main: subscription
+machines:
+  alpha: { ssh: dev@10.0.0.11, root: /srv/atlas, account: main, slots: 4 }
+  beta: { ssh: dev@10.0.0.12, root: /srv/atlas }

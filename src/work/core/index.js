@@ -5,7 +5,7 @@ export { SECRET_SHAPES, SECRET_ADDRESS, SECRET_ALONE, CONTROL, UNSEEN, ODD_EDGE,
 export { MAX_FILE, parseYaml, toPlain } from './yaml.js';
 export { UNITS } from './units.js';
 export { MAX_WORDS, MAX_KEY, formatProblem, named, open } from './shape.js';
-export { WORK_FILE, WORK_SHAPES, WORK_DEFAULTS, readWork, sameFolder } from './work-file.js';
+export { WORK_FILE, WORK_SHAPES, WORK_DEFAULTS, AGENT_COMMAND_DEFAULT, readWork, sameFolder } from './work-file.js';
 export { describeWork, describeFleet, describePlan, describeProblems } from './report.js';
 export { projectName, yamlWord, workYaml, fleetYaml } from './init.js';
 // The shapes and the pure parts of the work (docs/work-architecture.md). Each line names its part.
@@ -14,10 +14,10 @@ export { PROTOCOL, MAX_LINE, MAX_LOG_CHUNK, parseReport, parseOrders, refusal, e
 export { readTasks, personReason, buildQueue, foldersOverlap } from './queue.js'; // A
 export { highestPresent, reserve, numberedName } from './numbers.js'; // A
 export { PER_ATTEMPT, headroom, leaseOf, place } from './placement.js'; // B
-export { instructions, attemptEnv, verdict, nextRun, specOf } from './attempts.js'; // C
-export { PACE, readStreamLine, totals, pace, wrongAccounts } from './usage.js'; // C
+export { instructions, attemptEnv, verdict, nextRun, specOf, findingsOf, failWords } from './attempts.js'; // C
+export { PACE, UNKNOWN_RESET_MS, readStreamLine, totals, pace, wrongAccounts } from './usage.js'; // C
 export { nextMerge, refusals } from './merge-order.js'; // D
 export { VERBS, parseRequest, decide } from './ctl-rules.js'; // D
-export { releaseActions, stageStatus, whereIs, RELEASE_VERBS } from './release.js'; // E
+export { SOAK_CHECK_EVERY_MS, releaseActions, stageStatus, whereIs, wayBack, RELEASE_VERBS } from './release.js'; // E
 export { STATUS_SCHEMA, statusOf } from './status.js'; // 6.1
 export { reportOf } from './proof.js'; // 6b.2

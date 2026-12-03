@@ -15,12 +15,19 @@ const fixture = (name) => ALL.find((f) => f.name === `${name}.yaml`);
 const read = (name) => plain(readFleet(fixture(name).text));
 const OLD = [{ name: 'laptop', local: true }, { name: 'alpha', ssh: 'dev@10.0.0.11', root: '/srv/atlas', runline: '/opt/runline/bin/runline.js' }];
 
+test('the release machine is the coordinator unless the file names another machine of it', () => {
+  assert.deepEqual([read('ok-release').fleet.coordinator, read('ok-release').fleet.release], ['alpha', 'beta']);
+  assert.equal(read('ok-smallest').fleet.release, null, 'no coordinator, no release machine');
+  assert.equal(read('only-release-unknown').fleet, null);
+});
+
 test('the fleet of the design is read: coordinator, accounts as labels, machines', () => {
   const { fleet, defaults, problems } = read('ok-whole');
   assert.deepEqual(problems, []);
   assert.deepEqual(fleet, {
     version: 1,
     coordinator: 'alpha',
+    release: 'alpha',
     accounts: { main: { kind: 'subscription', monthlyCap: null }, spare: { kind: 'api-key', monthlyCap: { amount: 400, currency: 'USD', written: '400 USD' } } },
     machines: [
       {

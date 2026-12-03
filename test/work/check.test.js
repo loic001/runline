@@ -43,9 +43,11 @@ test('a good pair: what was read, the changes in order, the machines with slots,
   owners     billing 2: packages/db, apps/api/src/billing
   numbered   migrations: packages/db/migrations/NNNN_*.sql
   agents     rules .runline/rules.md, 2h at most for one attempt, 3 attempts for a task
+             agent: claude -p {text} --output-format stream-json --verbose
   guard      removes PAYMENT_*, CLOUD_TOKEN from the environment of agents
              blocks api.payments.example
              protects .runline/, openspec/config.yaml
+  release    production: the newest merge, approved by Ada, deployed by npm run deploy, checked by npm run check for 10m, back by npm run rollback
   defaults applied: none, every section is written
 
 .runline/fleet.yaml: read. 3 machines; the coordinator is alpha.

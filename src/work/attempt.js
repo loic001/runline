@@ -14,6 +14,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renam
 import { join } from 'node:path';
 import { git as nodeGit } from './git.js';
 import { attemptEnv, findingsOf, instructions, isTicked, ownedTests, protectedFiles, verdict } from './core/attempts.js';
+import { AGENT_COMMAND_DEFAULT } from './core/work-file.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
 import { readStreamLine } from './core/usage.js';
 import { redact } from '../redact.js';
@@ -338,8 +339,6 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
   };
 }
 
-const DEFAULT_AGENT = 'claude -p {text} --output-format stream-json --verbose';
-
 /**
  * The agent's argument list for a spec. `spec.command` null: the real agent,
  * `claude -p {text} --output-format stream-json --verbose`. A project's command is split on
@@ -350,7 +349,7 @@ const DEFAULT_AGENT = 'claude -p {text} --output-format stream-json --verbose';
  * @returns {string[]}
  */
 export function agentArgs(command, { file, text }) {
-  const words = (command ?? DEFAULT_AGENT).trim().split(/\s+/);
+  const words = (command ?? AGENT_COMMAND_DEFAULT).trim().split(/\s+/);
   const placed = words.some((word) => /\{(?:file|text)\}/.test(word));
   const args = words.map((word) => word.replace(/\{(file|text)\}/g, (_, name) => (name === 'file' ? file : text)));
   return placed ? args : [...args, file];

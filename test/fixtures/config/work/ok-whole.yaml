@@ -24,8 +24,19 @@ agents:
   rules: .runline/rules.md      # given word for word to every agent
   timeLimit: 2h
   attempts: 3
+  command: claude -p {text} --output-format stream-json --verbose
 
 guard:                          # enforced by the runner and the merge, not only said
   removeEnv: [PAYMENT_*, CLOUD_TOKEN]
   blockHosts: [api.payments.example]
   protect: [.runline/, openspec/config.yaml]
+
+release:                        # where merged work goes live, stage after stage
+  stages:
+    - name: production
+      from: merges
+      deploy: npm run deploy
+      check: npm run check
+      soak: 10m
+      approve: [Ada]
+      rollback: npm run rollback

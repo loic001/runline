@@ -259,8 +259,8 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     rules: told('rules') ? s.words(telling.get('rules'), 'agents.rules', P.file, TAKES.file) : byDefault('agents.rules', 'no file: agents get no rules of the project', null),
     timeLimit: told('timeLimit') ? s.unit(telling.get('timeLimit'), 'agents.timeLimit', 'time') : byDefault('agents.timeLimit', WORK_DEFAULTS.timeLimit, { minutes: 120, written: WORK_DEFAULTS.timeLimit }),
     attempts: told('attempts') ? s.number(telling.get('attempts'), 'agents.attempts', { least: 1, most: 10 }, 'a whole number from 1 to 10') : byDefault('agents.attempts', String(WORK_DEFAULTS.attempts), WORK_DEFAULTS.attempts),
-    // null: the default agent, AGENT_COMMAND_DEFAULT. Not told as a default: see docs/work-build/e.md, Choices.
-    command: told('command') ? s.words(telling.get('command'), 'agents.command', P.command, TAKES.command, { command: true }) : null,
+    // null: the default agent, AGENT_COMMAND_DEFAULT
+    command: told('command') ? s.words(telling.get('command'), 'agents.command', P.command, TAKES.command, { command: true }) : byDefault('agents.command', `the default agent, ${AGENT_COMMAND_DEFAULT}`, null),
   };
 
   // guard: enforced by the runner and the merge, not only said
@@ -274,7 +274,7 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     protect: guarded('protect', 'a list of files and folders', P.glob, TAKES.glob, WORK_DEFAULTS.protect.join(', '), [...WORK_DEFAULTS.protect]),
   };
 
-  const release = top.has('release') ? readRelease(s, top, { people: top.has('people') ? people : [], byDefault }) : null;
+  const release = top.has('release') ? readRelease(s, top, { people: top.has('people') ? people : [], byDefault }) : byDefault('release', 'none: merged work is deployed nowhere', null);
 
   const work = {
     version: 1, project, integration,

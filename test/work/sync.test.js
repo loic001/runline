@@ -13,7 +13,7 @@ import { openState } from '../../src/work/state.js';
 import { encode } from '../../src/work/core/protocol.js';
 import { REPORT } from './fakes/messages.js';
 
-const DOC = readFileSync(join(import.meta.dirname, '../../docs/work-architecture.md'), 'utf8');
+const DOC = readFileSync(join(import.meta.dirname, '../../docs/work.md'), 'utf8');
 const KEY_LINE = DOC.split('\n').find((line) => line.startsWith('command="runline work sync'));
 
 /** What sshd does with a key whose line forces a command. */
@@ -36,7 +36,7 @@ const fleetRoot = () => {
 };
 
 test('the key line of the docs lets only sync run, whatever its holder asks', async () => {
-  assert.ok(KEY_LINE, 'docs/work-architecture.md shows the authorized_keys line');
+  assert.ok(KEY_LINE, 'docs/work.md shows the authorized_keys line');
   const root = fleetRoot();
   for (const asked of ['runline work coordinator', 'sh -c "cat ~/.ssh/id_ed25519"', 'runline work ctl drain --machine alpha', '']) {
     const { code, out, options } = await sshd(KEY_LINE, asked, `${encode(REPORT)}\n`, root);

@@ -84,7 +84,7 @@ function readHost(entry, i) {
   return { name, local: false, ssh, root, runline, node, every };
 }
 
-// .runline/fleet.yaml: where work may run. The coordinator, the accounts as labels, and
+// .runline/fleet.yaml: where work may run. The coordinator, the release machine, the accounts as labels, and
 // per machine how to reach it, its account, its slots, its limits and when it may work.
 // It names no project, so one fleet serves many.
 
@@ -101,7 +101,7 @@ export const ACCOUNT_KINDS = ['subscription', 'api-key'];
 export const ONLY = ['on-power', 'awake'];
 const P = Object.fromEntries(Object.entries(FLEET_SHAPES).map(([name, source]) => [name, new RegExp(source, 'u')]));
 
-const TOP = ['version', 'coordinator', 'accounts', 'machines'];
+const TOP = ['version', 'coordinator', 'release', 'accounts', 'machines'];
 const MACHINE = ['local', 'ssh', 'root', 'runline', 'node', 'account', 'slots', 'limits', 'only'];
 const IN_WORK = 'a project is named in its own .runline/work.yaml: the fleet file names none, so one fleet serves many projects';
 const ELSEWHERE = Object.fromEntries(['project', 'projects', 'integration', 'run', 'changes', 'people', 'tests', 'owners', 'numbered', 'agents', 'guard'].map((key) => [key, IN_WORK]));
@@ -214,8 +214,18 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
     }
   }
 
+  // release: the machine that runs the deploy and check commands of the stages; the coordinator by default
+  let release = coordinator;
+  if (top.has('release')) {
+    release = s.words(top.get('release'), 'release', P.name, TAKES.name) ?? null;
+    if (release && machinesRead && entries && !machines.some((m) => m.name === release)) {
+      const near = nearest(release, machines.map((m) => m.name));
+      s.say(top.line('release'), 'release', `is not a machine of this file${near ? `, did you mean ${near}?` : ''}`, near);
+    }
+  }
+
   const fleet = {
-    version: 1, coordinator, accounts,
+    version: 1, coordinator, release, accounts,
     machines: machines.map(({ name, local, ssh, root, runline, node, account, slots, work, limits, only }) => ({ name, local, ssh, root, runline, node, account, slots, work, limits, only })),
   };
   const { value, problems } = s.done(fleet);

@@ -13,7 +13,7 @@ import { serve } from '../../src/server/index.js';
 import { chrome, chromePath } from './chrome.js';
 
 const SRC = join(import.meta.dirname, '../../src');
-const files = () => loadFiles([['/web/', join(SRC, 'web')], ['/core/', join(SRC, 'core')]]);
+const files = () => loadFiles([['/web/', join(SRC, 'web')], ['/core/', join(SRC, 'core')], ['/work/core/', join(SRC, 'work/core')]]);
 const bar = (label, n = 0) => `[...document.querySelectorAll('.bar')].filter((b) => b.getAttribute('aria-label').startsWith(${JSON.stringify(label)}))[${n}]`;
 const DRAWER = "!document.getElementById('drawer').hidden && document.querySelector('.entry') && document.getElementById('drawer-title').textContent";
 

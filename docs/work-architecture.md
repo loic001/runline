@@ -23,7 +23,7 @@ Every shape below is a typedef in `src/work/core/types.js`. A shape with several
 | `MachineRow` | what the coordinator keeps of a machine: last sync, metrics, account seen, drain, measured cost of an attempt | `machines` | B |
 | `UsageSample` | what an attempt's stream said of tokens, cost, window and limit | `usage` | C reads, B stores |
 | `Pace` | the room of an account: `free`, `half`, `none`, `paused`, `unread` | no, derived | C |
-| `Placement` | a decision of one tick: `start`, `stop`, `drain` | no | B |
+| `Placement` | a decision of one tick: `start`, `stop` (a drain is written on the machine row) | no | B |
 | `Merge` | one merge of one item: `merging`, `merged`, `red`, `refused` | `merges` | D |
 | `Control` | the last word of a person on an item: `hold`, `stop`, `clear` | `controls` | D, through ctl |
 | `Request` | one `ctl` call, its caller and its `life`: `pending`, `applied`, `refused` | `requests` | ctl appends, the coordinator applies |

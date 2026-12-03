@@ -9,7 +9,7 @@
 
 A project never names a machine and a fleet never names a project, so one fleet serves many projects. No secret is ever a value in them: they hold names of accounts, of environment variables and of files.
 
-Today two commands read them, and nothing is started by either: `runline work check` and `runline work init`. The coordinator, the machines and the queue are not built yet. The examples below are an invented project, `atlas`, and an invented fleet; every one of them is read by the tests (`test/work/docs.test.js`).
+`runline work check` and `runline work init` read and write them and start nothing. `runline work coordinator`, `machine`, `sync` and `ctl` run the work (below, "Running the work"). The examples below are an invented project, `atlas`, and an invented fleet; every one of them is read by the tests (`test/work/docs.test.js`).
 
 ## The project: `.runline/work.yaml`
 
@@ -24,7 +24,7 @@ run: [billing, search]         # OpenSpec changes, in this order
 tests: { full: npm test }
 ```
 
-The whole of it, in six sections that read top to bottom: what, who, how it is checked, who touches what, what agents are told, what is enforced.
+The whole of it, in seven sections that read top to bottom: what, who, how it is checked, who touches what, what agents are told, what is enforced, where it goes live.
 
 ```yaml
 # .runline/work.yaml
@@ -54,11 +54,22 @@ agents:
   rules: .runline/rules.md      # given word for word to every agent
   timeLimit: 2h
   attempts: 3
+  command: claude -p {text} --output-format stream-json --verbose
 
 guard:                          # enforced by the runner and the merge, not only said
   removeEnv: [PAYMENT_*, CLOUD_TOKEN]
   blockHosts: [api.payments.example]
   protect: [.runline/, openspec/config.yaml]
+
+release:                        # where merged work goes live, stage after stage
+  stages:
+    - name: production
+      from: merges
+      deploy: npm run deploy
+      check: npm run check
+      soak: 10m
+      approve: [Ada]
+      rollback: npm run rollback
 ```
 
 | Key | Takes | Without it |
@@ -167,6 +178,7 @@ machines:
 | --- | --- | --- |
 | `version` | `1`, and it comes first | refused |
 | `coordinator` | the name of the machine that holds the queue, one of `machines`; it may have no slots | no work is placed; the machines are shown |
+| `release` | the machine that runs the deploy and check commands of the stages, one of `machines` | the coordinator |
 | `accounts` | by label, `subscription` or `api-key`; or `kind` with `monthlyCap`, what an api-key may spend in a month. A label, never a login | no machine can be given work |
 | `machines` | by name (a to z, digits, single dashes, 16 at most), 1 to 32 of them | refused |
 
@@ -315,9 +327,11 @@ $ runline work check
   owners     billing 2: packages/db, apps/api/src/billing
   numbered   migrations: packages/db/migrations/NNNN_*.sql
   agents     rules .runline/rules.md, 2h at most for one attempt, 3 attempts for a task
+             agent: claude -p {text} --output-format stream-json --verbose
   guard      removes PAYMENT_*, CLOUD_TOKEN from the environment of agents
              blocks api.payments.example
              protects .runline/, openspec/config.yaml
+  release    production: the newest merge, approved by Ada, deployed by npm run deploy, checked by npm run check for 10m, back by npm run rollback
   defaults applied: none, every section is written
 
 .runline/fleet.yaml: read. 3 machines; the coordinator is alpha.
@@ -369,6 +383,39 @@ The readers and the schemas are tested against the same fixtures, and against ea
 
 It is still read, exactly as before, when there is no `.runline/fleet.yaml`, and with `--hosts <file>`. The terminal then says that it is the old format, naming the file. No work is placed from it. `runline work init` converts it; `every` is not carried over: a fleet reads every machine every 15 seconds.
 
+## Running the work
+
+One machine of the fleet is the coordinator. It holds the queue, the leases and the state (`.runline/state.db`, beside `fleet.yaml`, in mode 600), and it merges and deploys. It runs in the folder of `fleet.yaml`, with each project's clone named once:
+
+```text
+runline work coordinator --project /srv/atlas
+```
+
+Each machine with slots runs `runline work machine` in the folder of its own `fleet.yaml`. Under its `root`, it keeps one clone per project, `<root>/<project>`, and one folder per attempt, `<root>/.runline/attempts/`. Every few seconds it sends one line to the coordinator over ssh and reads one line back: what to run, what to stop. It listens on no port.
+
+The machine's key on the coordinator forces the command and names the machine, so the key cannot speak for another machine nor run anything else:
+
+```text
+command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... beta
+```
+
+A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts.
+
+### What an agent is given
+
+The instructions file begins with these lines, then a blank line, then the task and the rules of the project:
+
+```text
+project: atlas
+change: billing
+task: 2.2
+kind: work
+folders: packages/db, apps/api/src/billing
+numbers: migrations 0015 (0015_*.sql)
+```
+
+`kind` is `work`, `fix` or `review`. The agent's environment holds `RUNLINE_INSTRUCTIONS`, the path of that file, and `RUNLINE_ATTEMPT`, the id of the attempt. A review ends its answer with one line per finding, each beginning `finding: `, or with the one line `review: clean`. A review that says neither counts as a finding.
+
 ## Not built yet
 
-`runline work coordinator`, `machine`, `sync`, `ctl` and `report` say so and end with 1. Nothing in `.runline/work.yaml` is acted on yet: no queue, no placement, no agent started, no guard enforced.
+`runline work report` says so and ends with 1. `status.json` is not written, so the page does not show the work yet. A release machine other than the coordinator is read and runs nothing: the stages run in the coordinator process. `guard.blockHosts` is read and not enforced yet: an agent can reach those hosts.
