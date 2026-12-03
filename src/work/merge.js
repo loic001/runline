@@ -148,13 +148,21 @@ export function createMerger(deps) {
 
   const touchedBy = async (integration, head) => lines((await g('diff', '--name-only', `origin/${integration}...${head}`)).out);
 
-  /** The files whose added lines have the shape of a secret. */
+  /**
+   * The files whose added lines have the shape of a secret. A file's header runs from its
+   * `diff --git` line to its first `@@`; after it, every line is content, whatever it begins
+   * with, until the next file. No content line begins with `diff --git`: each begins with
+   * `+`, `-`, a space or `\`.
+   */
   async function secretsIn(integration, head) {
     const found = new Set();
     let file = null;
-    for (const line of (await g('diff', '-U0', '--no-color', `origin/${integration}...${head}`)).out.split('\n')) {
-      if (line.startsWith('+++ ')) file = line.startsWith('+++ b/') ? line.slice(6) : null;
-      else if (file && line.startsWith('+') && SHAPES.some((shape) => shape.test(line))) found.add(file);
+    let inHeader = false;
+    for (const line of (await g('-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-renames', `origin/${integration}...${head}`)).out.split('\n')) {
+      if (line.startsWith('diff --git ')) [file, inHeader] = [null, true];
+      else if (inHeader && line.startsWith('+++ ')) file = line.startsWith('+++ b/') ? line.slice(6) : null;
+      else if (inHeader && line.startsWith('@@')) inHeader = false;
+      else if (!inHeader && file && line.startsWith('+') && SHAPES.some((shape) => shape.test(line))) found.add(file);
     }
     return [...found];
   }

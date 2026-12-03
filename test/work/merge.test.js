@@ -279,6 +279,15 @@ test('a secret in an added line is refused with its file', async () => {
   assert.doesNotMatch(JSON.stringify(w.state.list('controls')), /4f9a8b7c/);
 });
 
+test('a secret below an added line that begins "++ " is still refused: the diff is read by its hunks, not by a line\'s first characters', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  w.finish('2.1', { 'apps/api/config.js': `// header\n++ see below\n+++ and this\nexport const key = '${SECRETS.__SK__}';\n` });
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.deepEqual([row(w, '2.1').life.rule, row(w, '2.1').life.file], ['secret', 'apps/api/config.js']);
+});
+
 test('an attempt that pushed its commit to main, dev or the integration branch is refused', async () => {
   const w = world();
   w.finish('2.1', { 'a.txt': 'a\n' }, { push: ['main'] });
