@@ -5,22 +5,29 @@ import { check } from './check.js';
 import { init } from './init.js';
 import { nearest } from './core/index.js';
 
-/** Every subcommand, in the order of the help. Without `run`, it is not built yet. */
+// Loaded only when called: `check` and `init` must not load node:sqlite, which the others need.
+const later = (file, name) => async (args, io) => (await import(file))[name](args, io);
+
+/**
+ * Every subcommand, in the order of the help. With `group`, it is not built yet: its `run` is a
+ * skeleton that throws `not built: <task>`, said as not built. A builder drops `group` when done.
+ */
 export const COMMANDS = {
-  check: { about: 'read .runline/work.yaml and .runline/fleet.yaml, print every problem or what was read', group: 1, run: check },
-  init: { about: 'write both files, commented, from what this folder holds; never over a file', group: 1, run: init },
-  coordinator: { about: 'hold the queue and the leases of a fleet', group: 3 },
-  machine: { about: 'take work from the coordinator on this machine', group: 3 },
-  sync: { about: 'what a machine says to the coordinator, over ssh', group: 3 },
-  ctl: { about: 'status, items, pause, resume, drain, retry, hold, log', group: 5 },
+  check: { about: 'read .runline/work.yaml and .runline/fleet.yaml, print every problem or what was read', run: check },
+  init: { about: 'write both files, commented, from what this folder holds; never over a file', run: init },
+  coordinator: { about: 'hold the queue and the leases of a fleet', group: 3, run: later('./coordinator.js', 'runCoordinator') },
+  machine: { about: 'take work from the coordinator on this machine', group: 3, run: later('./machine.js', 'runMachine') },
+  sync: { about: 'what a machine says to the coordinator, over ssh', group: 3, run: later('./sync.js', 'runSync') },
+  ctl: { about: 'status, items, pause, resume, drain, retry, hold, log, approve, refuse', group: 5, run: later('./ctl.js', 'runCtl') },
+  report: { about: 'what a run did, and what held it back', group: '6b', run: later('./proof.js', 'runReport') },
 };
 
-const built = () => Object.entries(COMMANDS).filter(([, command]) => command.run);
+const built = () => Object.entries(COMMANDS).filter(([, command]) => command.group === undefined);
 const line = ([name, { about }]) => `  runline work ${name.padEnd(12)}${about}\n`;
 
 export const help = () => `runline work: run the tasks of a project on your machines.
 
-${built().map(line).join('')}${built().length ? '\nNot built yet:\n' : 'None is built yet:\n'}${Object.entries(COMMANDS).filter(([, command]) => !command.run).map(line).join('')}
+${built().map(line).join('')}${built().length ? '\nNot built yet:\n' : 'None is built yet:\n'}${Object.entries(COMMANDS).filter(([, command]) => command.group !== undefined).map(line).join('')}
     --root <folder>    read this folder instead of the current one
     --help
 
@@ -41,9 +48,11 @@ export async function workMain(args, { print, complain, cwd, hostname }) {
     await complain(`runline work does not know ${name.slice(0, 40)}${near ? `, did you mean ${near}?` : ''}\nTry runline work --help\n`);
     return 2;
   }
-  if (!command.run) {
+  try {
+    return await command.run(rest, { print, complain, cwd, hostname });
+  } catch (error) {
+    if (!/^not built: /.test(error?.message ?? '')) throw error;
     await complain(`runline work ${name} is not built yet: it comes with group ${command.group} of the plan (openspec/changes/runline-work/tasks.md).\nNothing was started.\n`);
     return 1;
   }
-  return command.run(rest, { print, complain, cwd, hostname });
 }

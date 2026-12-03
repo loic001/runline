@@ -8,3 +8,16 @@ export { MAX_WORDS, MAX_KEY, formatProblem, named, open } from './shape.js';
 export { WORK_FILE, WORK_SHAPES, WORK_DEFAULTS, readWork, sameFolder } from './work-file.js';
 export { describeWork, describeFleet, describePlan, describeProblems } from './report.js';
 export { projectName, yamlWord, workYaml, fleetYaml } from './init.js';
+// The shapes and the pure parts of the work (docs/work-architecture.md). Each line names its part.
+export { LEASE_MS, STATUS_EVERY_MS, STATUS_STALE_MS, LOG_KEEP_MS, REQUEST_KEEP_MS, ATTEMPT_KINDS, FAIL_KINDS, REQUEUE_WHYS, ATTEMPT_MOVES, STAGE_MOVES, TABLES, isSha, itemId, parseItemId, attemptId, parseAttemptId, attemptBranch, stageBranch, canMove } from './types.js';
+export { PROTOCOL, MAX_LINE, MAX_LOG_CHUNK, parseReport, parseOrders, refusal, encode } from './protocol.js';
+export { readTasks, personReason, buildQueue, foldersOverlap } from './queue.js'; // A
+export { highestPresent, reserve, numberedName } from './numbers.js'; // A
+export { PER_ATTEMPT, headroom, leaseOf, place } from './placement.js'; // B
+export { instructions, attemptEnv, verdict, nextRun, specOf } from './attempts.js'; // C
+export { PACE, readStreamLine, totals, pace, wrongAccounts } from './usage.js'; // C
+export { nextMerge, refusals } from './merge-order.js'; // D
+export { VERBS, parseRequest, decide } from './ctl-rules.js'; // D
+export { releaseActions, stageStatus, whereIs, RELEASE_VERBS } from './release.js'; // E
+export { STATUS_SCHEMA, statusOf } from './status.js'; // 6.1
+export { reportOf } from './proof.js'; // 6b.2

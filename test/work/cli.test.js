@@ -19,9 +19,9 @@ test('runline work --help lists every subcommand, and so does runline work alone
   for (const args of [['work', '--help'], ['work', '-h'], ['work']]) {
     const got = run(...args);
     assert.deepEqual([got.status, got.stderr], [0, ''], args.join(' '));
-    for (const name of ['coordinator', 'machine', 'sync', 'ctl', 'check', 'init']) assert.match(got.stdout, new RegExp(`^  runline work ${name}\\b`, 'm'), name);
+    for (const name of ['coordinator', 'machine', 'sync', 'ctl', 'report', 'check', 'init']) assert.match(got.stdout, new RegExp(`^  runline work ${name}\\b`, 'm'), name);
   }
-  assert.deepEqual(Object.keys(COMMANDS), ['check', 'init', 'coordinator', 'machine', 'sync', 'ctl']);
+  assert.deepEqual(Object.keys(COMMANDS), ['check', 'init', 'coordinator', 'machine', 'sync', 'ctl', 'report']);
   assert.ok(WORK_HELP.includes('starts nothing'));
 });
 
@@ -30,7 +30,7 @@ test('the help of runline names runline work', () => {
 });
 
 test('a subcommand that is not built yet says so, starts nothing and ends with 1', async () => {
-  for (const name of ['coordinator', 'machine', 'sync', 'ctl']) {
+  for (const name of ['coordinator', 'machine', 'sync', 'ctl', 'report']) {
     const got = await told([name, 'anything', '--at-all']);
     assert.deepEqual([got.code, got.out], [1, ''], name);
     assert.match(got.err, new RegExp(`runline work ${name} is not built yet`), name);

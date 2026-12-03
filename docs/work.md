@@ -310,4 +310,4 @@ It is still read, exactly as before, when there is no `.runline/fleet.yaml`, and
 
 ## Not built yet
 
-`runline work coordinator`, `machine`, `sync` and `ctl` say so and end with 1. Nothing in `.runline/work.yaml` is acted on yet: no queue, no placement, no agent started, no guard enforced.
+`runline work coordinator`, `machine`, `sync`, `ctl` and `report` say so and end with 1. Nothing in `.runline/work.yaml` is acted on yet: no queue, no placement, no agent started, no guard enforced.
