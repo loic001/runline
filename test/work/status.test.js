@@ -3,7 +3,7 @@
 // names, no more and no fewer.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { STATUS_SCHEMA, statusOf } from '../../src/work/core/status.js';
@@ -81,6 +81,7 @@ test('status.json is replaced whole by a rename: a reader never sees half a file
   const got = JSON.parse(readFileSync(join(root, STATUS_FILE), 'utf8'));
   assert.deepEqual([got.schema, got.at], [STATUS_SCHEMA, T + STATUS_EVERY_MS]);
   assert.deepEqual(readdirSync(join(root, '.runline')), ['status.json']);
+  assert.equal(statSync(join(root, STATUS_FILE)).mode & 0o777, 0o600, 'it holds what machines and agents said: only its owner reads it');
 });
 
 test('the real coordinator writes status.json beside its state', async (t) => {

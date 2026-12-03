@@ -3,7 +3,7 @@
 import test from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentArgs, createRunner } from '../../src/work/attempt.js';
@@ -342,4 +342,27 @@ test('an agent left alive by a crash of the machine\'s process is stopped, with 
       } catch {}
     }
   }
+});
+
+test('review findings and red test output are redacted before they enter the report; the runner\'s files are 0600', async () => {
+  const secret = ['sk', '_live_', '4f9a8b7c6d5e4f3a2b1c0d9e'].join('');
+  const repo = fakeRepo();
+  const work = specOn(repo);
+  const { runner } = runnerFor({ commit: true, tick: true });
+  runner.start(work);
+  const { head } = await ended(runner, work.id);
+  const review = { ...work, id: 'atlas/billing/2.2/a2', kind: 'review', branch: null, from: head, base: work.from };
+  const { runner: reviewer, folder } = runnerFor({ stream: [{ type: 'result', result: `finding: apps/config.js holds ${secret}` }] });
+  reviewer.start(review);
+  const said = await ended(reviewer, review.id);
+  assert.equal(said.findings.length, 1);
+  assert.ok(!said.findings[0].includes(secret), said.findings[0]);
+  const dir = join(folder, '.runline', 'attempts', review.id.replaceAll('/', '_'));
+  for (const file of ['state.json', 'log']) assert.equal(statSync(join(dir, file)).mode & 0o777, 0o600, file);
+  const { runner: red } = runnerFor({ commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { tests: { full: `node -e process.stdout.write("PAYMENT_TOKEN=${secret}");process.exit(1)`, folders: {} } });
+  red.start(spec);
+  const got = await ended(red, spec.id);
+  assert.equal(got.reason?.kind, 'tests-red');
+  assert.ok(!got.reason.output.includes(secret), got.reason.output);
 });

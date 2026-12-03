@@ -507,13 +507,13 @@ async function integrationMergesOf(snapshot, git = realGit) {
 /**
  * The status writer of a coordinator whose fleet.yaml is in `root`: the value of statusOf,
  * written to a temporary file then renamed over status.json, so a reader sees a whole file.
- * Readable by the person's page (0644): it holds no secret.
+ * Mode 0600: it holds words machines and agents wrote, read by the coordinator's own user.
  */
 export function statusWriter(root) {
   const path = join(root, STATUS_FILE);
   return async (rows) => {
     mkdirSync(join(root, '.runline'), { recursive: true });
-    await writeFile(`${path}.tmp`, `${JSON.stringify(statusOf(rows))}\n`, { mode: 0o644 });
+    await writeFile(`${path}.tmp`, `${JSON.stringify(statusOf(rows))}\n`, { mode: 0o600 });
     await rename(`${path}.tmp`, path);
   };
 }
