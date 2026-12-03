@@ -56,7 +56,9 @@ agents:
   timeLimit: 30m
   attempts: 3
   command: node ${AGENT} {file}
-${forbid.length ? `guard:\n  forbid: [${forbid.join(', ')}]\n` : ''}release:
+guard:
+  mergeEnv: [FAULTS, E2E_PLAN, E2E_DIR]
+${forbid.length ? `  forbid: [${forbid.join(', ')}]\n` : ''}release:
   stages:
     - name: development
       deploy: sh deploy.sh

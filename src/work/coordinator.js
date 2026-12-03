@@ -27,7 +27,7 @@ import { git as realGit } from './git.js';
 import { storeLogs, pruneLogs } from './logs.js';
 import { applyRequests } from './ctl.js';
 import { readProject as realReadProject } from './project.js';
-import { createMerger, parseMergeSubject } from './merge.js';
+import { checksFolder, createMerger, outside, parseMergeSubject } from './merge.js';
 import { createStageRunner } from './release.js';
 import { createRunner } from './attempt.js';
 import { STATE_FILE } from './state.js';
@@ -507,13 +507,14 @@ export function statusWriter(root) {
  * undone by a push race asks the same review again. A review the runner reports lost (the
  * coordinator died while it ran) is no verdict: it is asked again under the next id, `<id>.2`,
  * `<id>.3`, so a restart walks the same ids to the first one that ended. `wait` is how it waits
- * between two looks; a `signal` aborted (the merge job is given up) ends the wait at once.
+ * between two looks; a `signal` aborted (the merge job is given up) ends the wait at once. `env`
+ * is the review agent's whole environment (`checkEnv`), never the coordinator's.
  */
 export function reviewer(runner, wait) {
-  return async (spec, cwd, signal) => {
+  return async (spec, cwd, signal, env) => {
     for (let k = 1; ; k += 1) {
       const id = k === 1 ? spec.id : `${spec.id}.${k}`;
-      runner.start({ ...spec, id });
+      runner.start({ ...spec, id }, env);
       let got;
       for (;;) {
         if (signal?.aborted) throw new Error('the merge was given up during its review');
@@ -540,7 +541,8 @@ export function reviewer(runner, wait) {
  *   halt: the merges under way are given up, as by a process that dies, and a later coordinator runs them again
  */
 export function coordinatorOf({ clock, state, root, projects, machine, env, say, fleet, readProject = realReadProject, reviewWait = () => clock.sleep(2_000) }) {
-  const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env }), reviewWait);
+  // the merge reviews run outside the root, with the environment each merge gives (`checkEnv`); none given, nothing but PATH
+  const review = reviewer(createRunner({ clock, folder: outsideRoot(root, join(checksFolder(root), 'reviews')), env: { PATH: env.PATH ?? '/usr/bin:/bin' } }), reviewWait);
   const workersOf = projectWorkers({ clock, state, root, env, review });
   return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, writeStatus: statusWriter(root) }), idle: workersOf.idle, halt: workersOf.halt };
 }
@@ -564,7 +566,7 @@ export function projectWorkers({ clock, state, root, env, review, git = realGit 
         if (cloned.code !== 0) throw new Error(`git clone ${snapshot.remote}: ${cloned.err.trim()}`);
       }
       one = { folder, latest: null, stages: null };
-      one.merger = createMerger({ clock, state, project, folder, env, review, read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
+      one.merger = createMerger({ clock, state, project, folder, env, review, checks: outsideRoot(root, checksFolder(folder)), read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
       made.set(project, one);
     }
     one.latest = { snapshot, queue };
@@ -580,6 +582,12 @@ export function projectWorkers({ clock, state, root, env, review, git = realGit 
     await Promise.all([...made.values()].map((one) => one.merger.halt()));
   };
   return workersOf;
+}
+
+/** `path`, when it lies outside the coordinator's root; else it throws: code an attempt wrote never runs where the state is. */
+function outsideRoot(root, path) {
+  if (!outside(path, root)) throw new Error(`${path} is inside ${root}: the merge checks and reviews must run outside the coordinator's folder`);
+  return path;
 }
 
 function option(args, name) {

@@ -2,9 +2,11 @@
 // the fake state, a fake suite and a fake review.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createMerger } from '../../src/work/merge.js';
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { createMerger, outside } from '../../src/work/merge.js';
 import { nextRun as realNextRun } from '../../src/work/core/attempts.js';
 import { applyRequests, submit } from '../../src/work/ctl.js';
 import { openFakeState } from './fakes/state.js';
@@ -18,10 +20,14 @@ const tasksWith = (ticked, more = {}) => tasksMd([['2. Store', ...['2.1 Make the
 const itemOf = (task, rank, folders = []) => ({ id: `atlas/billing/${task}`, project: 'atlas', change: 'billing', task, group: task.split('.')[0], title: `Task ${task}`, folders, numbered: [], rank, wait: null });
 
 /** A coordinator clone of the remote, as the merger sees it, and a way to push an attempt branch the way a machine does. */
-function world({ files = {}, realPolicy = false } = {}) {
+function world({ files = {}, realPolicy = false, realShell = false, env, full = 'npm test' } = {}) {
   const repo = fakeRepo({ files: { 'packages/db/migrations/0001_init.sql': 'create table a;\n', [TASKS]: tasksWith([]), ...files } });
   repo.git('push', '-q', 'origin', repo.integration);
-  const folder = `${repo.folder}-coordinator`;
+  // laid out as the coordinator lays it out: the state in <root>/.runline, the clone two levels below it
+  const root = join(repo.folder, '..', 'root');
+  mkdirSync(join(root, '.runline', 'clones'), { recursive: true });
+  writeFileSync(join(root, '.runline', 'state.db'), 'the state\n');
+  const folder = join(root, '.runline', 'clones', 'atlas');
   gitSync(repo.folder, 'clone', '-q', repo.remote, folder);
   const clock = fakeClock();
   const state = openFakeState();
@@ -34,8 +40,8 @@ function world({ files = {}, realPolicy = false } = {}) {
     const red = existsSync(join(cwd, config.redWhen));
     return { code: red ? 1 : 0, output: red ? 'suite: 1 failing' : 'suite: ok' };
   };
-  const review = async (spec, cwd) => {
-    reviews.push({ spec, cwd });
+  const review = async (spec, cwd, signal, reviewEnv) => {
+    reviews.push({ spec, cwd, env: reviewEnv });
     return { findings: config.findings };
   };
   const items = [];
@@ -44,8 +50,8 @@ function world({ files = {}, realPolicy = false } = {}) {
     return last ? { kind: 'merge', attempt: last.id } : { kind: 'wait' };
   };
   const specOf = ({ item, run }) => ({ id: `${item.id}/a${run.n}`, kind: run.run, project: 'atlas', from: run.from });
-  const read = async () => ({ work: WORK, items: [...items], project: {} });
-  const merger = createMerger({ clock, state, project: 'atlas', folder, review, shell, nextRun: realPolicy ? realNextRun : nextRun, specOf, read });
+  const read = async () => ({ work: { ...WORK, tests: { ...WORK.tests, full } }, items: [...items], project: {} });
+  const merger = createMerger({ clock, state, project: 'atlas', folder, review, ...(realShell ? {} : { shell }), env, nextRun: realPolicy ? realNextRun : nextRun, specOf, read });
 
   /** Pushes `run/billing/<task>/a<n>` from the base of the integration branch, as a machine does: its task ticked, unless `tick: false` or the files write tasks.md themselves. */
   const finish = (task, files, { n = 1, rank = Number(task.split('.')[1]), folders = [], push = [], tick = true } = {}) => {
@@ -74,7 +80,7 @@ function world({ files = {}, realPolicy = false } = {}) {
     await merger.idle();
     await merger.step(clock.now());
   };
-  return { repo, folder, clock, state, suites, reviews, config, merger, finish, step, remoteTip, remoteFile, items };
+  return { repo, root, folder, clock, state, suites, reviews, config, merger, finish, step, remoteTip, remoteFile, items };
 }
 
 const row = (w, task) => w.state.get('merges', `atlas/billing/${task}/a1`);
@@ -183,8 +189,9 @@ test('an item waits while an item that owns a folder it touched is running, then
   assert.equal(row(w, '2.1').life.state, 'merged');
 });
 
-test('the remote moved while the suite ran: nothing is lost, the next step merges on the new head', async () => {
+test('a guarded head moved while the suite ran: the merge is refused, the project paused, and nothing more merges until a person resumes it', async () => {
   const w = world();
+  const before = w.remoteTip();
   w.finish('2.1', { 'a.txt': 'a\n' });
   w.config.during = async () => {
     w.config.during = null;
@@ -194,13 +201,90 @@ test('the remote moved while the suite ran: nothing is lost, the next step merge
     w.repo.commit('someone else');
     w.repo.git('push', '-q', 'origin', w.repo.integration);
   };
+  await w.merger.step(w.clock.now());
+  await w.merger.idle();
+  await assert.rejects(w.merger.step(w.clock.now()), /ALARM atlas: the remote's integ\/main moved/);
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule, row(w, '2.1').life.file], ['refused', 'remote-moved', 'integ/main']);
+  assert.equal(w.state.get('attempts', 'atlas/billing/2.1/a1').life.reason.kind, 'refused-merge');
+  assert.equal(w.state.get('controls', 'atlas/billing/2.1').kind, 'stop');
+  assert.equal(w.state.get('meta', 'paused:atlas').by, 'merger');
+  assert.notEqual(w.remoteTip(), before);
+  assert.throws(() => w.remoteFile('a.txt'), 'nothing of the attempt reached the branch');
+  w.finish('2.2', { 'b.txt': 'b\n' });
   await w.step();
-  assert.equal(row(w, '2.1'), null);
-  assert.equal(w.remoteFile('other.txt'), 'o');
+  assert.equal(row(w, '2.2'), null, 'nothing merges while the alarm stands');
+  w.state.remove('meta', 'paused:atlas');
+  await w.step();
+  assert.equal(row(w, '2.2').life.state, 'merged');
+
+  const v = world();
+  v.finish('2.1', { 'a.txt': 'a\n' });
+  v.config.during = async () => {
+    v.config.during = null;
+    v.repo.git('push', '-q', 'origin', `${v.repo.head(`origin/${v.repo.integration}`)}:refs/heads/env/production`);
+  };
+  await v.merger.step(v.clock.now());
+  await v.merger.idle();
+  await assert.rejects(v.merger.step(v.clock.now()), /env\/production/);
+  assert.deepEqual([row(v, '2.1').life.rule, row(v, '2.1').life.file], ['remote-moved', 'env/production']);
+});
+
+test('a stage branch the stage runner moved while the suite ran is no alarm: the merge lands', async () => {
+  const w = world();
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  const deployed = w.remoteTip();
+  w.state.put('stageRuns', { id: 'atlas/staging/1', project: 'atlas', stage: 'staging', seq: 1, commit: deployed, life: { state: 'checking', at: 1 } });
+  w.config.during = async () => {
+    w.config.during = null;
+    w.repo.git('push', '-q', 'origin', `${deployed}:refs/heads/env/staging`);
+  };
   await w.step();
   assert.equal(row(w, '2.1').life.state, 'merged');
-  assert.equal(w.remoteFile('other.txt'), 'o');
-  assert.equal(w.remoteFile('a.txt'), 'a');
+});
+
+test('code an attempt wrote runs in the merge with nothing of the coordinator: no secret, no remote to push to, no path to its state', async () => {
+  const out = join(mkdtempSync(join(tmpdir(), 'runline-seen-')), 'seen.txt');
+  const w = world({ realShell: true, full: 'sh ./suite.sh', env: { PATH: process.env.PATH, HOME: process.env.HOME, DEPLOY_TOKEN: 'release-only-value' } });
+  const before = w.remoteTip();
+  w.finish('2.1', { 'suite.sh': [
+    `out=${out}`,
+    '{ echo "token=$DEPLOY_TOKEN"; echo "pwd=$(pwd)"; env; git remote -v; git config --list --show-origin; } > "$out" 2>&1',
+    'git push -q origin HEAD:refs/heads/env/production 2>/dev/null && echo pushed-by-origin >> "$out"',
+    'for up in .. ../.. ../../.. ../../../..; do test -f "$up/state.db" && echo approval >> "$up/state.db" && echo wrote-state >> "$out"; done',
+    // a suite that found the remote another way (the same unix user can read the disk): the coordinator sees it after
+    `git push -q ${w.repo.remote} HEAD:refs/heads/env/production && echo pushed-by-path >> "$out"`,
+    '',
+  ].join('\n') });
+  await w.merger.step(w.clock.now());
+  await w.merger.idle();
+  await assert.rejects(w.merger.step(w.clock.now()), /ALARM/);
+  const seen = readFileSync(out, 'utf8');
+  assert.doesNotMatch(seen, /release-only-value/, 'the token never reaches the suite');
+  assert.match(seen, /^token=$/m);
+  const pwd = /^pwd=(.*)$/m.exec(seen)[1];
+  assert.ok(outside(pwd, w.root), `the suite runs outside the coordinator's folder: ${pwd}`);
+  assert.ok(!seen.includes(w.root) && !seen.includes(realpathSync(w.root)), 'nothing the suite reads names the coordinator\'s folder');
+  assert.doesNotMatch(seen, /pushed-by-origin|wrote-state/);
+  assert.equal(readFileSync(join(w.root, '.runline', 'state.db'), 'utf8'), 'the state\n');
+  assert.deepEqual(w.state.list('approvals'), []);
+  assert.match(seen, /pushed-by-path/);
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule, row(w, '2.1').life.file], ['refused', 'remote-moved', 'env/production']);
+  assert.equal(w.remoteTip(), before, 'nothing was merged');
+  assert.deepEqual(w.reviews.map((r) => r.env.DEPLOY_TOKEN), [undefined], 'the review ran, without the token either');
+});
+
+test('the merge review gets the same environment from nothing, and reads a copy of the merge, never the project\'s remote', async () => {
+  const w = world({ env: { PATH: process.env.PATH, DEPLOY_TOKEN: 'release-only-value', CI: '1' } });
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  const [{ spec, cwd, env }] = w.reviews;
+  assert.equal(env.DEPLOY_TOKEN, undefined);
+  assert.equal(env.CI, undefined, 'a name the project does not list in guard.mergeEnv');
+  assert.deepEqual(Object.keys(env).toSorted(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'PATH', 'TMPDIR']);
+  assert.ok(outside(cwd, w.root) && outside(env.HOME, w.root));
+  assert.equal(spec.repo, cwd);
+  assert.equal(gitSync(cwd, 'remote').trim(), '');
 });
 
 test('a crash after the push: the row says merging, the remote has it, the step records the merge and pushes nothing', async () => {

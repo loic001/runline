@@ -35,7 +35,7 @@ const bootTime = () => Math.round(Date.now() / 1000 - uptime());
 /**
  * What the machine agent (part B) holds of the runner.
  * @typedef {object} Runner
- * @property {(spec: import('./core/types.js').AttemptSpec) => void} start   the same id twice starts once; an id it ever started is never started again; one whose result was acked is reported requeued, lost
+ * @property {(spec: import('./core/types.js').AttemptSpec, env?: Record<string, string>) => void} start   the same id twice starts once; an id it ever started is never started again; one whose result was acked is reported requeued, lost. `env`, when given, is the attempt's environment instead of the runner's (the merge review on the coordinator)
  * @property {(id: string, why: import('./core/types.js').RequeueWhy) => void} stop  the agent is ended, the attempt reports requeued with that why
  * @property {() => import('./core/types.js').AttemptReport[]} report   every attempt not yet forgotten, its last state
  * @property {() => import('./core/types.js').UsageSample[]} usage      samples not yet forgotten
@@ -227,7 +227,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (rec.requeue) return finish(rec, {});
     const text = instructions(spec);
     writeFileSync(file, text);
-    const agentEnv = { ...attemptEnv(env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
+    const agentEnv = { ...attemptEnv(rec.env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
     const polling = spec.branch ? pollPushes(rec) : null;
     const said = [];
     const heard = (line) => {
@@ -310,7 +310,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
   }
 
   return {
-    start(spec) {
+    start(spec, ownEnv) {
       const known = records.get(spec.id);
       if (known?.forgotten && !known.active) {
         // its result was acked, and the id is ordered again: a coordinator that lost its state.
@@ -324,7 +324,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       mkdirSync(paths(spec.id).dir, { recursive: true });
       let stop;
       const rec = {
-        id: spec.id, spec, active: true, forgotten: false, logAt: 0, logText: '', pushed: null, requeue: null,
+        id: spec.id, spec, env: ownEnv ?? env, active: true, forgotten: false, logAt: 0, logText: '', pushed: null, requeue: null,
         report: { id: spec.id, state: 'running', startedAt: clock.now(), head: null },
         stopped: new Promise((resolve) => { stop = resolve; }),
       };

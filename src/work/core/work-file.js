@@ -291,12 +291,14 @@ export function readWork(text, { file = WORK_FILE } = {}) {
   };
 
   // guard: enforced by the runner and the merge, not only said
-  const guarding = top.has('guard') ? s.map(top.get('guard'), 'guard', top.line('guard'), { known: ['removeEnv', 'blockHosts', 'protect', 'forbid'] }) : null;
+  const guarding = top.has('guard') ? s.map(top.get('guard'), 'guard', top.line('guard'), { known: ['removeEnv', 'mergeEnv', 'blockHosts', 'protect', 'forbid'] }) : null;
   const guarded = (name, takes, pattern, each, value, given) => (guarding?.has(name)
     ? values(s.wordList(guarding.get(name), `guard.${name}`, takes, pattern, each) ?? [])
     : byDefault(`guard.${name}`, value, given));
   const guard = {
     removeEnv: guarded('removeEnv', 'a list of names of environment variables', P.env, TAKES.env, 'nothing is removed from the environment of an agent', []),
+    // the only names of the coordinator's environment the merge suite and the merge review get, beside PATH and LANG
+    mergeEnv: guarded('mergeEnv', 'a list of names of environment variables', P.env, TAKES.env, 'none: the merge suite and review get PATH, LANG, an empty HOME and TMPDIR only', []),
     blockHosts: guarded('blockHosts', 'a list of names of hosts', P.host, TAKES.host, 'no host is blocked', []),
     protect: guarded('protect', 'a list of files and folders', P.glob, TAKES.glob, WORK_DEFAULTS.protect.join(', '), [...WORK_DEFAULTS.protect]),
     // the ctl requests refused for this project, to anyone: `retry` or `hold`, alone or with words of the item's title (5.4)

@@ -58,6 +58,7 @@ agents:
 
 guard:                          # enforced by the runner and the merge, not only said
   removeEnv: [PAYMENT_*, CLOUD_TOKEN]
+  mergeEnv: [CI]                # all the merge suite and review get of the coordinator's environment, with PATH and LANG
   blockHosts: [api.payments.example]
   protect: [.runline/, openspec/config.yaml]
   forbid: [retry deploy]        # ctl requests refused for this project, whoever asks
@@ -84,7 +85,7 @@ release:                        # where merged work goes live, stage after stage
 | `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, and a folder has one owner in the file: written once, in one group of one change. `Db` and `db` are two folders | no folder is owned |
 | `numbered` | by name, a `folder` and the `name` of its files, with `NN` where the number goes | nothing is numbered |
 | `agents` | `rules`, a file of the project given word for word to every agent; `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10; `command`, the agent an attempt runs (below) | no rules, `2h`, `3`, the default agent |
-| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
+| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `mergeEnv`, the only names of the coordinator's environment the merge suite and the merge review get, beside `PATH` and `LANG` (`removeEnv` still takes them out); `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, nothing of the coordinator's environment given to the merge, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
 
 | `release` | `stages`, where merged work goes live, in order (below) | nothing is deployed: work is merged and stays there |
 
@@ -491,6 +492,17 @@ An item is ready when the coordinator first sees its task open, and merged when 
 | suite and review of the merge | being merged: the full suite and the merge review |
 
 A numbered resource never holds an item: every ready item gets its number in the tick it is ready. From merged to each stage, the time goes to the deploy and check of a run that holds the item, a person's approval, a stopped stage, or the wait for the stage to take a newer commit.
+
+## What runline cannot protect
+
+The merge runs code an attempt wrote: the full suite, and a review agent reading that code. Runline runs both with nothing of the coordinator. Each merge is copied into a repository of its own, with no remote, in a folder of the system's temporary folder outside the coordinator's folder, so no path leads to `.runline/state.db`, the lock or the clones. Their environment is built from nothing: `PATH`, `LANG`, an empty `HOME` and `TMPDIR`, git told to read no system or global configuration (so no credential helper), and only the names `guard.mergeEnv` lists, without what `guard.removeEnv` takes. A review agent that needs its login names it there (`CLAUDE_CONFIG_DIR`, or the key's variable). The coordinator pushes the merge from its own clone, and only the commit whose tree was tested. After the suite and the review, it reads the remote's integration branch and every `env/<stage>` branch again: one that moved, except a stage branch the stage runner moved, refuses the merge, stops the item, pauses the project (`ALARM` on the coordinator's output, `paused` in `runline work ctl status`), and nothing more is merged or placed for it until `runline work ctl resume --project` after a person looked.
+
+That is not a wall. The suite runs as the coordinator's unix user, so it can read what that user can read: its ssh keys, a credential store, the state file if it finds the path. Runline sees a push it did not make and stops, after the fact. For real use, two things are required, outside runline:
+
+- **Server-side protection of the integration branch and of every `env/*` branch**: only the coordinator's key may push them, and no force push. Without it, a suite that finds a key can move a stage branch, and a pipeline that deploys `env/production` deploys it before runline's check runs.
+- **A unix user of its own for the coordinator** (task 5.5), whose home holds the state, the keys and the release environment in mode 600, and a different user, with no key that can push, for nothing else to run as. The merge suite and review run as the coordinator's user today.
+
+The suite could also run on a work machine as an attempt of its own; that is not built.
 
 ## Not built yet
 

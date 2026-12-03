@@ -238,6 +238,13 @@
             "$ref": "#/$defs/env"
           }
         },
+        "mergeEnv": {
+          "description": "The only names of the coordinator's environment given to the merge suite and the merge review, beside PATH and LANG; removeEnv still takes them out. By default none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/env"
+          }
+        },
         "blockHosts": {
           "description": "Hosts that agents and tests cannot reach.",
           "type": "array",

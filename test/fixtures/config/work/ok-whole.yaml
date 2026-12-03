@@ -28,6 +28,7 @@ agents:
 
 guard:                          # enforced by the runner and the merge, not only said
   removeEnv: [PAYMENT_*, CLOUD_TOKEN]
+  mergeEnv: [CI]
   blockHosts: [api.payments.example]
   protect: [.runline/, openspec/config.yaml]
   forbid: [retry deploy]        # ctl requests refused for this project, whoever asks

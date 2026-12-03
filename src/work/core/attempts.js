@@ -152,6 +152,26 @@ export function attemptEnv(env, removeEnv, attempt) {
 }
 
 /**
+ * The environment of code an attempt wrote when it runs on the coordinator (the merge suite and
+ * the merge review), built from nothing: never the coordinator's environment minus a list.
+ * PATH and LANG from `source`, HOME and TMPDIR the folders given, git told to read no system
+ * or global configuration (so no credential helper) and to ask for nothing, then the names
+ * `keep` lists (the project's `guard.mergeEnv`), then without every name `remove` takes.
+ * @param {Record<string, string | undefined>} source  the coordinator's environment
+ * @param {{ keep: string[], remove: string[], home: string, tmp: string }} options
+ * @returns {Record<string, string>}
+ */
+export function checkEnv(source, { keep, remove, home, tmp }) {
+  const env = {
+    PATH: source.PATH ?? '/usr/bin:/bin', LANG: source.LANG ?? 'C.UTF-8', HOME: home, TMPDIR: tmp,
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
+  };
+  for (const name of keep) if (typeof source[name] === 'string') env[name] = source[name];
+  const gone = removed(remove);
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !gone(name)));
+}
+
+/**
  * The verdict of a work or fix attempt, from facts the runner read itself. 4.3.
  * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean }} facts
  * @returns {{ state: 'done', head: string } | { state: 'failed', reason: import('./types.js').FailReason }}
