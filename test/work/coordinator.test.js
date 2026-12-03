@@ -369,3 +369,18 @@ test('ctl requests are applied each tick with the items in view, and a paused pr
   assert.deepEqual(fleet.state.list('attempts'), []);
   assert.equal(fleet.state.list('events').find((e) => e.item === 'atlas/billing/1.1').state, 'ready');
 });
+
+test('the record says why a ready item was not started at each tick, and the slots each machine had', async () => {
+  const fleet = fleetOf({ project: TWO_CHANGES, fleet: slots({ beta: 1 }) });
+  await fleet.round();
+  const ready = fleet.state.list('events').filter((e) => e.state === 'ready').map((e) => [e.item, e.cause]);
+  assert.deepEqual(ready, [['atlas/search/1.1', 'slots']], 'billing 1.1 took the one slot');
+  await fleet.round();
+  assert.deepEqual(fleet.state.get('meta', 'fleet').history, [{ at: fleet.clock.now(), machines: { alpha: { slots: 0, account: 'main' }, beta: { slots: 1, account: 'main' }, gamma: { slots: 0, account: 'main' } } }], 'written once, while nothing changes');
+});
+
+test('a ready item held back by its account pace is recorded as waiting for usage', async () => {
+  const fleet = fleetOf({ project: TWO_CHANGES, fleet: slots({ beta: 2 }), parts: { pace: () => ({ kind: 'half', percent: 85, window: 'week' }) } });
+  await fleet.round();
+  assert.deepEqual(fleet.state.list('events').filter((e) => e.state === 'ready').map((e) => [e.item, e.cause]), [['atlas/search/1.1', 'usage']]);
+});

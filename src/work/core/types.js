@@ -306,8 +306,8 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {ItemId} item
  * @property {AttemptId} attempt
  * @property {{ state: 'merging', startedAt: Ms }
- *   | { state: 'merged', at: Ms, commit: Sha }
- *   | { state: 'red', at: Ms, output: string }
+ *   | { state: 'merged', at: Ms, commit: Sha, startedAt?: Ms }
+ *   | { state: 'red', at: Ms, output: string, startedAt?: Ms }
  *   | { state: 'refused', at: Ms, rule: string, file: string | null }} life
  */
 

@@ -29,16 +29,11 @@ test('the help of runline names runline work', () => {
   assert.match(run('--help').stdout, /runline work/);
 });
 
-test('a subcommand that is not built yet says so, starts nothing and ends with 1', async () => {
-  for (const name of ['report']) {
-    const got = await told([name, 'anything', '--at-all']);
-    assert.deepEqual([got.code, got.out], [1, ''], name);
-    assert.match(got.err, new RegExp(`runline work ${name} is not built yet`), name);
-    assert.match(got.err, /Nothing was started/);
-  }
-  const real = run('work', 'report');
+test('every subcommand is built: the help lists none as not built, and report without a state says so and ends with 1', () => {
+  assert.doesNotMatch(WORK_HELP, /Not built yet/);
+  const real = run('work', 'report', '--root', '/nowhere/at/all');
   assert.deepEqual([real.status, real.stdout], [1, '']);
-  assert.match(real.stderr, /not built yet/);
+  assert.match(real.stderr, /no state at \/nowhere\/at\/all\/\.runline\/state\.db/);
 });
 
 test('an unknown subcommand is refused with the nearest one', async () => {

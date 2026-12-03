@@ -116,6 +116,23 @@ test('one source per kind of adapter and project, ids and entries of the project
   assert.equal(await adapters[2].detect(ctx), false);
 });
 
+test('the work of a fleet, read in a folder of a project, reaches the page: the newest status of the folders, with its project', async () => {
+  const work = (at, name) => ({ answering: true, at, coordinator: name, machines: [], items: [], merged: [] });
+  const folderWork = { '/w/one': work(NOW - 20_000, 'old'), '/w/two': work(NOW - 5_000, 'new'), '/w/none': null };
+  const make = () => [{
+    id: 'work', label: 'Work', detect: () => true,
+    read: async ({ root }) => ({ schema: 1, source: { id: 'work', label: 'Work', status: 'ok', readAt: NOW }, ...(folderWork[root] && { work: folderWork[root] }), agents: [{ id: `work:${root.slice(3)}`, label: root, machine: 'beta' }] }),
+  }];
+  const [adapter] = projectAdapters([{ id: 'crm', label: 'crm', folders: ['/w/one', '/w/two', '/w/none'] }], make);
+  const snapshot = await adapter.read(ctx);
+  assert.equal(snapshot.work.coordinator, 'new');
+  assert.deepEqual(snapshot.agents.map((a) => [a.id, a.machine]), [['work-crm:one', 'beta'], ['work-crm:two', 'beta'], ['work-crm:none', 'beta']], 'where an agent runs is kept');
+  assert.equal(merge([snapshot], { now: NOW }).sources[0].work.coordinator, 'new');
+  const [alone] = projectAdapters([{ id: 'crm', label: 'crm', folders: ['/w/none'] }], make);
+  assert.equal('work' in (await alone.read(ctx)), false);
+  assert.equal((await withProject(make()[0], 'crm').read({ ...ctx, root: '/w/two' })).work.coordinator, 'new');
+});
+
 test('a folder that cannot be read is counted, the others are read', async () => {
   const [acme] = projectAdapters([{ id: 'crm', label: 'crm', folders: ['/w/one', '/w/broken'] }], fake);
   const snapshot = await acme.read(ctx);

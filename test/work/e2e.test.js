@@ -12,6 +12,8 @@ import { readWork } from '../../src/work/core/work-file.js';
 import { gitSync } from './fakes/repo.js';
 import { LEASE_MS } from '../../src/work/core/types.js';
 import { workMain } from '../../src/work/cli.js';
+import { recordOf } from '../../src/work/proof.js';
+import { reportOf } from '../../src/work/core/proof.js';
 import { STATE_FILE, openState } from '../../src/work/state.js';
 
 /** Every item merged once, on the branch and in the state. */
@@ -286,6 +288,28 @@ test('a long merge suite holds no tick: attempts are placed and finished while i
   assertMergedOnce(w, ITEMS);
   assertRanOnce(w);
   assert.deepEqual(w.violations, []);
+});
+
+test('the report counts a merge job\'s suite and review as the merge, and an item finished behind it as the merge queue', async (t) => {
+  const w = world();
+  t.after(w.cleanup);
+  await w.until(() => w.state.list('merges', (m) => m.life.state === 'merged').length === 1);
+  w.holdSuite(true);
+  await w.until(() => merging(w).length === 1);
+  const [held] = merging(w);
+  // the suite of this merge takes twelve rounds; other items finish meanwhile and wait behind it
+  for (let i = 0; i < 12; i += 1) await roundWithin(w);
+  w.holdSuite(false);
+  await w.until(released(w, ITEMS), { each: () => approveAll(w) });
+  const report = reportOf(recordOf(w.state));
+  assert.deepEqual(report.unbalanced, []);
+  const row = w.state.get('merges', held.attempt);
+  const own = report.items.find((one) => one.item === held.item);
+  assert.equal(own.causes.merge, row.life.at - row.life.startedAt, 'the held merge is counted from its start to the end of its job');
+  assert.ok(own.causes.merge >= 12 * 5_000, `${own.causes.merge} ms`);
+  const behind = report.items.filter((one) => one.item !== held.item && (one.causes['merge-queue'] ?? 0) >= 5 * 5_000);
+  assert.ok(behind.length > 0, `an item waited behind the held merge in the merge queue: ${JSON.stringify(report.items.map((one) => [one.item, one.causes]))}`);
+  for (const one of behind) assert.ok((one.causes.merge ?? 0) < own.causes.merge, 'its wait is not counted as its own merge');
 });
 
 test('the coordinator dies in the middle of a merge job: the next one runs that merge again, and it lands once', async (t) => {

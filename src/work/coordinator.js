@@ -11,14 +11,14 @@
 //   5. write attempts, orders per machine, events; the merger (D) and stage runner (E) step
 //   6. write status.json every 15 s (core/status.js), by rename
 import { existsSync, mkdirSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
 import { REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId, stageBranch } from './core/types.js';
 import { encode, parseReport } from './core/protocol.js';
 import { releaseElsewhere } from './core/report.js';
-import { adoptable, attemptAfter, fleetLimits, isLive, itemState, ordersFor, place, sameOrders } from './core/placement.js';
+import { adoptable, attemptAfter, fleetLimits, isLive, itemState, ordersFor, place, sameOrders, whyNotStarted } from './core/placement.js';
 import { buildQueue } from './core/queue.js';
 import { highestPresent, numberedName, reserve } from './core/numbers.js';
 import { nextRun, specOf } from './core/attempts.js';
@@ -31,8 +31,11 @@ import { createMerger, parseMergeSubject } from './merge.js';
 import { createStageRunner } from './release.js';
 import { createRunner } from './attempt.js';
 import { STATE_FILE } from './state.js';
+import { statusOf } from './core/status.js';
 
 export { STATE_FILE };
+/** Where the coordinator writes the page's view of the work, beside its state (task 6.1). */
+export const STATUS_FILE = '.runline/status.json';
 
 export const TICK_MS = 3_000;
 const PRUNE_EVERY_MS = 3_600_000;
@@ -60,7 +63,7 @@ export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, r
  * @property {(snapshot: import('./project.js').ProjectSnapshot, branches: { project: string, branch: string, head: string }[]) => Promise<{ project: string, resource: string, number: number, item: string }[]>} [numbersOf]  the numbers the newest attempt branch of each item adds, for the rebuild
  * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<{ project: string, stage: string, commit: string }[]>} [stagesOf]  the commit each stage branch holds, for the rebuild
  * @property {Partial<typeof PARTS>} [parts]
- * @property {(rows: object) => Promise<void>} [writeStatus]  task 6.1; none: no status.json
+ * @property {(rows: Parameters<typeof statusOf>[0]) => Promise<void>} [writeStatus]  task 6.1, every 15 s; none: no status.json
  * @property {(line: string) => void} [say]   what went wrong in a worker or a project, for the person
  */
 
@@ -123,7 +126,12 @@ export function createCoordinator(deps) {
     }
     prune(now);
     if (deps.writeStatus && now - statusAt >= STATUS_EVERY_MS) {
-      await deps.writeStatus({ now, coordinator: { machine: me, pid: process.pid, startedAt }, queues: queues.map(({ queue }) => queue), machines: state.list('machines'), attempts: state.list('attempts'), controls: state.list('controls'), stageRuns: state.list('stageRuns'), usage: state.list('usage', (u) => u.at > now - USAGE_READ_MS) });
+      await deps.writeStatus({
+        now, coordinator: { machine: me, pid: process.pid, startedAt }, fleet,
+        machines: state.list('machines'), attempts: state.list('attempts'), merges: state.list('merges'), stageRuns: state.list('stageRuns'),
+        projects: queues.map(({ snapshot, queue }) => ({ project: snapshot.work.project, stages: snapshot.work.release?.stages ?? [], queue })),
+        items: state.get('meta', 'items')?.items ?? {}, usage: state.list('usage', (u) => u.at > now - USAGE_READ_MS),
+      });
       statusAt = now;
     }
   }
@@ -181,7 +189,9 @@ export function createCoordinator(deps) {
         if (liveRow && !liveRow.spec) adopted.push({ item, row: liveRow });
         const next = item.wait ? { kind: 'wait' } : parts.nextRun({ attempts: rows, control, allowed: work.agents?.attempts ?? 3 });
         const newest = rows.at(-1);
-        states.set(item.id, itemState({ item, control, next, live: liveRow, merge: newest ? state.get('merges', newest.id) : null }));
+        const derived = itemState({ item, control, next, live: liveRow, merge: newest ? state.get('merges', newest.id) : null });
+        // a ready item keeps, as its cause, why it was not started: a person paused it, or what placement says below
+        states.set(item.id, derived.state === 'ready' ? { ...derived, cause: paused ? 'person' : 'head' } : derived);
         if (next.kind === 'run' && !item.wait && !paused && !liveRow) wanted.push({ item, next, rows });
       }
       // numbers for every item about to run, in queue order, before any spec names them
@@ -207,13 +217,16 @@ export function createCoordinator(deps) {
       }
     }
 
-    const decisions = place({
+    const view = {
       now, startedAt, coordinator: me, live, runs,
       machines: machines.map(({ m, row }) => ({
         row: { ...row, drained: row.drained ?? drainOf(wrong, m.name, now) }, slots: m.slots ?? 0, limits: fleetLimits(m.limits), account: m.account ?? null,
         pace: paces.get(m.account) ?? { kind: 'none', percent: 100, window: 'no account', resetAt: null },
       })),
-    });
+    };
+    const decisions = place(view);
+    for (const [item, cause] of whyNotStarted(view, decisions)) states.set(item, { ...states.get(item), cause });
+    const slots = Object.fromEntries(fleet.machines.map((m) => [m.name, { slots: m.work === false ? 0 : m.slots ?? 0, account: m.account ?? null }]));
 
     state.transaction(() => {
       for (const r of reserved) state.put('reservations', { ...r, id: `${r.project}/${r.resource}/${r.number}` });
@@ -238,6 +251,7 @@ export function createCoordinator(deps) {
       }
       writeOrders(state, fleet, now);
       writeEvents(state, queues, states, now);
+      writeFleet(state, slots, now);
     });
   }
 
@@ -367,9 +381,9 @@ function writeEvents(state, queues, states, now) {
   const read = new Set(queues.map(({ snapshot }) => snapshot.work.project));
   for (const [item, said] of states) {
     const was = before[item];
-    if (was && was.state === said.state && was.cause === said.cause) continue;
+    if (was && was.state === said.state && was.cause === said.cause && was.machine === said.machine && was.attempt === said.attempt) continue;
     state.append('events', { at: now, item, ...said, stage: null });
-    after[item] = { state: said.state, cause: said.cause };
+    after[item] = { state: said.state, cause: said.cause, machine: said.machine, attempt: said.attempt };
   }
   for (const item of Object.keys(before)) {
     if (states.has(item) || !read.has(item.split('/')[0])) continue;
@@ -377,6 +391,16 @@ function writeEvents(state, queues, states, now) {
     delete after[item];
   }
   state.put('meta', { name: 'items', items: after });
+}
+
+/**
+ * Step 5: the slots and account of each machine, kept with the time they changed, so the record
+ * of a run says how many slots it had (the report's idle slot time).
+ */
+function writeFleet(state, machines, now) {
+  const history = state.get('meta', 'fleet')?.history ?? [];
+  if (JSON.stringify(history.at(-1)?.machines) === JSON.stringify(machines)) return;
+  state.put('meta', { name: 'fleet', history: [...history, { at: now, machines }] });
 }
 
 function ctlView(state, queues, now) {
@@ -462,6 +486,20 @@ async function integrationMergesOf(snapshot, git = realGit) {
 }
 
 /**
+ * The status writer of a coordinator whose fleet.yaml is in `root`: the value of statusOf,
+ * written to a temporary file then renamed over status.json, so a reader sees a whole file.
+ * Readable by the person's page (0644): it holds no secret.
+ */
+export function statusWriter(root) {
+  const path = join(root, STATUS_FILE);
+  return async (rows) => {
+    mkdirSync(join(root, '.runline'), { recursive: true });
+    await writeFile(`${path}.tmp`, `${JSON.stringify(statusOf(rows))}\n`, { mode: 0o644 });
+    await rename(`${path}.tmp`, path);
+  };
+}
+
+/**
  * The review agent D's merger asks for: C's runner on the coordinator, one review at a time,
  * waited for. Its verdict is kept, never forgotten: the runner starts an id once, and a merge
  * undone by a push race asks the same review again. `wait` is how it waits between two looks.
@@ -494,7 +532,7 @@ export function reviewer(runner, wait) {
 export function coordinatorOf({ clock, state, root, projects, machine, env, say, fleet, readProject = realReadProject, reviewWait = () => clock.sleep(2_000) }) {
   const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env }), reviewWait);
   const workersOf = projectWorkers({ clock, state, root, env, review });
-  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf }), idle: workersOf.idle, halt: workersOf.halt };
+  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, writeStatus: statusWriter(root) }), idle: workersOf.idle, halt: workersOf.halt };
 }
 
 /**

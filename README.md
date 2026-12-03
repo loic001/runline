@@ -2,7 +2,7 @@
 
 See in five seconds where your coding agents are, what stopped, and what waits for you, and answer it. One page, on your machine, that reads, and writes one file, `runline.answers.md`, only when you press Apply.
 
-![The demo: steps, agents at work, what stopped, what waits, the timeline](docs/demo.png)
+![The demo: the summary, the plans, what waits, the machines and the work of a fleet, the agents at work](docs/demo.png)
 
 ## Start
 
@@ -28,6 +28,7 @@ The terminal prints an address with a token. Keep it to yourself: it opens the p
 | OpenSpec | `openspec/changes`, in every worktree; when each box was ticked, from the history; `loop/lanes/*.md` for starts and blocks |
 | Superpowers | `.superpowers/sdd` |
 | Ralph loop | `.claude/ralph-loop.local.md`, `loop/` |
+| Work of a fleet | `.runline/status.json`, written by `runline work coordinator`: machines, slots, items, merges |
 | Your notes | `runline.needs.md`: each open list item waits for you; `runline.answers.md`: what you answered |
 
 Where an agent works is told by the files it writes, the folders it goes to and where its commands run, then by the folder it was started in. An agent that has not done anything yet is shown where it was started. One that works in several folders is shown where it works at least half of the time. Only the two ends of a long log are read for this, so it can be wrong.

@@ -74,15 +74,21 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 
 ## 6. The page
 
-- [ ] 6.1 Write `status.json` every 15 s with a schema version, test first, and verify its fields against `docs/contract.md`
-- [ ] 6.2 Add the `work` adapter and its conformance test, and verify a stale file makes the page say the coordinator is not answering
-- [ ] 6.3 Show slots, items, leases and pacing per machine, item and attempt per agent, and "limited by usage" by the estimate, in the demo with an invented fleet, test first in the page tests, and verify no control to start, stop or move work appears
-- [ ] 6.4 Add a fake fleet to `runline --demo` and refresh `docs/demo.png`, and verify the demo test passes and no real name appears
+- [x] 6.1 Write `status.json` every 15 s with a schema version, test first, and verify its fields against `docs/contract.md`
+  - Note: `test/work/status.test.js`: the value, its fields against the table of docs/contract.md both ways, the 15 s rhythm, the rename, and the real coordinator writing it beside its state.
+- [x] 6.2 Add the `work` adapter and its conformance test, and verify a stale file makes the page say the coordinator is not answering
+  - Note: `test/work-adapter.test.js`: the conformance kit (13 rules), a fresh status, a stale one (60 s, edges included), a missing one with fleet.yaml, a refused one, an entry the schema refuses. `src/adapters/work.js`; `source.work` and `agents[].machine` in `src/core/schema.js`, documented in `docs/contract.md`.
+  - Note: the page says it (6.3): `test/web/work.test.js`, "a status older than 60 seconds says the coordinator is not answering", and the step of `test/web/page.test.js` run in Chrome.
+- [x] 6.3 Show slots, items, leases and pacing per machine, item and attempt per agent, and "limited by usage" by the estimate, in the demo with an invented fleet, test first in the page tests, and verify no control to start, stop or move work appears
+  - Note: `test/web/work.test.js` (the model, the machine rows and drawer, the items and merges, the agents' item and attempt, limited by usage, a silent coordinator, no control) and the Chrome step "the work of a fleet" in `test/web/page.test.js`. Per plan, "limited by usage" is said once under the one estimate of the page (`Finishes`), not in each plan row.
+- [x] 6.4 Add a fake fleet to `runline --demo` and refresh `docs/demo.png`, and verify the demo test passes and no real name appears
+  - Note: `test/demo.test.js` (machines alpha, beta, laptop, the work of project harbour, maya, the contract kit, no real name in the files or in what the demo says). `docs/demo.png` is made again with the harness of `test/web/chrome.js` (`page.shot()`) on `runline --demo`, 1440 x 1000: no script of the repository made it, the old image showed a page of before the summary and the machines.
 
 ## 6b. Proof on a demo project
 
 - [ ] 6b.1 Build the demo repository (three plans, about thirty small tasks with order, owners and a numbered resource, tests that take time, three environments as local services with deploy, check and rollback scripts, a scripted agent with prepared work), and verify `runline work check` passes on it and no real name appears
-- [ ] 6b.2 Write `runline work report` (tasks per hour, ready to merged, merged to each stage, idle slot time, failed attempts, usage, and time waited by cause), test first on a recorded run, and verify the waits add up to the run
+- [x] 6b.2 Write `runline work report` (tasks per hour, ready to merged, merged to each stage, idle slot time, failed attempts, usage, and time waited by cause), test first on a recorded run, and verify the waits add up to the run
+  - Note: `test/work/proof.test.js`: every cause worked out by hand on a small record, the waits of each item adding up to its time from ready to merged, a window, `--compare` saying two runs of one setting more than a tenth apart are not repeatable, and the run recorded from the end-to-end world (`test/fixtures/work-run/record.js`, `run.json`). The coordinator now records why a ready item was not started (`whyNotStarted` of placement), the slots of the fleet (meta `fleet`) and when a merge started.
 - [ ] 6b.3 Run the scripted proof on one machine with one slot, then on the fleet, twice each from the same commit, and verify the report of each and that two same runs agree within a tenth
 - [ ] 6b.4 Run the faults (machine stopped mid task, red merge, failed staging check, production approval and way back), and verify each outcome against work-release and work-placement
 - [ ] 6b.5 Run a small set with the real agent on the fleet, and verify the tasks merged pass the demo's tests and usage is reported per account

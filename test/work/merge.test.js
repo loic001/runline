@@ -390,3 +390,35 @@ test('a conflict in tasks.md that is not only ticks, or a conflict in another fi
   assert.equal(row(v, '2.2').life.state, 'red');
   assert.equal(v.remoteFile(TASKS), tasksWith(['2.1']).trim(), 'nothing of 2.2 reached the branch');
 });
+
+test('a merge keeps when it started, merged or red, so the record tells the suite and review from the queue before them', async () => {
+  const w = world();
+  const startedAt = w.clock.now();
+  w.config.during = () => w.clock.advance(90_000);
+  w.finish('2.1', { 'apps/api/billing.js': 'export const a = 1;\n' });
+  await w.step();
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.startedAt, row(w, '2.1').life.at], ['merged', startedAt, startedAt + 90_000]);
+  w.finish('2.2', { RED: 'x\n' });
+  await w.step();
+  assert.deepEqual([row(w, '2.2').life.state, row(w, '2.2').life.startedAt, row(w, '2.2').life.at], ['red', startedAt + 90_000, startedAt + 180_000]);
+});
+
+test('a merged or red row says when its job ended, not the later step that read it, and keeps when it started', async () => {
+  const w = world();
+  const startedAt = w.clock.now();
+  w.config.during = () => w.clock.advance(90_000);
+  w.finish('2.1', { 'apps/api/billing.js': 'export const a = 1;\n' });
+  await w.merger.step(w.clock.now());
+  await w.merger.idle();
+  w.clock.advance(3_000); // the tick that reads the job comes later
+  await w.merger.step(w.clock.now());
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.startedAt, row(w, '2.1').life.at], ['merged', startedAt, startedAt + 90_000]);
+  w.finish('2.2', { RED: 'x\n' });
+  const second = w.clock.now();
+  await w.merger.step(second);
+  await w.merger.idle();
+  w.clock.advance(3_000);
+  await w.merger.step(w.clock.now());
+  assert.deepEqual([row(w, '2.2').life.state, row(w, '2.2').life.startedAt, row(w, '2.2').life.at], ['red', second, second + 90_000]);
+  assert.equal(w.state.get('attempts', 'atlas/billing/2.2/a1').life.endedAt, second + 90_000);
+});

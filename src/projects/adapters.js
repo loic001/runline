@@ -12,6 +12,7 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Entries with the ids of the project and the project written in each. */
 export function intoProject(snapshot, project, rename) {
   const out = { schema: snapshot.schema, source: { ...snapshot.source, project } };
+  if (snapshot.work !== undefined) out.work = snapshot.work; // the work of a fleet belongs to no folder
   for (const kind of KINDS) {
     if (!Array.isArray(snapshot[kind])) continue;
     out[kind] = snapshot[kind].map((entry) => {
@@ -70,10 +71,13 @@ function combined(project, parts, bases, { timeoutMs = 20_000 } = {}) {
         }
       }
     }
+    // The folders may each hold a status of the work: the newest is the one the coordinator wrote last.
+    const work = ok.filter((s) => s.work).map((s) => s.work).toSorted((a, b) => (b.at ?? -1) - (a.at ?? -1))[0];
+    const told = work ? { work } : {};
     // A folder that cannot be read is told; the others still are.
     if (!ok.length) return { schema: SCHEMA, source: { ...source, status: 'error', error: bad[0].source.error }, ...lists };
     source.skipped += bad.length;
-    return { schema: SCHEMA, source: { ...source, status: 'ok' }, ...lists };
+    return { schema: SCHEMA, source: { ...source, status: 'ok' }, ...told, ...lists };
   }
 
   /** The first folder that knows the attempt answers. */

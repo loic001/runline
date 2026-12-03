@@ -10,6 +10,7 @@ import { createStore } from './lib/store.js';
 import { readAddress, writeAddress } from './model/address.js';
 import { NO_FILTER, barsIn, countLooks, firstStart, lastEnd, machineOfSource } from './model/lanes.js';
 import { machinesOf } from './model/machines.js';
+import { workOf } from './model/work.js';
 import { cluster, defaultView, place, windowOf } from './model/layout.js';
 import { boardOf, sourceNotes } from './model/board.js';
 import { planRows, summaryOf } from './model/overview.js';
@@ -57,7 +58,8 @@ function modelOf(s) {
   const width = Math.max(120, s.width);
   const all = board.lanes.map((lane) => ({ ...lane, ...place(lane.bars, win, width, dom.measure) }));
   const lanes = all.filter((l) => l.placed.length);
-  const machines = machinesOf(state, board.bars);
+  const work = workOf(state);
+  const machines = machinesOf(state, board.bars, work);
   const machineOf = machineOfSource(state);
   // With several machines, each source says which one it came from.
   const notes = sourceNotes(state, s.known.pending, now).map((n) => (machines.many ? { ...n, label: `${n.label} on ${machineOf(`${n.id}:`)}` } : n));
@@ -65,7 +67,7 @@ function modelOf(s) {
   const summary = summaryOf({ est: project ? estimates.projects.get(project) ?? null : estimates.all, board });
   const rows = planRows({ plans: board.plans, estimates: estimates.plans, state, board });
   return {
-    ...base, state, board, machines, machineOf, clock, project, choices: projectChoices(told, whole), estimates, summary, rows, projectLabel: !project && told?.list.length > 1 ? label : null,
+    ...base, state, board, machines, work, machineOf, clock, project, choices: projectChoices(told, whole), estimates, summary, rows, projectLabel: !project && told?.list.length > 1 ? label : null,
     view, win, width, lanes, here: countLooks(barsIn(board.counted, win)), hiddenLanes: all.length - lanes.length,
     ticks: ticks(win.from, win.to, width), marks: cluster(board.marks, win, width), notes,
     readAt: Math.max(...state.sources.map((x) => x.readAt), -1),

@@ -53,7 +53,7 @@ An item is never stored. At each tick the coordinator derives the state of every
 | State | Holds when | Derived by |
 | --- | --- | --- |
 | `waiting` with a cause | `ItemWait` is set: `order`, `depends` or `owner` | A, `buildQueue` |
-| `ready` | `wait` is null and `nextRun` asks for a run | A and C |
+| `ready` with why it was not started | `wait` is null and `nextRun` asks for a run; the cause is `whyNotStarted` of placement (`slots`, `machine`, `usage`, `owner`), or `person` when its project is paused | A, C and B |
 | `running` with a kind | an attempt of the item is `ordered` or `running` | C, `nextRun` |
 | `merge-queued` | the last review is clean | C, `nextRun` gives `merge` |
 | `merging` | its merge is `merging` | D |
@@ -139,8 +139,8 @@ A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` aft
 | `core/release.js` | what each stage does next, stage status, where an item is live, `approve` and `refuse` | E |
 | `release.js` | the stage runner worker of one project, stage branches | E |
 | `core/work-file.js`, `schemas/work.schema.json` | the `release` section and `agents.command` | E |
-| `core/status.js` | the value of `status.json` | task 6.1, not given yet |
-| `core/proof.js`, `proof.js` | `runline work report` | task 6b.2, not given yet |
+| `core/status.js` | the value of `status.json`, its fields in docs/contract.md | task 6.1 |
+| `core/proof.js`, `proof.js` | `runline work report`: where each item's time went, cause by cause | task 6b.2 |
 | `git.js`, `clock.js` | one way to run git, the real clock | shared, built |
 
 ## The loop

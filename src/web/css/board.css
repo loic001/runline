@@ -122,6 +122,17 @@ h1 { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 1
 .next { margin-top: 8px; color: var(--soft); font-size: 12px; }
 .next b { color: var(--ink); font-weight: 600; }
 
+/* The work of a fleet: read only, one line each. */
+.mwork { color: var(--soft); }
+.limited { display: block; }
+.coordinator-down { margin-top: 8px; font-size: 12px; }
+.coordinator-down.bad, .note.bad { color: var(--cut); }
+.work h3 { margin-top: 14px; font-size: 13px; font-weight: 600; }
+.work .rows li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 2fr); gap: 14px; padding: 5px 0; align-items: baseline; }
+.work .row-doing { white-space: normal; }
+.work .more { padding-left: 0; border-top: 0; font-size: 12px; }
+.plain { list-style: none; margin: 0; padding: 0; }
+
 /* Agents at work: one line each. */
 .row { display: grid; width: 100%; grid-template-columns: minmax(150px, 1fr) minmax(0, 1.7fr) 76px 190px; gap: 14px; padding: 6px 0; align-items: baseline; }
 .row:hover { background: var(--wash); }

@@ -33,9 +33,9 @@ export function barsOf(state, stale = false) {
     const note = [look === 'partial' || look === 'blocked' ? look : null, found, waits ? 'waits for you' : null].filter(Boolean).join(', ');
     return [{
       id: attempt.id, agentId: agent.id, runId: run?.id ?? null, agent, attempt, look, note, resumed: last.get(agent.id) !== attempt.id,
-      label: agent.label, lane: agent.lane, run: run?.title ?? null, machine: machineOf(agent.id),
+      label: agent.label, lane: agent.lane, run: run?.title ?? null, machine: agent.machine ?? machineOf(agent.id),
       from, to: Math.max(from, end), tail: look === 'quiet' ? state.now : null,
-      words: [agent.label, agent.lane, run?.title, tasks.get(agent.taskId)?.title, many && machineOf(agent.id)].filter(Boolean).join('\n').toLowerCase(),
+      words: [agent.label, agent.lane, run?.title, tasks.get(agent.taskId)?.title, many && (agent.machine ?? machineOf(agent.id))].filter(Boolean).join('\n').toLowerCase(),
     }];
   });
 }

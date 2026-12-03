@@ -140,7 +140,7 @@ export function createMerger(deps) {
     const head = attempt?.life.state === 'done' ? attempt.life.head : null;
     const commit = head ? await mergeCommitOf(integration, head) : null;
     await clean(integration);
-    if (commit) return state.put('merges', { ...row, life: { state: 'merged', at: now, commit } });
+    if (commit) return state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: now, commit } });
     const item = context.items.find((one) => one.id === row.item);
     if (!item || !head || !(await has(head))) return state.remove('merges', row.attempt);
     return start({ item, attempt, head }, context);
@@ -190,11 +190,11 @@ export function createMerger(deps) {
     return out;
   }
 
-  function fail(attempt, row, now, output) {
+  function fail(attempt, row, at, output) {
     const text = shortOutput(output);
     state.transaction(() => {
-      state.put('merges', { ...row, life: { state: 'red', at: now, output: text } });
-      state.put('attempts', { ...attempt, life: { state: 'failed', endedAt: now, reason: { kind: 'red-merge', output: text } } });
+      state.put('merges', { ...row, life: { state: 'red', startedAt: row.life.startedAt, at, output: text } });
+      state.put('attempts', { ...attempt, life: { state: 'failed', endedAt: at, reason: { kind: 'red-merge', output: text } } });
     });
   }
 
@@ -229,7 +229,8 @@ export function createMerger(deps) {
     job = { attempt: candidate.attempt.id, stop, result: null, done: null };
     const mine = job;
     mine.done = mergeJob(candidate, context, stop.signal).then(
-      (result) => { mine.result = result; },
+      // the end of the job is the end of the merge: the step that reads it comes up to a tick later
+      (result) => { mine.result = { ...result, endedAt: deps.clock.now() }; },
       (error) => { mine.result = error instanceof Halted ? { kind: 'halted' } : { kind: 'lost', why: error.message }; },
     );
   }
@@ -295,13 +296,13 @@ export function createMerger(deps) {
   }
 
   /** A finished job's result, written once, when its row still says merging. */
-  function apply(done, now) {
+  function apply(done) {
     const row = state.get('merges', done.attempt);
     if (row?.life.state !== 'merging') return;
     const { result } = done;
     const attempt = state.get('attempts', done.attempt);
-    if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', at: now, commit: result.commit } });
-    else if (result.kind === 'red' && attempt) fail(attempt, row, now, result.output);
+    if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit } });
+    else if (result.kind === 'red' && attempt) fail(attempt, row, result.endedAt, result.output);
     else if (result.kind === 'raced' || result.kind === 'red') state.remove('merges', done.attempt);
     // halted or lost: the row stays merging, and the next step finds it as after a crash
   }
@@ -311,7 +312,7 @@ export function createMerger(deps) {
     if (job?.result) {
       const done = job;
       job = null;
-      apply(done, now);
+      apply(done);
       if (done.result.kind === 'lost') throw new Error(`the merge of ${done.attempt} stopped, it runs again: ${done.result.why}`);
       return; // the next merge starts at the next step, on the branch as the remote has it then
     }

@@ -469,6 +469,27 @@ An agent that runs `runline work ctl` with `RUNLINE_ATTEMPT` set is always refus
 
 **Time and failures.** An attempt that outlives `agents.timeLimit` is stopped (SIGTERM, then SIGKILL) and fails. A task fails `agents.attempts` times at most before it stops for a person (`runline work ctl retry`). A machine that is lost, drained or paused for usage requeues the attempt without a failure, and the next one starts from the last pushed commit. The standard output and error are the attempt's log, kept on the coordinator 30 days.
 
+## The report
+
+`runline work report [--root <folder>] [--since <time>] [--until <time>] [--json]` reads the state of a run and prints, for the run or the window: tasks merged per hour; time from ready to merged (median, 90th percentile); time from merged to each stage; the share of slot time idle per machine; attempts failed by cause; agent usage per account; and where the time of the items went, cause by cause, with the largest limiter named. `runline work report --compare <state A> <state B>` prints two runs side by side. When they ran the same slots on the same machines and differ by more than a tenth, it says they are not repeatable and gives both numbers.
+
+An item is ready when the coordinator first sees its task open, and merged when its merge commit is pushed. Every piece of that time goes to one cause, so the causes of an item add up to its time:
+
+| Cause | The item was |
+| --- | --- |
+| agents at work, reviewing, fixing | an attempt of it was running, from its order to its end |
+| waiting for the next tick | done or failed on its machine, and the coordinator had not read it yet |
+| no free slot | ready, and every slot was taken |
+| no machine could take it | ready, slots were free, and no machine could take work: lost, drained, away or saturated |
+| usage pacing | ready, and the pace of the account withheld the slots that were free |
+| a folder owned by another item | waiting for, or not started beside, an item owning one of its folders |
+| order after another task | waiting for the task before it, or for a `waits` of work.yaml |
+| a person | held, stopped, or its project paused |
+| the merge queue | finished, waiting for the merger |
+| suite and review of the merge | being merged: the full suite and the merge review |
+
+A numbered resource never holds an item: every ready item gets its number in the tick it is ready. From merged to each stage, the time goes to the deploy and check of a run that holds the item, a person's approval, a stopped stage, or the wait for the stage to take a newer commit.
+
 ## Not built yet
 
-`runline work report` says so and ends with 1. `status.json` is not written, so the page does not show the work yet. `guard.blockHosts` is read and not enforced yet: an agent can reach those hosts.
+`guard.blockHosts` is read and not enforced yet: an agent can reach those hosts.

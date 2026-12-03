@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { needsAdapter } from '../../src/adapters/needs.js';
-import { DEMO_PROJECTS, demoAdapters, demoFleet, demoProjectAdapters } from '../../src/demo/index.js';
+import { DEMO_PROJECTS, demoAdapters, demoFleet, demoProjectAdapters, demoWork } from '../../src/demo/index.js';
 import { withProject } from '../../src/projects/adapters.js';
 import { loadFiles } from '../../src/server/files.js';
 import { serve } from '../../src/server/index.js';
@@ -190,27 +190,62 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.bar').length > 10";
     const { page } = await open({}, { fleet: demoFleet(Date.now()), ready });
     assert.deepEqual(await page.run("[...document.querySelectorAll('.mrow')].map((c) => c.className)"), ['mrow busy', 'mrow ok', 'mrow unreachable']);
-    assert.match(await page.run("document.querySelector('.next').textContent"), /^Next task: forge has the most room/);
-    assert.ok(await page.run("[...document.querySelectorAll('.live .mchip')].some((c) => c.textContent === 'forge')"));
-    assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'forge')"));
+    assert.match(await page.run("document.querySelector('.next').textContent"), /^Next task: beta has the most room/);
+    assert.ok(await page.run("[...document.querySelectorAll('.live .mchip')].some((c) => c.textContent === 'beta')"));
+    assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'beta')"));
     await clickOn(page, "document.querySelectorAll('.machine-open')[1]");
-    await page.until("!document.getElementById('drawer').hidden && document.getElementById('drawer-title').textContent === 'forge'");
-    assert.match(await page.run("document.querySelector('.drawer-body').innerText"), /Read over ssh as demo@forge[\s\S]*Load by core[\s\S]*At work \(1\)[\s\S]*e2e suite/);
-    await page.until("location.hash.includes('machine=forge')");
+    await page.until("!document.getElementById('drawer').hidden && document.getElementById('drawer-title').textContent === 'beta'");
+    assert.match(await page.run("document.querySelector('.drawer-body').innerText"), /Read over ssh as demo@beta[\s\S]*Load by core[\s\S]*At work \(1\)[\s\S]*e2e suite/);
+    await page.until("location.hash.includes('machine=beta')");
     await page.key('Escape');
     await page.until("document.getElementById('drawer').hidden");
     await page.run('document.activeElement.blur()');
     await page.key('m');
     await page.key('m');
-    await page.until("[...document.querySelectorAll('.bar')].length === 3 && location.hash.includes('only=forge')");
+    await page.until("[...document.querySelectorAll('.bar')].length === 3 && location.hash.includes('only=beta')");
     assert.equal(await page.run("document.querySelectorAll('.mrow.only').length"), 1);
     // The agents at work follow the same choice.
-    assert.deepEqual(await page.run("[...document.querySelectorAll('.live .row .mchip')].map((c) => c.textContent)"), ['forge', 'forge']);
+    assert.deepEqual(await page.run("[...document.querySelectorAll('.live .row .mchip')].map((c) => c.textContent)"), ['beta', 'beta']);
     await page.run('location.reload()');
     await page.until("document.readyState === 'complete' && document.querySelectorAll('.bar').length === 3");
     await clickOn(page, "[...document.querySelectorAll('.bar')].find((b) => b.getAttribute('aria-label').startsWith('e2e suite'))");
-    await page.until("document.querySelector('.drawer-body') && document.querySelector('.drawer-body').innerText.includes('Its log stays on forge')");
-    assert.match(await page.run("document.querySelector('.facts').innerText"), /Machine\s+forge/);
+    await page.until("document.querySelector('.drawer-body') && document.querySelector('.drawer-body').innerText.includes('Its log stays on beta')");
+    assert.match(await page.run("document.querySelector('.facts').innerText"), /Machine\s+beta/);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('the work of a fleet: slots, items, leases and pace of each machine, the stage of each merge, limited by usage; a silent coordinator says so; nothing to start, stop or move', async () => {
+    const now = Date.now();
+    const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.live .row').length === 7 && document.querySelectorAll('.work-item').length === 5";
+    const { page } = await open({ width: 1440, height: 900 }, { adapters: [...demoAdapters(now), demoWork(now)], fleet: demoFleet(now), folds: false, ready });
+    assert.deepEqual(await page.run("[...document.querySelectorAll('#app > *')].map((n) => n.className.split(' ').slice(0, 2).join(' '))"),
+      ['head', 'summary', 'plans', 'columns', 'work', 'live', 'fold stopped', 'fold timeline', 'foot']);
+    assert.match(await page.run("document.querySelector('.mrow.busy .mwork').innerText"), /1 of 3 slots, half pace/);
+    assert.match(await page.run("[...document.querySelectorAll('.mrow')].find((r) => r.innerText.includes('beta')).querySelector('.mwork').innerText"), /1 of 2 slots, drained by maya, half pace/);
+    assert.match(await page.run("document.querySelector('.figure.finish .limited').innerText"), /^limited by usage: main is at half pace: 85 % of its week used$/);
+    const items = await page.run("[...document.querySelectorAll('.work-item')].map((n) => n.innerText.replace(/\\s+/g, ' '))");
+    assert.match(items[0], /Spring tide colours\s*harbour\/tide-tables\/1\.10\s*running on alpha, attempt 1/);
+    assert.match(items[2], /Search\s*harbour\/harbour-map\/1\.2\s*ready, the account is at its limit/);
+    assert.match(await page.run("document.querySelector('.work-merged').innerText.replace(/\\s+/g, ' ')"), /harbour\/tide-tables\/1\.2\s*merged \d\d:\d\d, live in development.*harbour\/tide-tables\/1\.1\s*merged \d\d:\d\d, live in production/);
+    // The agents of the work, each on the machine where it runs, with its item and attempt.
+    assert.match(await page.run("[...document.querySelectorAll('.live .row')].find((r) => r.innerText.includes('Layers')).innerText.replace(/\\s+/g, ' ')"), /^beta\s*1\.1 Layers\s*Item harbour\/harbour-map\/1\.1, attempt 2 on beta/);
+    // A machine opened: its slots, pace, who drained it, items and leases.
+    await clickOn(page, "document.querySelectorAll('.machine-open')[1]");
+    await page.until("!document.getElementById('drawer').hidden && document.getElementById('drawer-title').textContent === 'beta'");
+    assert.match(await page.run("document.querySelector('.work-facts').innerText.replace(/\\s+/g, ' ')"), /Slots 1 of 2 in use, none free.*Pace half pace: 85 % of its week used.*Drained by maya: its disk is nearly full.*Leases harbour\/harbour-map\/1\.1\/a2 until \d\d:\d\d:\d\d/);
+    await page.key('Escape');
+    // A witness: no form, no field, no button of the work, and no button anywhere that acts on it.
+    assert.deepEqual(await page.run("[document.querySelectorAll('.work button, .work form, .work input, .work select, .work textarea, .work [onclick]').length, document.querySelectorAll('form, textarea, input').length]"), [0, 0], 'no field at all on the board: the timeline is closed');
+    assert.deepEqual(await page.run("[...document.querySelectorAll('#app button, #drawer button')].map((b) => b.innerText + ' ' + (b.getAttribute('aria-label') ?? '')).filter((t) => /\\b(start|stop|move|drain|retry|pause|resume|hold|requeue|cancel|kill)\\b/i.test(t))"), []);
+    assert.deepEqual(page.problems, []);
+  });
+
+  await step('a status older than a minute: the page says the coordinator is not answering, and shows its machines and agents as before', async () => {
+    const now = Date.now();
+    const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.live .row').length === 5 && document.querySelector('.coordinator-down')";
+    const { page } = await open({ width: 1440, height: 900 }, { adapters: [...demoAdapters(now), demoWork(now, { age: 5 * 60_000 })], fleet: demoFleet(now), folds: false, ready });
+    assert.match(await page.run("document.querySelector('.coordinator-down').innerText"), /^The coordinator is not answering\. Its last status is from \d\d:\d\d:\d\d, 5 min ago\.$/);
+    assert.deepEqual(await page.run("[document.querySelectorAll('.work').length, document.querySelectorAll('.mwork').length, document.querySelectorAll('.limited').length, [...document.querySelectorAll('.mrow')].map((c) => c.className)]"), [0, 0, 0, ['mrow busy', 'mrow ok', 'mrow unreachable']]);
     assert.deepEqual(page.problems, []);
   });
 
@@ -432,22 +467,22 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
 
   await step('machines and projects together: cards and switcher, the address keeps project, filter and open machine', async () => {
     const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.project').length === 3 && document.querySelectorAll('.bar').length > 10";
-    const { page } = await open({}, { adapters: demoProjectAdapters(Date.now()), projects: DEMO_PROJECTS, fleet: demoFleet(Date.now(), Date.now, { projects: true }), ready });
-    assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'forge')"));
+    const { page } = await open({}, { adapters: demoProjectAdapters(Date.now(), { work: false }), projects: DEMO_PROJECTS, fleet: demoFleet(Date.now(), Date.now, { projects: true }), ready });
+    assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'beta')"));
     await page.run("document.querySelectorAll('.project')[1].focus()");
     await page.key('Enter');
     await page.until("location.hash.includes('p=harbour')");
-    // forge tells its project: its agents stay in harbour, and count in its finish.
-    assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'forge')"));
+    // beta tells its project: its agents stay in harbour, and count in its finish.
+    assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'beta')"));
     assert.match(await page.run("document.querySelector('.summary').innerText"), /Tasks done\s+\d+ \/ 12/);
     await page.run('document.activeElement.blur()');
     await page.key('m');
     await page.key('m');
-    await page.until("location.hash.includes('only=forge') && location.hash.includes('p=harbour') && document.querySelectorAll('.bar').length === 3");
+    await page.until("location.hash.includes('only=beta') && location.hash.includes('p=harbour') && document.querySelectorAll('.bar').length === 3");
     await clickOn(page, "document.querySelectorAll('.machine-open')[1]");
-    await page.until("location.hash.includes('machine=forge')");
+    await page.until("location.hash.includes('machine=beta')");
     await page.run('location.reload()');
-    await page.until("document.readyState === 'complete' && document.querySelectorAll('.project')[1]?.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('.mrow.only').length === 1 && document.getElementById('drawer-title')?.textContent === 'forge'");
+    await page.until("document.readyState === 'complete' && document.querySelectorAll('.project')[1]?.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('.mrow.only').length === 1 && document.getElementById('drawer-title')?.textContent === 'beta'");
     assert.deepEqual(page.problems, []);
   });
 

@@ -106,7 +106,7 @@ test('a hosts file that cannot be read stops runline with its reason, before any
 
 test('--json output of any size reaches a pipe whole, with --demo too', () => {
   const got = spawnSync(process.execPath, [BIN, '--json', '--demo'], { encoding: 'utf8', timeout: 20_000 });
-  assert.equal(JSON.parse(got.stdout).agents.length, 13);
+  assert.equal(JSON.parse(got.stdout).agents.length, 15, 'the 13 agents of the demo and the 2 of its work');
 });
 
 test('--demo serves the page at the address it prints, and stops on a signal', async (t) => {
