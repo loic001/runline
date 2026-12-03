@@ -242,3 +242,27 @@ test('an attempt that ends on a limit message is requeued for usage, not failed'
   assert.deepEqual([got.state, got.why], ['requeued', 'usage']);
   assert.deepEqual(runner.usage().map((s) => s.limit), [{ resetAt: resetAt * 1000 }]);
 });
+
+test('a project command and the default agent go through the same runner, limits and checks', async () => {
+  const bin = temp('bin');
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\nexec node ${AGENT} "$@"\n`);
+  chmodSync(join(bin, 'claude'), 0o755);
+  const commands = [['scripted', `node ${AGENT} --instructions {file}`], ['default', null]];
+  const cases = [
+    ['done', { commit: true, tick: true }, {}],
+    ['not ticked', { commit: true }, {}],
+    ['time limit', { sleepMs: 20_000 }, { timeLimitMs: 500 }],
+    ['red tests', { commit: true, tick: true }, { tests: { full: 'false', folders: {} } }],
+    ['protected', { commit: true, tick: true }, { folders: ['.runline'] }],
+  ];
+  const outcomes = await Promise.all(commands.flatMap(([label, command]) => cases.map(async ([name, plan, more]) => {
+    const { runner } = runnerFor(plan, { env: { PATH: `${bin}:${process.env.PATH}` } });
+    const spec = specOn(fakeRepo(), { command, ...more });
+    runner.start(spec);
+    const got = await ended(runner, spec.id);
+    return [label, name, got.state, got.reason?.kind ?? null];
+  })));
+  const of = (label) => outcomes.filter(([l]) => l === label).map(([, ...rest]) => rest);
+  assert.deepEqual(of('scripted'), [['done', 'done', null], ['not ticked', 'failed', 'not-ticked'], ['time limit', 'failed', 'time-limit'], ['red tests', 'failed', 'tests-red'], ['protected', 'failed', 'checks-red']]);
+  assert.deepEqual(of('default'), of('scripted'));
+});
