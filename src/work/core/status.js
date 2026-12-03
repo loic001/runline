@@ -1,8 +1,15 @@
-// status.json (task 6.1, not given to a builder yet): what the page reads of the work, written
-// by the coordinator every 15 s by rename, schema versioned. Pure: the state's rows in, the
-// file's value out. Its fields go in docs/contract.md with 6.1.
+// status.json (task 6.1): what the page reads of the work, written by the coordinator every 15 s
+// by rename, schema versioned. Pure: the state's rows in, the file's value out. Every field is
+// named in docs/contract.md, "status.json" (test/work/status.test.js holds them together).
+
+import { LEASE_MS } from './types.js';
+import { headroom, isLive, leaseOf } from './placement.js';
+import { pace, totals } from './usage.js';
+import { liveStages, stageStatus } from './release.js';
 
 export const STATUS_SCHEMA = 1;
+/** The newest merges the file names, with where each is live. */
+export const STATUS_MERGES = 100;
 
 /**
  * @typedef {object} WorkStatus
@@ -10,18 +17,91 @@ export const STATUS_SCHEMA = 1;
  * @property {'work-status'} kind
  * @property {number} at
  * @property {{ machine: string, pid: number, startedAt: number }} coordinator
- * @property {{ name: string, slots: number, running: number, headroom: number, pace: import('./types.js').Pace, drained: string | null, lastSyncAt: number | null }[]} machines
- * @property {{ id: string, state: string, wait: import('./types.js').ItemWait | null, machine: string | null, attempt: string | null, failures: number }[]} items
- * @property {import('./types.js').PersonWait[]} persons
- * @property {import('./types.js').RefusedChange[]} refused
- * @property {{ project: string, stage: string, state: string, live: string | null }[]} stages
- * @property {{ account: string, day: number, week: number, month: number, pace: import('./types.js').Pace }[]} usage
+ * @property {{ name: string, account: string | null, slots: number, running: number, free: number, answering: boolean, lastSyncAt: number | null, away: string | null, drained: { by: string, why: string } | null, pace: import('./types.js').Pace, items: string[], leases: { attempt: string, item: string, expiresAt: number }[] }[]} machines
+ * @property {{ id: string, project: string, change: string, task: string, title: string, state: string, cause: string | null, wait: import('./types.js').ItemWait | null, machine: string | null, attempt: string | null, failures: number }[]} items
+ * @property {(import('./types.js').PersonWait & { project: string })[]} persons
+ * @property {(import('./types.js').RefusedChange & { project: string })[]} refused
+ * @property {{ item: string, project: string, commit: string, at: number, live: string | null }[]} merged
+ * @property {{ project: string, stage: string, state: string, live: string | null, awaiting: string | null }[]} stages
+ * @property {{ account: string, kind: string, day: number, week: number, month: number, unit: 'usd' | 'tokens', pace: import('./types.js').Pace }[]} usage
  */
 
+const NO_ACCOUNT = { kind: 'none', percent: 100, window: 'no account', resetAt: null };
+
 /**
- * @param {{ now: number, coordinator: WorkStatus['coordinator'], machines: object[], attempts: object[], queues: object[], controls: object[], stageRuns: object[], usage: object[] }} rows
+ * @param {{
+ *   now: number, coordinator: WorkStatus['coordinator'],
+ *   fleet: { accounts?: Record<string, { kind: string, monthlyCap: number | null }>, machines: { name: string, account: string | null, slots?: number, work?: boolean, limits?: object | null }[] },
+ *   machines: import('./types.js').MachineRow[], attempts: import('./types.js').Attempt[],
+ *   projects: { project: string, stages: import('./types.js').Stage[], queue: import('./types.js').Queue }[],
+ *   items: Record<string, { state: string, cause: string | null, machine?: string | null, attempt?: string | null }>,
+ *   merges: import('./types.js').Merge[], stageRuns: import('./types.js').StageRun[], usage: (import('./types.js').UsageSample & { machine: string })[],
+ * }} rows  `items`: the derived state of each item at the last tick (the meta row `items`)
  * @returns {WorkStatus}
  */
 export function statusOf(rows) {
-  throw new Error('not built: 6.1');
+  const { now, coordinator, fleet, attempts, projects, items, merges, stageRuns, usage } = rows;
+  const declared = new Map(fleet.machines.map((m) => [m.name, m.account ?? null]));
+  const paces = new Map(Object.entries(fleet.accounts ?? {}).map(([label, account]) => [label, pace({
+    samples: usage.filter((u) => u.account === label || (u.account === null && declared.get(u.machine) === label)),
+    account: { label, kind: account.kind, monthlyCapUsd: account.monthlyCap ?? null }, now,
+  })]));
+  const live = attempts.filter(isLive);
+
+  const machines = fleet.machines.map((m) => {
+    const row = rows.machines.find((one) => one.name === m.name) ?? null;
+    const mine = live.filter((a) => a.machine === m.name).sort((a, b) => (a.id < b.id ? -1 : 1));
+    const slots = m.work === false ? 0 : m.slots ?? 0;
+    const machinePace = paces.get(m.account) ?? NO_ACCOUNT;
+    const answering = Boolean(row?.lastSyncAt) && now - row.lastSyncAt <= LEASE_MS;
+    return {
+      name: m.name, account: m.account ?? null, slots, running: mine.length,
+      free: headroom({ slots, running: mine.length, limits: m.limits ?? null, metrics: row?.metrics ?? null, measured: row?.measured, pace: machinePace, drained: Boolean(row?.drained), away: Boolean(row?.away), reachable: answering }),
+      answering, lastSyncAt: row?.lastSyncAt ?? null, away: row?.away ?? null,
+      drained: row?.drained ? { by: row.drained.by, why: row.drained.why } : null,
+      pace: machinePace,
+      items: mine.map((a) => a.item),
+      leases: row ? mine.map((a) => ({ attempt: a.id, item: a.item, expiresAt: leaseOf(row, a, coordinator.startedAt).expiresAt })) : [],
+    };
+  });
+
+  const failures = (id) => attempts.filter((a) => a.item === id && a.life.state === 'failed').length;
+  const itemsOut = projects.flatMap(({ queue }) => queue.items.map((item) => {
+    const said = items[item.id];
+    return {
+      id: item.id, project: item.project, change: item.change, task: item.task, title: item.title,
+      state: said?.state ?? (item.wait ? 'waiting' : 'ready'), cause: said?.cause ?? item.wait?.kind ?? null, wait: item.wait,
+      machine: said?.machine ?? null, attempt: said?.attempt ?? null, failures: failures(item.id),
+    };
+  }));
+
+  const liveOf = new Map(projects.flatMap(({ project, stages }) => [...liveStages({
+    merges: merges.filter((m) => m.project === project), stages, runs: stageRuns.filter((r) => r.project === project),
+  })]));
+  const merged = merges.filter((m) => m.life.state === 'merged').sort((a, b) => b.life.at - a.life.at).slice(0, STATUS_MERGES)
+    .map((m) => ({ item: m.item, project: m.project, commit: m.life.commit, at: m.life.at, live: liveOf.get(m.item) ?? null }));
+
+  const stages = projects.flatMap(({ project, stages: list }) => {
+    const runs = stageRuns.filter((r) => r.project === project);
+    return stageStatus({ stages: list, runs }).map((s) => {
+      const waiting = runs.find((r) => r.stage === s.stage && r.life.state === 'awaiting-approval');
+      return { project, stage: s.stage, state: s.state, live: s.live, awaiting: waiting?.commit ?? null };
+    });
+  });
+
+  const sums = totals(usage, now);
+  const usageOut = Object.entries(fleet.accounts ?? {}).map(([label, account]) => {
+    const own = sums.filter((s) => s.account === label || (s.account === null && declared.get(s.machine) === label));
+    const unit = own.some((s) => s.unit === 'usd') ? 'usd' : 'tokens';
+    const sum = (period) => own.filter((s) => s.unit === unit).reduce((total, s) => total + s[period], 0);
+    return { account: label, kind: account.kind, day: sum('day'), week: sum('week'), month: sum('month'), unit, pace: paces.get(label) };
+  });
+
+  return {
+    schema: STATUS_SCHEMA, kind: 'work-status', at: now, coordinator,
+    machines, items: itemsOut,
+    persons: projects.flatMap(({ project, queue }) => queue.persons.map((p) => ({ project, ...p }))),
+    refused: projects.flatMap(({ project, queue }) => queue.refused.map((r) => ({ project, ...r }))),
+    merged, stages, usage: usageOut,
+  };
 }

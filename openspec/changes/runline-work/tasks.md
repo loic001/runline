@@ -74,7 +74,8 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 
 ## 6. The page
 
-- [ ] 6.1 Write `status.json` every 15 s with a schema version, test first, and verify its fields against `docs/contract.md`
+- [x] 6.1 Write `status.json` every 15 s with a schema version, test first, and verify its fields against `docs/contract.md`
+  - Note: `test/work/status.test.js`: the value, its fields against the table of docs/contract.md both ways, the 15 s rhythm, the rename, and the real coordinator writing it beside its state.
 - [ ] 6.2 Add the `work` adapter and its conformance test, and verify a stale file makes the page say the coordinator is not answering
 - [ ] 6.3 Show slots, items, leases and pacing per machine, item and attempt per agent, and "limited by usage" by the estimate, in the demo with an invented fleet, test first in the page tests, and verify no control to start, stop or move work appears
 - [ ] 6.4 Add a fake fleet to `runline --demo` and refresh `docs/demo.png`, and verify the demo test passes and no real name appears

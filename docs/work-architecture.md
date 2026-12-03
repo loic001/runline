@@ -139,7 +139,7 @@ A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` aft
 | `core/release.js` | what each stage does next, stage status, where an item is live, `approve` and `refuse` | E |
 | `release.js` | the stage runner worker of one project, stage branches | E |
 | `core/work-file.js`, `schemas/work.schema.json` | the `release` section and `agents.command` | E |
-| `core/status.js` | the value of `status.json` | task 6.1, not given yet |
+| `core/status.js` | the value of `status.json`, its fields in docs/contract.md | task 6.1 |
 | `core/proof.js`, `proof.js` | `runline work report` | task 6b.2, not given yet |
 | `git.js`, `clock.js` | one way to run git, the real clock | shared, built |
 

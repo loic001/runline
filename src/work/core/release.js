@@ -142,6 +142,20 @@ export function whereIs({ mergeCommit, stages, runs, contains }) {
 }
 
 /**
+ * Where each merged item of one project is live: item to the furthest stage, or null. A project's
+ * merges sit in merge order on its integration branch, so a merge commit holds every merge of
+ * that project made before it: containment is that order, with no git to read.
+ * @param {{ merges: import('./types.js').Merge[], stages: Stage[], runs: StageRun[] }} view  the merges and runs of the project
+ * @returns {Map<string, string | null>}
+ */
+export function liveStages({ merges, stages, runs }) {
+  const merged = merges.filter((m) => m.life.state === 'merged').toSorted((a, b) => a.life.at - b.life.at);
+  const order = new Map(merged.map((m, i) => [m.life.commit, i]));
+  const contains = (ancestor, commit) => order.has(ancestor) && order.has(commit) && order.get(ancestor) <= order.get(commit);
+  return new Map(merged.map((merge) => [merge.item, whereIs({ mergeCommit: merge.life.commit, stages, runs, contains })?.stage ?? null]));
+}
+
+/**
  * The verdict of a named person on one commit for one stage. Refused, with the rule: from an
  * attempt; for a project or stage that is not there; from a person the stage does not name (the
  * people of the project, for a stage that names none and is broken); for a commit the stage

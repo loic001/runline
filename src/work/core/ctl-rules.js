@@ -1,7 +1,7 @@
 // What `runline work ctl` may do (part D, tasks 5.3, 5.4; part E adds its verbs, 5b.4). Pure:
 // a request and a view in, a verdict out. The coordinator applies the effects.
 
-import { RELEASE_VERBS, whereIs } from './release.js';
+import { RELEASE_VERBS, liveStages } from './release.js';
 import { hasControl, hasUnseen, printable } from './secret.js';
 import { nearest } from './words.js';
 import { parseItemId } from './types.js';
@@ -88,14 +88,9 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 function liveByStage(view) {
   const where = new Map();
   for (const { project, stages } of view.projects) {
-    const merges = (view.merges ?? []).filter((m) => m.project === project && m.life.state === 'merged').toSorted((a, b) => a.life.at - b.life.at);
-    const order = new Map(merges.map((m, i) => [m.life.commit, i]));
-    const contains = (ancestor, commit) => order.has(ancestor) && order.has(commit) && order.get(ancestor) <= order.get(commit);
+    const merges = (view.merges ?? []).filter((m) => m.project === project);
     const runs = view.stageRuns.filter((run) => run.project === project);
-    for (const merge of merges) {
-      const live = whereIs({ mergeCommit: merge.life.commit, stages, runs, contains });
-      if (live) where.set(live.stage, [...(where.get(live.stage) ?? []), merge.item]);
-    }
+    for (const [item, stage] of liveStages({ merges, stages, runs })) if (stage) where.set(stage, [...(where.get(stage) ?? []), item]);
   }
   const rank = (stage) => -Math.max(...view.projects.map((p) => p.stages.findIndex((s) => s.name === stage)));
   return [...where].toSorted(([a], [b]) => rank(a) - rank(b));

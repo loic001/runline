@@ -81,6 +81,71 @@ Check yours with `runline/testing` and load it with `start()` from `runline/star
 
 The page filters every list by `project` (`src/web/model/projects.js`); an attempt and an interruption follow their agent.
 
+## status.json
+
+What `runline work coordinator` writes for the page, schema 1, at `.runline/status.json` beside its state (`<root>/.runline/state.db`). It is written at the first tick and then every 15 seconds, to a temporary file renamed into place, so a reader always reads a whole file. It holds no secret and is readable by the person (mode 644). The value is `statusOf` of `src/work/core/status.js`, pure; `test/work/status.test.js` checks that every field below is written and that nothing else is. A file older than 60 seconds (`STATUS_STALE_MS`) means the coordinator is not answering.
+
+| Field | What it holds |
+| --- | --- |
+| `schema` | 1 |
+| `kind` | `work-status` |
+| `at` | when the coordinator wrote it, ms |
+| `coordinator.machine` | the machine of fleet.yaml it runs on |
+| `coordinator.pid` | its process |
+| `coordinator.startedAt` | when it started, ms; leases run from here after a restart |
+| `machines[].name` | each machine of fleet.yaml, in its order |
+| `machines[].account` | the account label declared for it, or null |
+| `machines[].slots` | its slots; 0 for a machine shown only |
+| `machines[].running` | its live attempts (ordered or running) |
+| `machines[].free` | how many more attempts it would take now: `headroom` of placement, 0 when it does not answer |
+| `machines[].answering` | it synced within the lease (3 minutes) |
+| `machines[].lastSyncAt` | its last sync, ms, or null |
+| `machines[].away` | its own word for taking nothing (`on battery`), or null |
+| `machines[].drained` | null, or who drained it and why: |
+| `machines[].drained.by` | a person's name, or `runline` |
+| `machines[].drained.why` | in words |
+| `machines[].pace` | the pace of its account: `{ kind: free \| unread }`, `{ kind: half, percent, window }`, `{ kind: none, percent, window, resetAt }`, `{ kind: paused, resetAt }` |
+| `machines[].items[]` | the items of its live attempts |
+| `machines[].leases[].attempt` | one live attempt |
+| `machines[].leases[].item` | its item |
+| `machines[].leases[].expiresAt` | when it is lost without a sync, ms |
+| `items[].id` | each open item, `<project>/<change>/<task>`, in queue order |
+| `items[].project` | |
+| `items[].change` | |
+| `items[].task` | `2.2` |
+| `items[].title` | the words of the task |
+| `items[].state` | `waiting`, `ready`, `running`, `merge-queued`, `merging`, `merged`, `held`, `stopped` (docs/work-architecture.md) |
+| `items[].cause` | why: for `waiting` the wait (`order`, `depends`, `owner`), for `ready` why it was not started (`slots`, `machine`, `usage`, `owner`, `person`, `head`), for `running` the kind of attempt, for `stopped` and `held` the reason |
+| `items[].wait` | null, or `{ kind: order \| depends, after }`, `{ kind: owner, busy, folder }` |
+| `items[].machine` | the machine of its live attempt, or null |
+| `items[].attempt` | its live attempt, or the one being merged, or null |
+| `items[].failures` | its failed attempts |
+| `persons[].project` | a task left out because it waits for a person |
+| `persons[].change` | |
+| `persons[].task` | |
+| `persons[].title` | |
+| `persons[].reason` | why it waits for a person |
+| `refused[].project` | a listed change none of whose items is placed |
+| `refused[].change` | |
+| `refused[].reason` | |
+| `merged[].item` | the newest 100 merged items, newest first |
+| `merged[].project` | |
+| `merged[].commit` | its merge commit on the integration branch |
+| `merged[].at` | when it merged, ms |
+| `merged[].live` | the furthest stage whose live commit holds it, or null |
+| `stages[].project` | each stage of each project's `release` |
+| `stages[].stage` | |
+| `stages[].state` | `open`, `busy`, `stopped`, `broken` |
+| `stages[].live` | the commit live there, or null |
+| `stages[].awaiting` | the commit that waits for a person's approval there, or null |
+| `usage[].account` | each account of fleet.yaml |
+| `usage[].kind` | `subscription` or `api-key` |
+| `usage[].day` | used this UTC day, in `unit` |
+| `usage[].week` | this ISO week |
+| `usage[].month` | this month |
+| `usage[].unit` | `usd` when a cost is reported, else `tokens` |
+| `usage[].pace` | as `machines[].pace` |
+
 ## The server
 
 `runline [--demo] [--port n] [--no-open] [--json] [--read-only] [--hosts file] [--projects file] [--root folder]`. 127.0.0.1 only, port 4180, or any free one when it is taken and `--port` is not given. `serve()` in `src/server/index.js`.
