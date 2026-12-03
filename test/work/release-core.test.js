@@ -2,7 +2,7 @@
 // Every scenario of specs/work-release that the decisions alone settle is here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SOAK_CHECK_EVERY_MS, releaseActions, stageStatus, wayBack } from '../../src/work/core/release.js';
+import { RELEASE_VERBS, SOAK_CHECK_EVERY_MS, releaseActions, stageStatus, wayBack } from '../../src/work/core/release.js';
 import { deepFreeze } from './contracts/harness.js';
 
 const SHA = (c) => c.repeat(40);
@@ -128,4 +128,47 @@ test('the status of every stage: open, busy with its run, and what is live', () 
 test('the decisions are the same on the same snapshot, and the snapshot is not changed', () => {
   const v = view({ stageRuns: runs(['development', A, passed()]), merges: merged(A, B) });
   assert.deepEqual(releaseActions(v), releaseActions(v));
+});
+
+// ctl approve and refuse (task 5b.4): by a named person, for one exact commit.
+const CTL_VIEW = (stageRuns) => deepFreeze({
+  now: 500, projects: [{ project: 'harbour', people: ['maya', 'sam'], stages: STAGES, forbids: [] }],
+  items: [], controls: [], machines: [], stageRuns, approvals: [], log: [],
+});
+const ask = (verb, commit, caller = { kind: 'person', name: 'maya' }, stage = 'production') => deepFreeze({ seq: 7, at: 400, caller, verb, args: { project: 'harbour', stage, commit }, life: { state: 'pending' } });
+const waitingA = runs(['development', A, passed()], ['staging', A, passed(20)], ['production', A, { state: 'awaiting-approval' }]);
+
+test('a person the stage names approves one commit: one approval effect, for that commit, by that person', () => {
+  const got = RELEASE_VERBS.approve.decide(ask('approve', A), CTL_VIEW(waitingA));
+  assert.equal(got.ok, true, got.rule);
+  assert.deepEqual(got.effects, [{ kind: 'approval', approval: { project: 'harbour', stage: 'production', commit: A, verdict: 'approve', by: 'maya', at: 500, request: 7 } }]);
+  assert.deepEqual(RELEASE_VERBS.approve.decide(ask('approve', A), CTL_VIEW(waitingA)), got, 'the same request decides the same');
+  const refused = RELEASE_VERBS.refuse.decide(ask('refuse', A), CTL_VIEW(waitingA));
+  assert.equal(refused.effects[0].approval.verdict, 'refuse');
+  const session = RELEASE_VERBS.approve.decide(ask('approve', A, { kind: 'session', name: 'maya' }), CTL_VIEW(waitingA));
+  assert.equal(session.ok, true, 'a session names its person: a known limit until 5.5');
+});
+
+test('an agent, a person the stage does not name, and another commit are refused with the rule', () => {
+  const rule = (request) => {
+    const got = RELEASE_VERBS[request.verb].decide(request, CTL_VIEW(waitingA));
+    assert.equal(got.ok, false, JSON.stringify(request));
+    return got.rule;
+  };
+  assert.match(rule(ask('approve', A, { kind: 'attempt', attempt: 'harbour/billing/1.1/a1' })), /^an attempt never approves/);
+  assert.match(rule(ask('refuse', A, { kind: 'attempt', attempt: 'harbour/billing/1.1/a1' })), /^an attempt never approves/);
+  assert.match(rule(ask('approve', A, { kind: 'person', name: 'sam' })), /^sam is not named to approve production/);
+  assert.match(rule(ask('approve', B)), /^staging never passed bbbbbbbbbbbb/, 'skipped stage: another commit than the one staging passed');
+  assert.match(rule(ask('approve', 'not-a-commit')), /^takes a full commit id/);
+  assert.match(rule(ask('approve', A, undefined, 'preview')), /^harbour has no stage preview/);
+  assert.match(rule({ ...ask('approve', A), args: { project: 'atlas', stage: 'production', commit: A } }), /^no project atlas/);
+  assert.match(rule(ask('approve', A, undefined, 'staging')), /^staging asks no approval/);
+});
+
+test('a commit that already ran in the stage is not approved again; a broken stage is approved by its people', () => {
+  const done = runs(['development', A, passed()], ['staging', A, passed(20)], ['production', A, passed(30)]);
+  assert.match(RELEASE_VERBS.approve.decide(ask('approve', A), CTL_VIEW(done)).rule, /^production already ran aaaaaaaaaaaa/);
+  const broken = runs(['development', A, passed()], ['development', B, { state: 'broken', at: 40, why: 'the way back failed' }]);
+  const acted = RELEASE_VERBS.approve.decide(ask('approve', A, { kind: 'person', name: 'sam' }, 'development'), CTL_VIEW(broken));
+  assert.equal(acted.ok, true, acted.rule);
 });

@@ -1,6 +1,8 @@
 // Release decisions (part E, tasks 5b.2, 5b.4, 5b.5). Pure: the stages, their runs, approvals
 // and merged commits in, what each stage does next out.
 
+import { isSha } from './types.js';
+
 /** @typedef {import('./types.js').Stage} Stage */
 /** @typedef {import('./types.js').StageRun} StageRun */
 
@@ -127,8 +129,38 @@ export function whereIs(input) {
   throw new Error('not built: 5b.5');
 }
 
-const notBuilt = () => {
-  throw new Error('not built: 5b.4');
+/**
+ * The verdict of a named person on one commit for one stage. Refused, with the rule: from an
+ * attempt; for a project or stage that is not there; from a person the stage does not name (the
+ * people of the project, for a stage that names none and is broken); for a commit the stage
+ * before never passed; for a commit the stage already ran, unless it waits for this verdict or the
+ * stage is broken. A first stage takes merged commits, which this view does not hold: its runner
+ * starts only a merged commit whatever is approved.
+ * @param {'approve' | 'refuse'} verdict
+ * @returns {import('./ctl-rules.js').CtlVerb['decide']}
+ */
+const judge = (verdict) => (request, view) => {
+  const { caller, args } = request;
+  const no = (rule) => ({ ok: false, rule });
+  if (caller.kind === 'attempt') return no('an attempt never approves nor refuses a stage: only a named person does');
+  const project = view.projects.find((one) => one.project === args.project);
+  if (!project) return no(`no project ${args.project}`);
+  const stage = project.stages.find((one) => one.name === args.stage);
+  if (!stage) return no(`${project.project} has no stage ${args.stage}`);
+  if (!isSha(args.commit)) return no('takes a full commit id, 40 hex characters: one exact commit');
+  const runs = view.stageRuns.filter((run) => run.project === project.project);
+  const own = historyOf(runs, stage.name);
+  const broken = own.under.state === 'broken' && !own.busy;
+  const approvers = stage.approve.length ? stage.approve : broken ? project.people : [];
+  if (!approvers.length) return no(`${stage.name} asks no approval: it is deployed without a person`);
+  if (!approvers.includes(caller.name)) return no(`${caller.name} is not named to approve ${stage.name}: ${approvers.join(', ')} may`);
+  if (stage.from !== 'merges' && !runs.some((run) => run.stage === stage.from && run.commit === args.commit && run.life.state === 'passed')) {
+    return no(`${stage.from} never passed ${args.commit.slice(0, 12)}: a commit reaches ${stage.name} only after it`);
+  }
+  const waiting = own.busy?.commit === args.commit && own.busy.life.state === 'awaiting-approval';
+  if (own.ran.has(args.commit) && !waiting && !broken) return no(`${stage.name} already ran ${args.commit.slice(0, 12)}: a verdict is given before a run`);
+  const approval = { project: project.project, stage: stage.name, commit: args.commit, verdict, by: caller.name, at: view.now, request: request.seq };
+  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} ${verdict === 'approve' ? 'approved' : 'refused'} ${args.commit.slice(0, 12)} for ${stage.name}` };
 };
 
 /**
@@ -136,6 +168,6 @@ const notBuilt = () => {
  * Read by core/ctl-rules.js VERBS. @type {Record<string, import('./ctl-rules.js').CtlVerb>}
  */
 export const RELEASE_VERBS = {
-  approve: { about: 'approve one commit for one stage, as a person the stage names', args: ['project', 'stage', 'commit'], acts: true, decide: notBuilt },
-  refuse: { about: 'refuse one commit for one stage, as a person the stage names', args: ['project', 'stage', 'commit'], acts: true, decide: notBuilt },
+  approve: { about: 'approve one commit for one stage, as a person the stage names', args: ['project', 'stage', 'commit'], acts: true, decide: judge('approve') },
+  refuse: { about: 'refuse one commit for one stage, as a person the stage names', args: ['project', 'stage', 'commit'], acts: true, decide: judge('refuse') },
 };
