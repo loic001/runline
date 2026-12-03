@@ -1,7 +1,9 @@
 // What `runline work check` says of two files that were read: pure words, no file opened.
 
 import { printable } from './secret.js';
-import { stageBranch } from './types.js';
+import { parseItemId, stageBranch } from './types.js';
+import { byRoom } from './placement.js';
+import { buildQueue, foldersOverlap } from './queue.js';
 import { sameFolder } from './work-file.js';
 
 const LABEL = 11;
@@ -78,23 +80,62 @@ export function describeFleet(fleet, defaults, file) {
   ]);
 }
 
+const taskOf = (id) => {
+  const at = parseItemId(id);
+  return at ? `${at.change} ${at.task}` : id;
+};
+const WAITS = {
+  order: (wait) => `after ${taskOf(wait.after)}, the task before it`,
+  depends: (wait) => `after ${taskOf(wait.after)}, which it waits for`,
+  owner: (wait) => `its folder ${wait.folder} is taken by ${taskOf(wait.busy)}`,
+};
+
 /**
- * What would be done with both files, as far as it can be said before the queue and the
- * placement exist: the changes in order, and the machines that have slots.
+ * What would be done now with both files and the tasks.md of each listed change (null: not
+ * there): the queue as the coordinator builds it, the items that start and on which machine, the
+ * others with why they wait. Nothing runs yet, so a machine takes work by its slots alone, in the
+ * coordinator's order of machines, and two items whose folders overlap never start together.
+ * @param {object} work
+ * @param {object} fleet
+ * @param {Record<string, string | null>} tasks
  */
-export function describePlan(work, fleet) {
-  const changes = work.run.map((item) => item.change);
+export function describePlan(work, fleet, tasks) {
   const workers = fleet.machines.filter((machine) => machine.work);
   const shown = fleet.machines.filter((machine) => !machine.work).map((machine) => machine.name);
   const why = [!workers.length && 'no machine has slots', !fleet.coordinator && 'no coordinator is named'].filter(Boolean);
   const slots = workers.reduce((sum, machine) => sum + machine.slots, 0);
+  const queue = buildQueue({ work, tasks });
+  const rooms = why.length ? [] : workers.map((machine) => ({ name: machine.name, busy: false, room: machine.slots }));
+  const started = [];
+  const waiting = [];
+  for (const item of queue.items) {
+    const taken = started.find((one) => foldersOverlap(item.folders, one.item.folders) !== null);
+    const wait = item.wait ?? (taken ? { kind: 'owner', busy: taken.item.id, folder: foldersOverlap(item.folders, taken.item.folders) } : null);
+    if (wait) {
+      waiting.push(`${taskOf(item.id)}: ${WAITS[wait.kind](wait)}`);
+      continue;
+    }
+    const best = rooms.filter((r) => r.room > 0).sort(byRoom(fleet.coordinator))[0];
+    if (!best) {
+      waiting.push(`${taskOf(item.id)}: no slot is free`);
+      continue;
+    }
+    best.room -= 1;
+    started.push({ item, machine: best.name });
+  }
+  const missing = work.run.map((one) => one.change).filter((change) => tasks[change] == null);
   return clean([
-    'What would be done:',
-    ...row('queued', [changes.length ? `the open tasks of ${changes.join(', then ')}${changes.length > 1 ? ', in that order' : ''}` : 'nothing: run lists no change']),
-    ...row('machines', [why.length ? `none would take them: ${why.join(', and ')}`
-      : `${and(workers.map((machine) => `${machine.name} (${many(machine.slots, 'slot')})`))} would take them, ${many(slots, 'agent')} at once at most${shown.length ? `; ${and(shown)} ${shown.length > 1 ? 'are' : 'is'} shown only` : ''}`]),
-    '  Which tasks are open, and which machine takes which, cannot be said yet: the queue and',
-    '  the placement are not built (groups 2 and 3 of the plan).',
+    'What would be done now:',
+    ...(work.run.length ? [] : row('queued', ['nothing: run lists no change'])),
+    ...(started.length ? row('start', started.map(({ item, machine }) => `${taskOf(item.id)} on ${machine}`)) : work.run.length ? row('start', ['nothing']) : []),
+    ...row('waiting', waiting),
+    ...row('person', queue.persons.map((p) => `${p.change} ${p.task} waits for a person: ${p.reason}`)),
+    ...row('refused', queue.refused.map((r) => `${r.change}: ${r.reason}`)),
+    ...row('missing', missing.map((change) => `${change} has no tasks.md in this folder`)),
+    ...row('machines', [why.length ? `none takes work: ${why.join(', and ')}`
+      : `${and(workers.map((machine) => `${machine.name} (${many(machine.slots, 'slot')})`))} take work, ${many(slots, 'agent')} at once at most${shown.length ? `; ${and(shown)} ${shown.length > 1 ? 'are' : 'is'} shown only` : ''}`]),
+    `  The tasks are read in this folder; the coordinator reads them on ${work.integration}. Here a machine`,
+    '  takes work by its slots; when it runs, by its load and memory too.',
   ]);
 }
 

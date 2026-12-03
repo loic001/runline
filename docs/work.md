@@ -348,16 +348,18 @@ $ runline work check
     machines.viewer.runline  the runline command of that machine
     machines.viewer.slots    none: shown on the page, never given work
 
-What would be done:
-  queued     the open tasks of billing, then search, in that order
-  machines   alpha (16 slots) and laptop (3 slots) would take them, 19 agents at once at most; viewer is shown only
-  Which tasks are open, and which machine takes which, cannot be said yet: the queue and
-  the placement are not built (groups 2 and 3 of the plan).
+What would be done now:
+  start      nothing
+  missing    billing has no tasks.md in this folder
+             search has no tasks.md in this folder
+  machines   alpha (16 slots) and laptop (3 slots) take work, 19 agents at once at most; viewer is shown only
+  The tasks are read in this folder; the coordinator reads them on integ/main. Here a machine
+  takes work by its slots; when it runs, by its load and memory too.
 
 Both files are valid. Nothing was started.
 ```
 
-It does not yet list the items that would be queued, nor which machine would take which: that comes with the queue and the placement.
+With the `tasks.md` of the listed changes in the folder, it says what the coordinator would start now and on which machine, and why each other open task waits: the task before it, a task of another change it `waits` for, a folder another task takes, no free slot, or a person. Nothing runs during a check, so a machine takes work by its slots alone; the coordinator also weighs the load and memory each machine reports.
 
 ## `runline work init`
 

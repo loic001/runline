@@ -64,11 +64,13 @@ test('a good pair: what was read, the changes in order, the machines with slots,
     machines.viewer.runline  the runline command of that machine
     machines.viewer.slots    none: shown on the page, never given work
 
-What would be done:
-  queued     the open tasks of billing, then search, in that order
-  machines   alpha (16 slots) and laptop (3 slots) would take them, 19 agents at once at most; viewer is shown only
-  Which tasks are open, and which machine takes which, cannot be said yet: the queue and
-  the placement are not built (groups 2 and 3 of the plan).
+What would be done now:
+  start      nothing
+  missing    billing has no tasks.md in this folder
+             search has no tasks.md in this folder
+  machines   alpha (16 slots) and laptop (3 slots) take work, 19 agents at once at most; viewer is shown only
+  The tasks are read in this folder; the coordinator reads them on integ/main. Here a machine
+  takes work by its slots; when it runs, by its load and memory too.
 
 Both files are valid. Nothing was started.
 `);
@@ -81,10 +83,56 @@ test('the smallest pair: the defaults applied are named, and without a coordinat
   assert.match(got.out, /    agents\.timeLimit {2}2h\n    agents\.attempts {3}3\n/);
   assert.match(got.out, /    guard\.protect {5}\.runline\/\n/);
   assert.match(got.out, /\.runline\/fleet\.yaml: read\. 1 machine; no coordinator\.\n {2}laptop {5}shown only: no slots, never given work; this machine\n/);
-  assert.match(got.out, /  queued {5}the open tasks of billing, then search, in that order\n {2}machines {3}none would take them: no machine has slots, and no coordinator is named\n/);
+  assert.match(got.out, / {2}machines {3}none takes work: no machine has slots, and no coordinator is named\n/);
   assert.match(got.out, /Both files are valid\. Nothing was started\.\n$/);
   const idle = await check(place(t, { work: WORK['ok-nothing-to-run'], fleet: FLEET['ok-blocks'] }));
-  assert.match(idle.out, /  queued {5}nothing: run lists no change\n {2}machines {3}laptop \(256 slots\) would take them, 256 agents at once at most; alpha is shown only\n/);
+  assert.match(idle.out, /  queued {5}nothing: run lists no change\n {2}machines {3}laptop \(256 slots\) take work, 256 agents at once at most; alpha is shown only\n/);
+});
+
+test('with the tasks of the folder: what starts now and on which machine, what waits and why, and still nothing started (1.4b)', async (t) => {
+  const work = `version: 1
+project: atlas
+integration: integ/main
+run:
+  - billing
+  - change: search
+    waits: { "1.1": billing 1.2 }
+  - payments
+people: [maya]
+tests: { full: npm test }
+owners:
+  billing:
+    "1": [db]
+    "2": [web]
+    "3": [db/migrations]
+    "4": [docs]
+`;
+  const fleet = 'version: 1\ncoordinator: alpha\naccounts:\n  main: subscription\nmachines:\n  alpha: { ssh: dev@10.0.0.11, root: /srv/atlas, account: main, slots: 1 }\n  laptop: { local: true, account: main, slots: 1 }\n';
+  const root = place(t, { work, fleet });
+  const tasks = (change, text) => {
+    mkdirSync(join(root, 'openspec/changes', change), { recursive: true });
+    writeFileSync(join(root, 'openspec/changes', change, 'tasks.md'), text);
+  };
+  tasks('billing', '## 1. Store\n\n- [x] 1.0 Add the folder\n- [ ] 1.1 Add the accounts table\n- [ ] 1.2 Add the invoices table\n\n## 2. Page\n\n- [ ] 2.1 Show the invoices\n- [ ] 2.2 Ask maya for the wording\n\n## 3. Numbers\n\n- [ ] 3.1 Add a migration\n\n## 4. Docs\n\n- [ ] 4.1 Write the guide\n');
+  tasks('search', '## 1. Index\n\n- [ ] 1.1 Index the accounts\n- [ ] 1.2 Rank the results\n');
+  const before = everything(root);
+  const got = await check(root);
+  assert.deepEqual([got.code, got.err], [0, '']);
+  assert.match(got.out, new RegExp(`What would be done now:
+  start      billing 1\\.1 on alpha
+             billing 2\\.1 on laptop
+  waiting    billing 1\\.2: after billing 1\\.1, the task before it
+             billing 3\\.1: its folder db/migrations is taken by billing 1\\.1
+             billing 4\\.1: no slot is free
+             search 1\\.1: after billing 1\\.2, which it waits for
+             search 1\\.2: after search 1\\.1, the task before it
+  person     billing 2\\.2 waits for a person: names maya
+  missing    payments has no tasks\\.md in this folder
+  machines   alpha \\(1 slot\\) and laptop \\(1 slot\\) take work, 2 agents at once at most
+  The tasks are read in this folder; the coordinator reads them on integ/main\\. Here a machine
+  takes work by its slots; when it runs, by its load and memory too\\.
+`));
+  assert.deepEqual(everything(root), before, 'nothing was written');
 });
 
 test('every problem of both files is printed at once, with file, line, key and nearest key; it ends with 1', async (t) => {
@@ -216,7 +264,7 @@ test('a file longer than 256 KB is not read, and what is printed never holds a c
   fleet.coordinator = `alpha${bell}`;
   fleet.machines[0].name = `alpha${bell}`;
   fleet.machines[0].ssh = `dev@10.0.0.11${bell}`;
-  const said = [...describeWork(work, [{ key: `k${bell}`, value: `v${bell}` }], '.runline/work.yaml'), ...describeFleet(fleet, [], '.runline/fleet.yaml'), ...describePlan(work, fleet)].join('\n');
+  const said = [...describeWork(work, [{ key: `k${bell}`, value: `v${bell}` }], '.runline/work.yaml'), ...describeFleet(fleet, [], '.runline/fleet.yaml'), ...describePlan(work, fleet, {})].join('\n');
   assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/);
   assert.match(said, /Project atlas\?\[2J\?\?\?;/);
 });
