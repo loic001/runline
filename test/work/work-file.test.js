@@ -1,7 +1,10 @@
 // .runline/work.yaml: what a project asks to build, and under which rules.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WORK_FILE, formatProblem, readWork } from '../../src/work/core/index.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { WORK_FILE, describeWork, formatProblem, readWork } from '../../src/work/core/index.js';
+import { AGENT_COMMAND_DEFAULT } from '../../src/work/core/work-file.js';
 import { CLASSES, SECRETS, SECRET_PARTS, assertMarked, fixtures, plain } from './fixtures.js';
 
 const ALL = fixtures('work');
@@ -21,8 +24,9 @@ test('the five-line file is accepted, and the defaults it takes are named', () =
     tests: { full: 'npm test', folders: {} },
     owners: {},
     numbered: {},
-    agents: { rules: null, timeLimit: { minutes: 120, written: '2h' }, attempts: 3 },
+    agents: { rules: null, timeLimit: { minutes: 120, written: '2h' }, attempts: 3, command: null },
     guard: { removeEnv: [], blockHosts: [], protect: ['.runline/'] },
+    release: null,
   });
   assert.deepEqual(defaults, [
     { key: 'people', value: 'nobody: no task waits for a person by name' },
@@ -50,8 +54,9 @@ test('the whole file of the design is read, and takes no default', () => {
     tests: { full: 'npm test', folders: { 'packages/db': 'npm test -w db' } },
     owners: { billing: { 2: ['packages/db', 'apps/api/src/billing'] } },
     numbered: { migrations: { folder: 'packages/db/migrations', name: 'NNNN_*.sql' } },
-    agents: { rules: '.runline/rules.md', timeLimit: { minutes: 120, written: '2h' }, attempts: 3 },
+    agents: { rules: '.runline/rules.md', timeLimit: { minutes: 120, written: '2h' }, attempts: 3, command: null },
     guard: { removeEnv: ['PAYMENT_*', 'CLOUD_TOKEN'], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'] },
+    release: null,
   });
 });
 
@@ -131,4 +136,75 @@ test('every fixture: the problems are the marked ones, with their lines, keys an
     }
     assert.deepEqual(got.problems.map((p) => p.line), got.problems.map((p) => p.line).sort((a, b) => a - b), `${f.name}: in the order of the file`);
   }
+});
+
+// The release section and the agent command (tasks 5b.1 and 5b.6).
+
+test('the release stages are read in order, each with where it takes from, how it deploys and is checked, who approves', () => {
+  const { work, defaults, problems } = read('ok-release');
+  assert.deepEqual(problems, []);
+  assert.deepEqual(work.release, {
+    stages: [
+      { name: 'development', from: 'merges', deploy: { kind: 'branch' }, check: 'npm run check:dev', soakMs: 0, approve: [], rollback: null },
+      { name: 'staging', from: 'development', deploy: { kind: 'command', command: 'npm run deploy:staging' }, check: 'npm run check:staging', soakMs: 600_000, approve: [], rollback: 'npm run rollback:staging' },
+      { name: 'production', from: 'staging', deploy: { kind: 'command', command: 'npm run deploy:prod' }, check: 'npm run check:prod', soakMs: 0, approve: ['maya'], rollback: null },
+    ],
+  });
+  assert.equal(work.agents.command, 'node scripts/agent.mjs {file}');
+  assert.deepEqual(defaults.filter((d) => d.key.startsWith('release.')), [
+    { key: 'release.stages.development.from', value: 'merges: the first stage takes the newest merged commit' },
+    { key: 'release.stages.development.soak', value: 'none: the commit passes when its check passes' },
+    { key: 'release.stages.development.approve', value: 'nobody: deployed without a person' },
+    { key: 'release.stages.development.rollback', value: 'the way back deploys the last commit that passed' },
+    { key: 'release.stages.staging.approve', value: 'nobody: deployed without a person' },
+    { key: 'release.stages.production.soak', value: 'none: the commit passes when its check passes' },
+    { key: 'release.stages.production.rollback', value: 'the way back deploys the last commit that passed' },
+  ]);
+});
+
+test('without a release section nothing is deployed, and without agents.command the default agent runs', () => {
+  const { work, defaults } = read('ok-smallest');
+  assert.equal(work.release, null);
+  assert.equal(work.agents.command, null);
+  assert.equal(AGENT_COMMAND_DEFAULT, 'claude -p {text} --output-format stream-json --verbose');
+  assert.ok(!defaults.some((d) => d.key.startsWith('release') || d.key === 'agents.command'));
+});
+
+test('a stage that deploys without a check is refused, and the stage is named', () => {
+  assert.deepEqual(read('no-release-check-missing').problems.map((p) => [p.line, p.key, p.message]), [
+    [11, 'release.stages.staging.check', 'is missing'],
+  ]);
+});
+
+test('an approver who is not a person of the file, and stages in a cycle, are refused with their lines', () => {
+  assert.deepEqual(read('only-release-approver-unknown').problems.map((p) => [p.line, p.key, p.message]), [
+    [15, 'release.stages.production.approve[2]', 'is not a person of people: only a person the file names approves a stage'],
+  ]);
+  assert.deepEqual(read('only-release-cycle').problems.map((p) => [p.line, p.key]), [[12, 'release.stages.staging.from'], [16, 'release.stages.production.from']]);
+  assert.match(read('only-release-cycle').problems[0].message, /^is in a cycle of stages: no commit could ever reach it$/);
+});
+
+test('the release machine is not named in the work file', () => {
+  const problem = read('no-release-shapes').problems.find((p) => p.key === 'release.runner');
+  assert.equal(problem.message, 'machines go in .runline/fleet.yaml, which serves every project: the file of a project names none');
+});
+
+const RELEASE_LINES = [
+  '  agents     no rules of the project, 2h at most for one attempt, 3 attempts for a task',
+  '             agent: node scripts/agent.mjs {file}',
+  '  release    development: the newest merge, deployed by its branch env/development, checked by npm run check:dev',
+  '             staging: what development passed, deployed by npm run deploy:staging, checked by npm run check:staging for 10m, back by npm run rollback:staging',
+  '             production: what staging passed, approved by maya, deployed by npm run deploy:prod, checked by npm run check:prod',
+];
+
+test('check tells the stages in order and the agent command, and the docs show what it tells', () => {
+  const { work, defaults } = read('ok-release');
+  const lines = describeWork(work, defaults, WORK_FILE);
+  const at = lines.findIndex((line) => line.startsWith('  agents'));
+  assert.deepEqual(lines.slice(at, at + 2).concat(lines.filter((line, i) => i > at && /^ {2}release| {13}\S+: (?:the newest|what)/.test(line))), RELEASE_LINES);
+  // without the section, check says nothing of a release, and nothing of the agent: the default runs
+  assert.ok(!describeWork(read('ok-smallest').work, [], WORK_FILE).some((line) => /release|agent:/.test(line)));
+  const docs = readFileSync(join(import.meta.dirname, '../../docs/work.md'), 'utf8');
+  for (const line of RELEASE_LINES.slice(2)) assert.ok(docs.includes(line), line);
+  assert.ok(docs.includes('`agents.command`') && docs.includes(AGENT_COMMAND_DEFAULT));
 });

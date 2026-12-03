@@ -1,13 +1,14 @@
 // .runline/work.yaml, in the repository of a project: what to build and under which rules.
-// Six sections, read top to bottom: what (run), who (people), how it is checked (tests),
-// who touches what (owners, numbered), what agents are told (agents), what is enforced (guard).
-// Only version, project, integration, run and tests.full are required.
+// Seven sections, read top to bottom: what (run), who (people), how it is checked (tests),
+// who touches what (owners, numbered), what agents are told (agents), what is enforced (guard),
+// and where merged work goes live (release). Only version, project, integration, run and
+// tests.full are required.
 
 import { named, open } from './shape.js';
 
 export const WORK_FILE = '.runline/work.yaml';
 
-const SECTIONS = ['version', 'project', 'integration', 'run', 'people', 'tests', 'owners', 'numbered', 'agents', 'guard'];
+const SECTIONS = ['version', 'project', 'integration', 'run', 'people', 'tests', 'owners', 'numbered', 'agents', 'guard', 'release'];
 const IN_FLEET = 'machines go in .runline/fleet.yaml, which serves every project: the file of a project names none';
 const ELSEWHERE = Object.fromEntries(['machines', 'machine', 'coordinator', 'accounts', 'account', 'fleet', 'hosts', 'ssh', 'slots', 'limits'].map((key) => [key, IN_FLEET]));
 
@@ -16,6 +17,8 @@ const NUMBER = '(?:0|[1-9][0-9]{0,2})'; // one spelling: no zero in front
 /** The shapes of the words of the file. The same sources are in schemas/work.schema.json. */
 export const WORK_SHAPES = {
   project: '^[a-z][a-z0-9-]{0,23}$',
+  // a stage names its branch env/<stage> and its rows in the state: no slash; `merges` is where the first one takes from
+  stage: '^(?!merges$)[a-z][a-z0-9-]{0,23}$',
   // a branch by the rules of git: not HEAD, no .., no //, no part that begins with a dot or a dash or ends in .lock, no / or dot at the end
   branch: '^(?!HEAD$)(?!/)(?!.*(?:\\.\\.|//|\\.lock(?:/|$)|(?:^|/)[.-]))[A-Za-z0-9._/-]{0,99}[A-Za-z0-9_-]$',
   change: '^[a-z0-9][a-z0-9-]{0,63}$',
@@ -33,12 +36,14 @@ export const WORK_SHAPES = {
   host: '^(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$',
 };
 const P = Object.fromEntries(Object.entries(WORK_SHAPES).map(([name, source]) => [name, new RegExp(source, 'u')]));
+const FROM = new RegExp(`^merges$|${WORK_SHAPES.stage}`, 'u');
 
 const TAKES = {
   project: 'a name of lower case letters, digits and dashes, 24 at most',
   branch: 'the name of a branch, as integ/main',
   change: 'the name of a change, as its folder in openspec/changes: lower case letters, digits and dashes',
   person: 'a name',
+  stage: 'the name of a stage: lower case letters, digits and dashes, 24 at most, and not merges',
   command: 'a command on one line',
   folder: 'a folder of the project (a path from its root, without ..)',
   file: 'a file of the project (a path from its root, without ..)',
@@ -48,6 +53,17 @@ const TAKES = {
 };
 
 export const WORK_DEFAULTS = { timeLimit: '2h', attempts: 3, protect: ['.runline/'] };
+
+/** The agent an attempt runs when `agents.command` is not written (docs/work-architecture.md). */
+export const AGENT_COMMAND_DEFAULT = 'claude -p {text} --output-format stream-json --verbose';
+const STAGE_DEFAULTS = {
+  from: 'merges: the first stage takes the newest merged commit',
+  soak: 'none: the commit passes when its check passes',
+  approve: 'nobody: deployed without a person',
+  rollback: 'the way back deploys the last commit that passed',
+};
+const STAGE_KEYS = ['name', 'from', 'deploy', 'branch', 'check', 'soak', 'approve', 'rollback'];
+const NO_MACHINE = Object.fromEntries(['runner', 'machine', 'machines'].map((key) => [key, IN_FLEET]));
 
 /** One way to write a folder: `./a`, `a/` and `a` are `a`. */
 export const sameFolder = (folder) => folder.split('/').filter((part) => part !== '' && part !== '.').join('/') || '.';
@@ -237,12 +253,14 @@ export function readWork(text, { file = WORK_FILE } = {}) {
   }
 
   // agents: what they are told, and how long and how often they try
-  const telling = top.has('agents') ? s.map(top.get('agents'), 'agents', top.line('agents'), { known: ['rules', 'timeLimit', 'attempts'] }) : null;
+  const telling = top.has('agents') ? s.map(top.get('agents'), 'agents', top.line('agents'), { known: ['rules', 'timeLimit', 'attempts', 'command'] }) : null;
   const told = (name) => Boolean(telling?.has(name));
   const agents = {
     rules: told('rules') ? s.words(telling.get('rules'), 'agents.rules', P.file, TAKES.file) : byDefault('agents.rules', 'no file: agents get no rules of the project', null),
     timeLimit: told('timeLimit') ? s.unit(telling.get('timeLimit'), 'agents.timeLimit', 'time') : byDefault('agents.timeLimit', WORK_DEFAULTS.timeLimit, { minutes: 120, written: WORK_DEFAULTS.timeLimit }),
     attempts: told('attempts') ? s.number(telling.get('attempts'), 'agents.attempts', { least: 1, most: 10 }, 'a whole number from 1 to 10') : byDefault('agents.attempts', String(WORK_DEFAULTS.attempts), WORK_DEFAULTS.attempts),
+    // null: the default agent, AGENT_COMMAND_DEFAULT. Not told as a default: see docs/work-build/e.md, Choices.
+    command: told('command') ? s.words(telling.get('command'), 'agents.command', P.command, TAKES.command, { command: true }) : null,
   };
 
   // guard: enforced by the runner and the merge, not only said
@@ -256,11 +274,90 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     protect: guarded('protect', 'a list of files and folders', P.glob, TAKES.glob, WORK_DEFAULTS.protect.join(', '), [...WORK_DEFAULTS.protect]),
   };
 
+  const release = top.has('release') ? readRelease(s, top, { people: top.has('people') ? people : [], byDefault }) : null;
+
   const work = {
     version: 1, project, integration,
     run: run.map(({ change, waits }) => ({ change, waits: waits.map(({ task, after }) => ({ task, after })) })),
-    people, tests, owners, numbered, agents, guard,
+    people, tests, owners, numbered, agents, guard, release,
   };
   const { value, problems } = s.done(work);
   return { work: value, defaults: value ? defaults : [], problems };
+}
+
+/**
+ * release: the stages a merged commit goes through, in order. Gives `{ stages: Stage[] }`.
+ * A stage takes from `merges` or from another stage, deploys by a command or by its branch
+ * env/<name>, and is always checked. The machine that runs them is named in fleet.yaml.
+ */
+function readRelease(s, top, { people, byDefault }) {
+  const fields = s.map(top.get('release'), 'release', top.line('release'), { known: ['stages'], required: ['stages'], elsewhere: NO_MACHINE });
+  if (!fields || !fields.has('stages')) return undefined;
+  const items = s.list(fields.get('stages'), 'release.stages', 'a list of stages, in the order a commit goes through them');
+  if (!items) return undefined;
+  if (!items.length) return void s.say(fields.line('stages'), 'release.stages', 'takes at least one stage: without a release section nothing is deployed');
+  const seen = new Map();
+  let before = null;
+  let names = 0;
+  const read = items.map((item, i) => {
+    let key = `release.stages[${i + 1}]`;
+    // the name first, so every other problem of the stage names it
+    const nameNode = item.kind === 'map' ? item.entries.find((entry) => entry.key === 'name') : undefined;
+    const name = nameNode ? s.words(nameNode.value, `${key}.name`, P.stage, TAKES.stage) : undefined;
+    if (name !== undefined) {
+      names += 1;
+      if (seen.has(name)) s.say(nameNode.line, `${key}.name`, `is listed twice: it is already stage ${seen.get(name) + 1} of release.stages`);
+      else {
+        seen.set(name, i);
+        key = named('release.stages', name);
+      }
+    }
+    const stage = s.map(item, key, item.line, { known: STAGE_KEYS, required: ['name', 'check'], elsewhere: NO_MACHINE, takes: 'a stage' });
+    if (!stage) return null;
+    const from = stage.has('from') ? s.words(stage.get('from'), `${key}.from`, FROM, 'merges, or the name of a stage') : null;
+    const command = (field) => (stage.has(field) ? s.words(stage.get(field), `${key}.${field}`, P.command, TAKES.command, { command: true }) : null);
+    const deploy = command('deploy');
+    const branch = stage.has('branch') ? s.truth(stage.get('branch'), `${key}.branch`, 'true: the pipeline deploys the branch env/<stage>') : null;
+    if (branch === false) s.say(stage.line('branch'), `${key}.branch`, 'takes true: the pipeline deploys the branch env/<stage>; for a command, write deploy');
+    if (stage.has('deploy') && stage.has('branch')) s.say(item.line, key, 'takes deploy, a command, or branch: true, not both');
+    else if (!stage.has('deploy') && !stage.has('branch')) s.say(item.line, key, 'takes deploy, a command, or branch: true: how the stage is deployed');
+    const check = command('check');
+    const soak = stage.has('soak') ? s.unit(stage.get('soak'), `${key}.soak`, 'time') : null;
+    const approve = stage.has('approve') ? s.wordList(stage.get('approve'), `${key}.approve`, 'a list of names, of people', P.person, TAKES.person) : null;
+    if (approve && name !== undefined) for (const one of approve) if (!people.includes(one.value)) s.say(one.line, one.key, 'is not a person of people: only a person the file names approves a stage');
+    const rollback = command('rollback');
+    if (name === undefined || seen.get(name) !== i) return null;
+    if (!stage.has('from')) byDefault(`${key}.from`, before === null ? STAGE_DEFAULTS.from : `${before}: the stage before`);
+    before = name;
+    if (!stage.has('soak')) byDefault(`${key}.soak`, STAGE_DEFAULTS.soak);
+    if (!stage.has('approve')) byDefault(`${key}.approve`, STAGE_DEFAULTS.approve);
+    if (!stage.has('rollback')) byDefault(`${key}.rollback`, STAGE_DEFAULTS.rollback);
+    return {
+      key, fromLine: stage.line('from'), from,
+      stage: { name, from, deploy: deploy ? { kind: 'command', command: deploy } : { kind: 'branch' }, check, soakMs: (soak?.minutes ?? 0) * 60_000, approve: (approve ?? []).map((one) => one.value), rollback },
+    };
+  });
+  // Where each stage takes from: written, or the stage before. Judged only for stages read whole.
+  const stages = read.filter(Boolean);
+  const index = new Map(stages.map((one, i) => [one.stage.name, i]));
+  stages.forEach((one, i) => {
+    if (one.from === null) one.stage.from = i === 0 ? 'merges' : stages[i - 1].stage.name;
+  });
+  for (const one of stages) {
+    if (one.from === null || one.from === undefined || one.from === 'merges') continue;
+    if (!index.has(one.from)) {
+      if (names === items.length) s.say(one.fromLine, `${one.key}.from`, 'is not a stage of release.stages');
+      continue;
+    }
+    // follow where it takes from: back to itself is a cycle; to a stage written later, the order is wrong
+    let at = one.stage.name;
+    const walked = new Set();
+    while (at !== 'merges' && index.has(at) && !walked.has(at)) {
+      walked.add(at);
+      at = stages[index.get(at)].stage.from;
+    }
+    if (at === one.stage.name) s.say(one.fromLine, `${one.key}.from`, 'is in a cycle of stages: no commit could ever reach it');
+    else if (index.get(one.from) > index.get(one.stage.name)) s.say(one.fromLine, `${one.key}.from`, 'names a stage written after it: stages are written in the order a commit goes through them');
+  }
+  return { stages: stages.map((one) => one.stage) };
 }

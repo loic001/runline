@@ -1,0 +1,12 @@
+version: 1
+project: harbour
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+release:
+  stages:
+    - name: development
+      branch: true
+      check: npm run check:dev
+    - name: staging   #! release.stages.staging.check | is missing
+      deploy: npm run deploy:staging

@@ -1,0 +1,24 @@
+version: 1
+project: harbour
+integration: integ/main
+run: [billing]
+people: [maya, sam]
+tests: { full: npm test }
+agents:
+  command: node scripts/agent.mjs {file}
+release:
+  stages:
+    - name: development
+      branch: true
+      check: npm run check:dev
+    - name: staging
+      from: development
+      deploy: npm run deploy:staging
+      check: npm run check:staging
+      soak: 10m
+      rollback: npm run rollback:staging
+    - name: production
+      from: staging
+      deploy: npm run deploy:prod
+      check: npm run check:prod
+      approve: [maya]

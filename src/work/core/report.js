@@ -1,6 +1,7 @@
 // What `runline work check` says of two files that were read: pure words, no file opened.
 
 import { printable } from './secret.js';
+import { stageBranch } from './types.js';
 import { sameFolder } from './work-file.js';
 
 const LABEL = 11;
@@ -18,9 +19,20 @@ function defaultsOf(defaults, none) {
   return ['  defaults applied:', ...defaults.map((d) => `    ${d.key.padEnd(width)}${d.value}`)];
 }
 
+const soak = (ms) => (ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : `${ms / 60_000}m`);
+
+/** One line a stage: where its commit comes from, who approves, how it is deployed, checked and taken back. */
+const stageLine = (stage) => [
+  `${stage.name}: ${stage.from === 'merges' ? 'the newest merge' : `what ${stage.from} passed`}`,
+  stage.approve.length && `approved by ${and(stage.approve)}`,
+  stage.deploy.kind === 'branch' ? `deployed by its branch ${stageBranch(stage.name)}` : `deployed by ${stage.deploy.command}`,
+  `checked by ${stage.check}${stage.soakMs ? ` for ${soak(stage.soakMs)}` : ''}`,
+  stage.rollback && `back by ${stage.rollback}`,
+].filter(Boolean).join(', ');
+
 /** The lines that tell a work file as it was read, with the defaults it took. */
 export function describeWork(work, defaults, file) {
-  const { run, people, tests, owners, numbered, agents, guard } = work;
+  const { run, people, tests, owners, numbered, agents, guard, release } = work;
   const waits = run.flatMap((item) => item.waits.map((wait) => `${item.change} ${wait.task} waits for ${wait.after.change} ${wait.after.task}`));
   const owned = Object.entries(owners).flatMap(([change, groups]) => Object.entries(groups).map(([group, folders]) => `${change} ${group}: ${folders.join(', ')}`));
   const open = !guard.protect.some((path) => sameFolder(path) === '.runline') && '.runline/ is not protected, an agent can change this file and the rules it is given';
@@ -37,8 +49,10 @@ export function describeWork(work, defaults, file) {
     ...row('tests', [`full: ${tests.full}`, ...Object.entries(tests.folders).map(([folder, command]) => `${folder}: ${command}`)]),
     ...(owned.length ? row('owners', owned) : []),
     ...row('numbered', Object.entries(numbered).map(([name, { folder, name: files }]) => `${name}: ${folder.replace(/\/$/, '')}/${files}`)),
-    ...row('agents', [`${agents.rules ? `rules ${agents.rules}` : 'no rules of the project'}, ${agents.timeLimit.written} at most for one attempt, ${many(agents.attempts, 'attempt')} for a task`]),
+    ...row('agents', [`${agents.rules ? `rules ${agents.rules}` : 'no rules of the project'}, ${agents.timeLimit.written} at most for one attempt, ${many(agents.attempts, 'attempt')} for a task`,
+      ...(agents.command ? [`agent: ${agents.command}`] : [])]),
     ...row('guard', guarded),
+    ...(release ? row('release', release.stages.map(stageLine)) : []),
     ...defaultsOf(defaults, 'none, every section is written'),
   ]);
 }

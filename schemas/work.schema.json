@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": ".runline/work.yaml",
-  "description": "What runline work builds in a project, and under which rules. In the repository of the project. Only version, project, integration, run and tests.full are required. `runline work check` reads it the same way, and also checks what a schema cannot say: version comes first, whole numbers are written without a decimal point, a change is listed once, waits and owners name changes that run lists, no task waits in a circle, a folder is owned once in a group.",
+  "description": "What runline work builds in a project, and under which rules. In the repository of the project. Only version, project, integration, run and tests.full are required. `runline work check` reads it the same way, and also checks what a schema cannot say: version comes first, whole numbers are written without a decimal point, a change is listed once, waits and owners name changes that run lists, no task waits in a circle, a folder is owned once in a group, a stage is listed once, takes from merges or a stage written before it, and is approved by people the file names.",
   "type": "object",
   "required": [
     "version",
@@ -175,7 +175,7 @@
       }
     },
     "agents": {
-      "description": "What agents are told, how long an attempt may last, how many a task gets.",
+      "description": "What agents are told, how long an attempt may last, how many a task gets, and which agent runs.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -202,6 +202,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 10
+        },
+        "command": {
+          "$ref": "#/$defs/command",
+          "description": "The agent an attempt runs, on one line, without a shell: {file} becomes the instructions file, {text} its text; with neither, the file is added last. By default claude -p {text} --output-format stream-json --verbose."
         }
       }
     },
@@ -229,6 +233,24 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/glob"
+          }
+        }
+      }
+    },
+    "release": {
+      "description": "Where merged work goes live: the stages one commit goes through, in order, each deployed, checked and, where asked, approved by a named person. Without it nothing is deployed. The machine that runs them is named in .runline/fleet.yaml.",
+      "type": "object",
+      "required": [
+        "stages"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "stages": {
+          "description": "The stages, in the order a commit goes through them.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/stage"
           }
         }
       }
@@ -468,6 +490,84 @@
         }
       ],
       "pattern": "^(?!.*(?:^|/)-)(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._@+*-]+(?:/[A-Za-z0-9._@+*-]+)*/?$"
+    },
+    "stageName": {
+      "description": "The name of a stage: lower case letters, digits and dashes, 24 at most, and not merges. Its branch is env/<name>.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^(?!merges$)[a-z][a-z0-9-]{0,23}$"
+    },
+    "stage": {
+      "description": "One stage: deployed by a command or by its branch env/<name>, and always checked.",
+      "type": "object",
+      "required": [
+        "name",
+        "check"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "deploy"
+          ]
+        },
+        {
+          "required": [
+            "branch"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/stageName"
+        },
+        "from": {
+          "description": "Where it takes its commit from: merges, or a stage written before it. By default the stage before, and merges for the first.",
+          "anyOf": [
+            {
+              "const": "merges"
+            },
+            {
+              "$ref": "#/$defs/stageName"
+            }
+          ]
+        },
+        "deploy": {
+          "$ref": "#/$defs/command",
+          "description": "The command that deploys the commit. Write deploy or branch, not both."
+        },
+        "branch": {
+          "description": "true: the pipeline deploys the branch env/<name>, which runline moves forward to the commit.",
+          "const": true
+        },
+        "check": {
+          "$ref": "#/$defs/command",
+          "description": "The command that ends 0 when the commit works in the stage. Required."
+        },
+        "soak": {
+          "description": "How long the check keeps passing before the commit counts as passed: a time with its unit, as 10m or 1h. By default none.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/words"
+            }
+          ],
+          "pattern": "^[1-9][0-9]{0,3}[mh]$"
+        },
+        "approve": {
+          "description": "People of people, one of whom approves each commit before it is deployed. By default nobody.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/person"
+          }
+        },
+        "rollback": {
+          "$ref": "#/$defs/command",
+          "description": "The command of the way back. By default the way back deploys the last commit that passed."
+        }
+      }
     }
   }
 }
