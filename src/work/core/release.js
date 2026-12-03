@@ -10,7 +10,7 @@ import { isSha } from './types.js';
  * What a stage is, derived from its runs: open; busy with a run; stopped after a failure until a
  * later commit passes; broken when its way back failed, until a person acts.
  * @typedef {{ stage: string, live: string | null, passed: string | null }
- *   & ({ state: 'open' } | { state: 'busy', run: number } | { state: 'stopped', failed: string } | { state: 'broken', why: string })} StageStatus
+ *   & ({ state: 'open' } | { state: 'busy', run: number, waiting?: string } | { state: 'stopped', failed: string } | { state: 'broken', why: string })} StageStatus
  */
 
 /** How often a soaking stage runs its check again. */
@@ -143,7 +143,8 @@ export function releaseActions({ project, stages, runs, approvals, merged, now }
 export function stageStatus({ stages, runs }) {
   return stages.map((stage) => {
     const { live, passed, under, busy } = historyOf(runs, stage.name);
-    return { stage: stage.name, live, passed, ...(busy ? { state: 'busy', run: busy.seq } : under) };
+    // a run whose phase could not run says why it waits
+    return { stage: stage.name, live, passed, ...(busy ? { state: 'busy', run: busy.seq, ...(busy.retry && { waiting: `could not run: ${busy.retry.why}` }) } : under) };
   });
 }
 

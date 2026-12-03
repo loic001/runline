@@ -7,6 +7,12 @@
 // `step(now)` never waits for a command: it applies the results that came back, asks the pure
 // decisions what to do, and starts each phase as a job. The phase of a run is in the state, so a
 // new runner after a crash starts again the phase a run was in, and nothing else.
+//
+// A phase ends in one of three ways. It passed; it ran and failed (the project's deploy, check or
+// rollback command ended non-zero, or the stage branch is not forward), which fails the run; or
+// it could not run (git or the remote did not answer, a command could not be started), which keeps
+// the run in its phase and tries again after a wait that doubles up to RETRY_MAX_MS, its reason
+// on the run as `retry`.
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -24,7 +30,7 @@ import { git as realGit } from './git.js';
  * @property {Record<string, string>} env   the release environment, never an attempt's
  * @property {import('./core/types.js').Stage[] | (() => import('./core/types.js').Stage[])} stages  of the project's work.yaml
  * @property {typeof import('./git.js').git} [git]
- * @property {(command: string, cwd: string, env: Record<string, string>) => Promise<{ code: number, output: string }>} [shell]
+ * @property {(command: string, cwd: string, env: Record<string, string>) => Promise<{ code: number | null, output: string }>} [shell]  `code` null: the command could not be started
  */
 
 /** A deploy, check or rollback command, by the shell, with exactly the environment given. */
@@ -37,7 +43,8 @@ export function runCommand(command, cwd, env) {
     };
     child.stdout.on('data', keep);
     child.stderr.on('data', keep);
-    child.on('error', (error) => resolve({ code: 127, output: `${output}${error.message}\n` }));
+    // the command could not be started: no exit code, so not the project's command failing
+    child.on('error', (error) => resolve({ code: null, output: `${output}${error.message}\n` }));
     child.on('close', (code) => resolve({ code: code ?? 1, output }));
   });
 }
@@ -46,6 +53,13 @@ const id = (run) => `${run.project}/${run.stage}/${run.seq}`;
 const short = (sha) => (sha ? sha.slice(0, 12) : 'nothing');
 const IN_FLIGHT = new Set(['deploying', 'checking', 'rolling-back']);
 
+/** The first wait before a phase that could not run is tried again; it doubles up to RETRY_MAX_MS. */
+export const RETRY_FIRST_MS = 5_000;
+export const RETRY_MAX_MS = 5 * 60_000;
+
+/** A phase that could not run: git, the remote or the system failed, not the project's command. */
+const unrun = (why, more = {}) => ({ ok: false, unrun: true, why, ...more });
+
 /**
  * @param {StageRunnerDeps} deps
  * @returns {{ step: (now: number) => Promise<void>, idle: () => Promise<void> }}
@@ -53,7 +67,7 @@ const IN_FLIGHT = new Set(['deploying', 'checking', 'rolling-back']);
 export function createStageRunner(deps) {
   const { state, project, folder, env, git = realGit, shell = runCommand } = deps;
   const stagesOf = () => (typeof deps.stages === 'function' ? deps.stages() : deps.stages);
-  /** @type {Map<string, { phase: string, done: Promise<void>, result: { ok: boolean, why: string } | null }>} */
+  /** @type {Map<string, { phase: string, done: Promise<void>, result: { ok: boolean, why: string, unrun?: boolean, deployed?: boolean } | null }>} */
   const jobs = new Map();
 
   const runsOf = () => state.list('stageRuns', (run) => run.project === project);
@@ -63,7 +77,8 @@ export function createStageRunner(deps) {
   function write(run, life, extra = {}) {
     const from = run.life?.state;
     if (from && !Object.hasOwn(STAGE_MOVES, `${from}>${life.state}`)) throw new Error(`not a stage move: ${from}>${life.state}`);
-    const next = { ...run, life };
+    const { retry, ...rest } = run; // a move ends the wait of the phase it leaves
+    const next = { ...rest, life };
     state.put('stageRuns', { ...next, id: id(next) });
     state.append('events', {
       at: life.at ?? extra.at, item: null, project, stage: run.stage, commit: run.commit, seq: run.seq,
@@ -79,30 +94,37 @@ export function createStageRunner(deps) {
   async function checkout(stage, commit) {
     if ((await git(folder, ['cat-file', '-e', `${commit}^{commit}`])).code !== 0) {
       const fetched = await git(folder, ['fetch', '-q', 'origin']);
-      if (fetched.code !== 0) return { ok: false, why: `git fetch failed: ${fetched.err.trim()}` };
+      if (fetched.code !== 0) return unrun(`git fetch failed: ${fetched.err.trim()}`);
     }
     const path = join(folder, '.git', 'runline', 'stages', stage);
     const got = existsSync(path)
       ? await git(path, ['checkout', '-q', '--detach', '-f', commit])
       : await git(folder, ['worktree', 'add', '-q', '--detach', '-f', path, commit]);
-    return got.code === 0 ? { ok: true, path } : { ok: false, why: `the commit could not be checked out: ${got.err.trim()}` };
+    return got.code === 0 ? { ok: true, path } : unrun(`the commit could not be checked out: ${got.err.trim()}`);
   }
 
   async function command(stageName, commit, line, what) {
     const place = await checkout(stageName, commit);
     if (!place.ok) return place;
-    const { code } = await shell(line, place.path, envFor(stageName, commit));
+    const { code, output } = await shell(line, place.path, envFor(stageName, commit));
+    if (code === null) return unrun(`${what} could not be started: ${output.trim().split('\n').at(-1)}`);
     return code === 0 ? { ok: true, why: `${what} ended 0` } : { ok: false, why: `${what} ended ${code}` };
   }
 
-  /** Deploys a commit to a stage: its command, or its branch; then the stage branch is moved to it. */
-  async function deploy(stage, commit, back) {
-    if (stage.deploy.kind === 'command') {
+  /**
+   * Deploys a commit to a stage: its command, or its branch; then the stage branch is moved to it.
+   * `deployed`: the command already ended 0 in a try that could not move the branch, so it is not run again.
+   */
+  async function deploy(stage, commit, back, deployed = false) {
+    const ran = stage.deploy.kind === 'command' && !deployed;
+    if (ran) {
       const done = await command(stage.name, commit, stage.deploy.command, 'the deploy command');
       if (!done.ok) return done;
     }
     const moved = await moveStageBranch({ folder, stage: stage.name, commit, back, git });
-    return moved.moved || moved.why === 'already there' ? { ok: true, why: moved.why } : { ok: false, why: `${stageBranch(stage.name)} was not moved: ${moved.why}` };
+    if (moved.moved || moved.why === 'already there') return { ok: true, why: moved.why };
+    const why = `${stageBranch(stage.name)} was not moved: ${moved.why}`;
+    return moved.unrun ? unrun(why, { deployed: deployed || ran }) : { ok: false, why };
   }
 
   /** The way back to `to`: the stage's rollback command, or deploying `to` again; then its check. */
@@ -112,7 +134,10 @@ export function createStageRunner(deps) {
       if (!done.ok) return done;
       if (to) {
         const moved = await moveStageBranch({ folder, stage: stage.name, commit: to, back: true, git });
-        if (!moved.moved && moved.why !== 'already there') return { ok: false, why: `${stageBranch(stage.name)} was not moved back: ${moved.why}` };
+        if (!moved.moved && moved.why !== 'already there') {
+          const why = `${stageBranch(stage.name)} was not moved back: ${moved.why}`;
+          return moved.unrun ? unrun(why) : { ok: false, why };
+        }
       }
     } else if (to) {
       const done = await deploy(stage, to, true);
@@ -137,11 +162,11 @@ export function createStageRunner(deps) {
 
   const stageNamed = (name) => stagesOf().find((stage) => stage.name === name);
 
-  /** Starts the job of the phase a run is in, when none runs: after a move, or after a crash. */
-  function resume(run) {
+  /** Starts the job of the phase a run is in, when none runs: after a move, after a crash, or once the wait of a phase that could not run is over. */
+  function resume(run, now) {
     const stage = stageNamed(run.stage);
-    if (!stage) return;
-    if (run.life.state === 'deploying') start(run, 'deploying', () => deploy(stage, run.commit, false));
+    if (!stage || (run.retry && now < run.retry.next)) return;
+    if (run.life.state === 'deploying') start(run, 'deploying', () => deploy(stage, run.commit, false, run.retry?.deployed));
     else if (run.life.state === 'checking') start(run, 'checking', () => command(stage.name, run.commit, stage.check, 'the check'));
     else if (run.life.state === 'rolling-back') start(run, 'rolling-back', () => goBack(stage, run, run.life.to));
   }
@@ -152,6 +177,16 @@ export function createStageRunner(deps) {
     const stage = run && stageNamed(run.stage);
     if (!run || !stage || run.life.state !== job.phase) return;
     const { ok, why } = job.result;
+    if (job.result.unrun) {
+      // could not run: the run keeps its phase and tries again after a wait; only a change of reason is an event
+      const tries = (run.retry?.tries ?? 0) + 1;
+      const retry = { why, tries, next: now + Math.min(RETRY_FIRST_MS * 2 ** (tries - 1), RETRY_MAX_MS), deployed: Boolean(job.result.deployed || run.retry?.deployed) };
+      state.transaction(() => {
+        state.put('stageRuns', { ...run, id: key, retry });
+        if (run.retry?.why !== why) state.append('events', { at: now, item: null, project, stage: run.stage, commit: run.commit, seq: run.seq, state: run.life.state, cause: `could not run: ${why}` });
+      });
+      return;
+    }
     let next;
     if (job.phase === 'deploying') next = ok ? move(run, { state: 'checking', at: now }) : move(run, { state: 'failed', at: now, why: `${why}` });
     else if (job.phase === 'checking') {
@@ -164,7 +199,7 @@ export function createStageRunner(deps) {
     } else if (job.phase === 'rolling-back') {
       next = ok ? move(run, { state: 'rolled-back', at: now, to: run.life.to }) : move(run, { state: 'broken', at: now, why: `the way back failed: ${why}` });
     }
-    if (next) resume(next);
+    if (next) resume(next, now);
   }
 
   /** The merged items whose commit the failed one holds and the one gone back to does not. */
@@ -182,7 +217,7 @@ export function createStageRunner(deps) {
     if (action.kind === 'start') {
       const seq = Math.max(0, ...runsOf().filter((run) => run.stage === action.stage).map((run) => run.seq)) + 1;
       const run = { project, stage: action.stage, commit: action.commit, seq, life: null };
-      resume(move(run, action.waitsApproval ? { state: 'awaiting-approval' } : { state: 'deploying', at: now }, { at: now }));
+      resume(move(run, action.waitsApproval ? { state: 'awaiting-approval' } : { state: 'deploying', at: now }, { at: now }), now);
       return;
     }
     const found = runsOf().find((one) => one.stage === action.stage && one.seq === action.seq);
@@ -193,7 +228,7 @@ export function createStageRunner(deps) {
         state.put('stageRuns', { ...run, id: id(run) });
         state.append('events', { at: now, item: null, project, stage: run.stage, commit: run.commit, seq: run.seq, state: run.life.state, cause: 'offered: the newest commit the stage before passed' });
       });
-    } else if (action.kind === 'approved') resume(move(run, { state: 'deploying', at: now }, { by: action.by }));
+    } else if (action.kind === 'approved') resume(move(run, { state: 'deploying', at: now }, { by: action.by }), now);
     else if (action.kind === 'refused') {
       // nothing was deployed: the way back is to stay where the stage is
       const to = wayBack(runsOf(), action.stage, run.seq);
@@ -205,7 +240,7 @@ export function createStageRunner(deps) {
     } else if (action.kind === 'soak-check') start(run, 'soaking', () => command(stage.name, run.commit, stage.check, 'the check'));
     else if (action.kind === 'roll-back') {
       const items = await itemsBetween(action.to, run.commit);
-      resume(move(run, { state: 'rolling-back', at: now, to: action.to }, { cause: `going back to ${short(action.to)}`, items }));
+      resume(move(run, { state: 'rolling-back', at: now, to: action.to }, { cause: `going back to ${short(action.to)}`, items }), now);
     }
   }
 
@@ -218,7 +253,7 @@ export function createStageRunner(deps) {
     const stages = stagesOf();
     if (!stages.length) return;
     const runs = runsOf();
-    for (const run of runs) if (IN_FLIGHT.has(run.life.state)) resume(run);
+    for (const run of runs) if (IN_FLIGHT.has(run.life.state)) resume(run, now);
     const merged = state.list('merges', (row) => row.project === project && row.life?.state === 'merged').map((row) => ({ commit: row.life.commit, at: row.life.at }));
     const approvals = state.list('approvals', (row) => row.project === project);
     for (const action of releaseActions({ project, stages, runs, approvals, merged, now })) {
@@ -239,21 +274,22 @@ export function createStageRunner(deps) {
  * Moves `env/<stage>` to `commit` on the remote, forward only (the commit must contain the
  * branch's head), unless `back` names the recorded way back. 5b.5.
  * @param {{ folder: string, stage: string, commit: string, back: boolean, git?: typeof import('./git.js').git }} input
- * @returns {Promise<{ moved: boolean, why: string }>}
+ * @returns {Promise<{ moved: boolean, why: string, unrun?: true }>}  `unrun`: git or the remote failed, not the rule
  */
 export async function moveStageBranch({ folder, stage, commit, back, git = realGit }) {
   const ref = `refs/heads/${stageBranch(stage)}`;
   const listed = await git(folder, ['ls-remote', 'origin', ref]);
-  if (listed.code !== 0) return { moved: false, why: `the remote was not read: ${listed.err.trim()}` };
+  if (listed.code !== 0) return { moved: false, unrun: true, why: `the remote was not read: ${listed.err.trim()}` };
   const head = listed.out.split(/\s/)[0] || null;
   if (head === commit) return { moved: false, why: 'already there' };
   if (head && !back) {
-    await git(folder, ['fetch', '-q', 'origin', ref]);
+    const fetched = await git(folder, ['fetch', '-q', 'origin', ref]);
+    if (fetched.code !== 0) return { moved: false, unrun: true, why: `git fetch failed: ${fetched.err.trim()}` };
     const forward = await git(folder, ['merge-base', '--is-ancestor', head, commit]);
     if (forward.code !== 0) return { moved: false, why: `not forward: ${short(commit)} does not hold ${short(head)}, the head of ${stageBranch(stage)}` };
   }
   const lease = head ? [`--force-with-lease=${ref}:${head}`] : [];
   const pushed = await git(folder, ['push', '-q', ...(back ? lease : []), 'origin', `${commit}:${ref}`]);
-  if (pushed.code !== 0) return { moved: false, why: `git push failed: ${pushed.err.trim()}` };
+  if (pushed.code !== 0) return { moved: false, unrun: true, why: `git push failed: ${pushed.err.trim()}` };
   return { moved: true, why: back && head ? 'moved back' : 'moved forward' };
 }

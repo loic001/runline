@@ -1,7 +1,7 @@
 // What `runline work ctl` may do (part D, tasks 5.3, 5.4; part E adds its verbs, 5b.4). Pure:
 // a request and a view in, a verdict out. The coordinator applies the effects.
 
-import { RELEASE_VERBS, liveStages, offerOf } from './release.js';
+import { RELEASE_VERBS, liveStages, offerOf, stageStatus } from './release.js';
 import { hasControl, hasUnseen, printable } from './secret.js';
 import { nearest } from './words.js';
 import { parseItemId } from './types.js';
@@ -111,6 +111,13 @@ function awaiting(view) {
     }));
 }
 
+/** The stages a person should know about: broken, or with a run whose phase could not run and waits to try again. */
+function stageTroubles(view) {
+  return view.projects.flatMap(({ project, stages }) => stageStatus({ stages, runs: view.stageRuns.filter((run) => run.project === project) })
+    .filter((one) => one.state === 'broken' || one.waiting)
+    .map((one) => (one.state === 'broken' ? `broken: ${project} ${one.stage}, ${one.why}` : `waiting: ${project} ${one.stage} run ${one.run}, ${one.waiting}`)));
+}
+
 function status(request, view) {
   const states = view.items.map((item) => stateOf(item, view));
   const count = (start) => states.filter((state) => state.startsWith(start)).length;
@@ -121,6 +128,7 @@ function status(request, view) {
     `${plural(view.log.length, 'request')} logged`,
     ...liveByStage(view).map(([stage, ids]) => `live in ${stage}: ${ids.toSorted().join(', ')}`),
     ...awaiting(view).map(({ project, stage, commit, by }) => `awaiting approval: ${project} ${stage} ${commit}, by ${by.join(', ')}`),
+    ...stageTroubles(view),
   ].join('\n');
   return { ok: true, effects: [], result };
 }

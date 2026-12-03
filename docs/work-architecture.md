@@ -110,6 +110,8 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 | `failed` | `rolling-back` | always, toward the last passed commit |
 | `rolling-back` | `rolled-back` or `broken` | the way back and its check passed, or the way back failed |
 
+A move above follows only what the project's commands did. A phase that could not run (git or the remote failed, a command could not be started) is no move: the run keeps its phase, holds `retry: { why, tries, next, deployed }`, and the runner starts the phase again at `next`, 5 seconds after the first try and twice as long each time up to 5 minutes. `stageStatus` gives its `waiting` reason.
+
 A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` after a failure until a later commit passes, `broken` until a person acts.
 
 ## Modules
