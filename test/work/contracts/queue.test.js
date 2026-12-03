@@ -14,7 +14,7 @@ const WORK = {
   version: 1, project: 'atlas', integration: 'integ/main',
   run: [{ change: 'billing', waits: [] }, { change: 'search', waits: [] }, { change: 'gone', waits: [] }],
   people: ['maya'], tests: { full: 'npm test', folders: {} }, owners: {}, numbered: {},
-  agents: { rules: null, timeLimit: { minutes: 120, written: '2h' }, attempts: 3 },
+  agents: { rules: null, timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3 },
   guard: { removeEnv: [], blockHosts: [], protect: ['.runline/'] },
 };
 const INPUT = deepFreeze({

@@ -74,7 +74,7 @@ export function workYaml({ project, changes, full, folders }) {
     '# What agents are told (agents), how long an attempt may last, how many a task gets.',
     '# agents:',
     '#   rules: .runline/rules.md      # given word for word to every agent',
-    '#   timeLimit: 2h                 # m for minutes, h for hours',
+    '#   timeLimit: 2h                 # s for seconds, m for minutes, h for hours',
     '#   attempts: 3',
     '#   command: claude -p {text} --output-format stream-json --verbose   # the agent an attempt runs',
     '',

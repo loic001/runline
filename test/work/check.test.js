@@ -92,7 +92,7 @@ test('every problem of both files is printed at once, with file, line, key and n
   const got = await check(root);
   assert.equal(got.code, 1);
   assert.equal(got.out, '');
-  assert.equal(got.err, `.runline/work.yaml:7  agents.timeLimit: takes a time with its unit, as 90m or 2h: a number alone has no unit (m for minutes, h for hours)
+  assert.equal(got.err, `.runline/work.yaml:7  agents.timeLimit: takes a time with its unit, as 90m or 2h: a number alone has no unit (s for seconds, m for minutes, h for hours)
 .runline/work.yaml:8  agents.attemps: runline does not know this key, did you mean attempts?
 .runline/work.yaml:10  guard.blockHost: runline does not know this key, did you mean blockHosts?
 .runline/work.yaml:11  guard.removeEnv[1]: this has the shape of a secret (a key, a token, a password): no secret goes in this file, name the environment variable or the file that holds it

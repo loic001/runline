@@ -257,7 +257,7 @@ export function specOf({ item, run, project, numbers, account }) {
     rules: project.rules ?? '',
     tests: { full: work.tests.full, folders: { ...work.tests.folders } },
     command: work.agents.command ?? null,
-    timeLimitMs: work.agents.timeLimit.minutes * 60_000,
+    timeLimitMs: work.agents.timeLimit.ms,
     removeEnv: [...work.guard.removeEnv], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
     account,
     base: run.base ?? null, findings: [...(run.findings ?? [])],

@@ -208,7 +208,7 @@ A bare number where a unit goes is refused, and the message names the units.
 
 | Where | Written | Units |
 | --- | --- | --- |
-| `agents.timeLimit` | `90m`, `2h` | `m` for minutes, `h` for hours |
+| `agents.timeLimit`, `soak` | `30s`, `90m`, `2h` | `s` for seconds, `m` for minutes, `h` for hours |
 | `limits.freeMemory` | `512MB`, `16GB` | `MB`, `GB` |
 | `limits.freeDisk` | `20%` | `%` of the whole, 1 to 99 |
 | `monthlyCap` | `400 USD` | `USD`, what the usage is counted in |
@@ -234,7 +234,7 @@ guard:
 ```
 
 ```text
-.runline/work.yaml:8  agents.timeLimit: takes a time with its unit, as 90m or 2h: a number alone has no unit (m for minutes, h for hours)
+.runline/work.yaml:8  agents.timeLimit: takes a time with its unit, as 90m or 2h: a number alone has no unit (s for seconds, m for minutes, h for hours)
 .runline/work.yaml:10  guard.blockHost: runline does not know this key, did you mean blockHosts?
 .runline/work.yaml:11  guard.removeEnv[1]: this has the shape of a secret (a key, a token, a password): no secret goes in this file, name the environment variable or the file that holds it
 ```
@@ -401,9 +401,13 @@ command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,
 
 A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts.
 
-### What an agent is given
+## The agent contract
 
-The instructions file begins with these lines, then a blank line, then the task and the rules of the project:
+This is all a project author needs to write an agent of their own, scripted or real. `agents.command` names it; by default it is `claude -p {text} --output-format stream-json --verbose`.
+
+**How it is started.** The command is one line split on spaces, with no shell. `{file}` becomes the path of the instructions file and `{text}` its text; with neither, the path is added last. Its input is closed: nobody answers a question. It runs in a checkout of the project made for this attempt: for `work` and `fix`, on the attempt's branch `run/<change>/<task>/a<n>`; for `review`, on the commit under review, with no branch.
+
+**The instructions file.** It begins with these lines, then a blank line, then the task, what counts as done and the rules of the project (`agents.rules`) word for word:
 
 ```text
 project: atlas
@@ -414,7 +418,27 @@ folders: packages/db, apps/api/src/billing
 numbers: migrations 0015 (0015_*.sql)
 ```
 
-`kind` is `work`, `fix` or `review`. The agent's environment holds `RUNLINE_INSTRUCTIONS`, the path of that file, and `RUNLINE_ATTEMPT`, the id of the attempt. A review ends its answer with one line per finding, each beginning `finding: `, or with the one line `review: clean`. A review that says neither counts as a finding.
+| Line | Holds |
+| --- | --- |
+| `project`, `change`, `task` | the item: `task` is the number of the line in `openspec/changes/<change>/tasks.md` |
+| `kind` | `work` (do the task), `fix` (fix what a review found, listed in the text) or `review` (judge the work, change nothing) |
+| `folders` | the folders the task owns, comma separated; empty when it owns none |
+| `numbers` | the numbers reserved for it, as `<resource> <number> (<file name>)`, comma separated; empty when none |
+
+**The environment.** The machine's environment, without every name `guard.removeEnv` lists, plus:
+
+| Variable | Holds |
+| --- | --- |
+| `RUNLINE_ATTEMPT` | the attempt id, `<project>/<change>/<task>/a<n>`; `n` counts every attempt of the item, reviews included |
+| `RUNLINE_INSTRUCTIONS` | the path of the instructions file |
+
+An agent that runs `runline work ctl` with `RUNLINE_ATTEMPT` set is always refused: an attempt never acts.
+
+**What `work` and `fix` must leave.** One commit or more on the branch, in which the task's line is ticked (`- [x] 2.2 ...`), the owned folders' tests pass (`tests.folders`, or `tests.full` when none is owned), and no file of `guard.protect` changed. The runner checks each of these itself after the agent ends; the agent's word counts for nothing. It pushes every new commit it sees while the agent runs, so the agent never pushes. Exit code 0 is required; any other code is a failure (`the agent ended with code N`) whatever was committed.
+
+**What `review` must print.** On its standard output, one line per finding, each beginning `finding: `, or the one line `review: clean`. Any other line is ignored; a review that prints neither counts as one finding. A stream-json agent says it in the `result` of its last line. Exit code 0 is required. A finding gives one `fix` attempt and a second review; findings after the fix count one failure.
+
+**Time and failures.** An attempt that outlives `agents.timeLimit` is stopped (SIGTERM, then SIGKILL) and fails. A task fails `agents.attempts` times at most before it stops for a person (`runline work ctl retry`). A machine that is lost, drained or paused for usage requeues the attempt without a failure, and the next one starts from the last pushed commit. The standard output and error are the attempt's log, kept on the coordinator 30 days.
 
 ## Not built yet
 

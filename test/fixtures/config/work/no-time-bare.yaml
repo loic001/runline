@@ -4,4 +4,4 @@ integration: integ/main
 run: [billing]
 tests: { full: npm test }
 agents:
-  timeLimit: 2   #! agents.timeLimit | a number alone has no unit (m for minutes, h for hours)
+  timeLimit: 2   #! agents.timeLimit | a number alone has no unit (s for seconds, m for minutes, h for hours)

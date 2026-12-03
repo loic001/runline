@@ -189,13 +189,13 @@
           "pattern": "^(?!.*(?:^|/)-)(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*$"
         },
         "timeLimit": {
-          "description": "How long one attempt may last: a time with its unit, as 90m or 2h (m for minutes, h for hours). By default 2h.",
+          "description": "How long one attempt may last: a time with its unit, as 30s, 90m or 2h (s for seconds, m for minutes, h for hours). By default 2h.",
           "allOf": [
             {
               "$ref": "#/$defs/words"
             }
           ],
-          "pattern": "^[1-9][0-9]{0,3}[mh]$"
+          "pattern": "^[1-9][0-9]{0,3}[smh]$"
         },
         "attempts": {
           "description": "How many attempts a task gets before it stops: 1 to 10, without a decimal point. By default 3.",
@@ -548,13 +548,13 @@
           "description": "The command that ends 0 when the commit works in the stage. Required."
         },
         "soak": {
-          "description": "How long the check keeps passing before the commit counts as passed: a time with its unit, as 10m or 1h. By default none.",
+          "description": "How long the check keeps passing before the commit counts as passed: a time with its unit, as 30s, 10m or 1h. By default none.",
           "allOf": [
             {
               "$ref": "#/$defs/words"
             }
           ],
-          "pattern": "^[1-9][0-9]{0,3}[mh]$"
+          "pattern": "^[1-9][0-9]{0,3}[smh]$"
         },
         "approve": {
           "description": "People of people, one of whom approves each commit before it is deployed. By default nobody.",

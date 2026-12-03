@@ -24,7 +24,7 @@ test('the five-line file is accepted, and the defaults it takes are named', () =
     tests: { full: 'npm test', folders: {} },
     owners: {},
     numbered: {},
-    agents: { rules: null, timeLimit: { minutes: 120, written: '2h' }, attempts: 3, command: null },
+    agents: { rules: null, timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3, command: null },
     guard: { removeEnv: [], blockHosts: [], protect: ['.runline/'] },
     release: null,
   });
@@ -56,7 +56,7 @@ test('the whole file of the design is read, and takes no default', () => {
     tests: { full: 'npm test', folders: { 'packages/db': 'npm test -w db' } },
     owners: { billing: { 2: ['packages/db', 'apps/api/src/billing'] } },
     numbered: { migrations: { folder: 'packages/db/migrations', name: 'NNNN_*.sql' } },
-    agents: { rules: '.runline/rules.md', timeLimit: { minutes: 120, written: '2h' }, attempts: 3, command: 'claude -p {text} --output-format stream-json --verbose' },
+    agents: { rules: '.runline/rules.md', timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3, command: 'claude -p {text} --output-format stream-json --verbose' },
     guard: { removeEnv: ['PAYMENT_*', 'CLOUD_TOKEN'], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'] },
     release: { stages: [{ name: 'production', from: 'merges', deploy: { kind: 'command', command: 'npm run deploy' }, check: 'npm run check', soakMs: 600_000, approve: ['Ada'], rollback: 'npm run rollback' }] },
   });
@@ -70,7 +70,7 @@ test('a section written empty is not a default, and a default is told only for w
   const blocks = read('ok-blocks');
   assert.deepEqual(blocks.problems, []);
   assert.deepEqual(blocks.work.run[1], { change: 'search', waits: [{ task: '4.2', after: { change: 'billing', task: '2.4' } }, { task: '1', after: { change: 'billing', task: '1.1' } }] });
-  assert.deepEqual([blocks.work.agents.timeLimit, blocks.work.guard.removeEnv, blocks.work.owners.billing], [{ minutes: 90, written: '90m' }, [], { 2: ['packages/db'], 2.1: ['apps/api/src/billing'] }]);
+  assert.deepEqual([blocks.work.agents.timeLimit, blocks.work.guard.removeEnv, blocks.work.owners.billing], [{ ms: 5_400_000, written: '90m' }, [], { 2: ['packages/db'], 2.1: ['apps/api/src/billing'] }]);
   assert.deepEqual(blocks.defaults.map((d) => d.key), ['agents.rules', 'agents.attempts', 'agents.command', 'guard.protect', 'release']);
 });
 
@@ -86,7 +86,16 @@ test('a time limit written 2 is refused, naming the units it takes', () => {
   const [problem, ...more] = read('no-time-bare').problems;
   assert.deepEqual(more, []);
   assert.deepEqual([problem.line, problem.key], [7, 'agents.timeLimit']);
-  assert.equal(problem.message, 'takes a time with its unit, as 90m or 2h: a number alone has no unit (m for minutes, h for hours)');
+  assert.equal(problem.message, 'takes a time with its unit, as 90m or 2h: a number alone has no unit (s for seconds, m for minutes, h for hours)');
+});
+
+test('a time is written in seconds, minutes or hours, and read as milliseconds', () => {
+  const { work, problems } = read('ok-seconds');
+  assert.deepEqual(problems, []);
+  assert.deepEqual(work.agents.timeLimit, { ms: 45_000, written: '45s' });
+  assert.equal(work.release.stages[0].soakMs, 30_000);
+  assert.deepEqual(read('ok-blocks').work.agents.timeLimit, { ms: 5_400_000, written: '90m' });
+  assert.deepEqual(read('ok-smallest').work.agents.timeLimit, { ms: 7_200_000, written: '2h' });
 });
 
 test('a value with the shape of a secret is refused, and never printed', () => {

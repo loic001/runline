@@ -1,0 +1,12 @@
+version: 1
+project: harbour
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+agents: { timeLimit: 45s }
+release:
+  stages:
+    - name: dev
+      deploy: deploy/deploy.sh dev
+      check: deploy/check.sh dev
+      soak: 30s

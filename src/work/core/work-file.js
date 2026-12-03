@@ -257,7 +257,7 @@ export function readWork(text, { file = WORK_FILE } = {}) {
   const told = (name) => Boolean(telling?.has(name));
   const agents = {
     rules: told('rules') ? s.words(telling.get('rules'), 'agents.rules', P.file, TAKES.file) : byDefault('agents.rules', 'no file: agents get no rules of the project', null),
-    timeLimit: told('timeLimit') ? s.unit(telling.get('timeLimit'), 'agents.timeLimit', 'time') : byDefault('agents.timeLimit', WORK_DEFAULTS.timeLimit, { minutes: 120, written: WORK_DEFAULTS.timeLimit }),
+    timeLimit: told('timeLimit') ? s.unit(telling.get('timeLimit'), 'agents.timeLimit', 'time') : byDefault('agents.timeLimit', WORK_DEFAULTS.timeLimit, { ms: 7_200_000, written: WORK_DEFAULTS.timeLimit }),
     attempts: told('attempts') ? s.number(telling.get('attempts'), 'agents.attempts', { least: 1, most: 10 }, 'a whole number from 1 to 10') : byDefault('agents.attempts', String(WORK_DEFAULTS.attempts), WORK_DEFAULTS.attempts),
     // null: the default agent, AGENT_COMMAND_DEFAULT
     command: told('command') ? s.words(telling.get('command'), 'agents.command', P.command, TAKES.command, { command: true }) : byDefault('agents.command', `the default agent, ${AGENT_COMMAND_DEFAULT}`, null),
@@ -334,7 +334,7 @@ function readRelease(s, top, { people, byDefault }) {
     if (!stage.has('rollback')) byDefault(`${key}.rollback`, STAGE_DEFAULTS.rollback);
     return {
       key, fromLine: stage.line('from'), from,
-      stage: { name, from, deploy: deploy ? { kind: 'command', command: deploy } : { kind: 'branch' }, check, soakMs: (soak?.minutes ?? 0) * 60_000, approve: (approve ?? []).map((one) => one.value), rollback },
+      stage: { name, from, deploy: deploy ? { kind: 'command', command: deploy } : { kind: 'branch' }, check, soakMs: soak?.ms ?? 0, approve: (approve ?? []).map((one) => one.value), rollback },
     };
   });
   // Where each stage takes from: written, or the stage before. Judged only for stages read whole.

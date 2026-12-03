@@ -19,7 +19,7 @@ function defaultsOf(defaults, none) {
   return ['  defaults applied:', ...defaults.map((d) => `    ${d.key.padEnd(width)}${d.value}`)];
 }
 
-const soak = (ms) => (ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : `${ms / 60_000}m`);
+const soak = (ms) => (ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${ms / 1_000}s`);
 
 /** One line a stage: where its commit comes from, who approves, how it is deployed, checked and taken back. */
 const stageLine = (stage) => [
