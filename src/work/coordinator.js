@@ -15,7 +15,7 @@ import { readFile } from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
-import { REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId } from './core/types.js';
+import { REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId, stageBranch } from './core/types.js';
 import { encode, parseReport } from './core/protocol.js';
 import { adoptable, attemptAfter, isLive, itemState, ordersFor, place, sameOrders } from './core/placement.js';
 import { buildQueue } from './core/queue.js';
@@ -56,6 +56,8 @@ export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, r
  * @property {() => Promise<object>} [fleet]   the fleet as readFleet gives it; by default read from root
  * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<{ project: string, branch: string, head: string }[]>} [branchesOf]  attempt branches of a project's remote, for the rebuild
  * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<import('./core/types.js').Merge[]>} [mergesOf]  the merges its integration branch holds, for the rebuild
+ * @property {(snapshot: import('./project.js').ProjectSnapshot, branches: { project: string, branch: string, head: string }[]) => Promise<{ project: string, resource: string, number: number, item: string }[]>} [numbersOf]  the numbers the newest attempt branch of each item adds, for the rebuild
+ * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<{ project: string, stage: string, commit: string }[]>} [stagesOf]  the commit each stage branch holds, for the rebuild
  * @property {Partial<typeof PARTS>} [parts]
  * @property {(rows: object) => Promise<void>} [writeStatus]  task 6.1; none: no status.json
  * @property {(line: string) => void} [say]   what went wrong in a worker or a project, for the person
@@ -71,6 +73,8 @@ export function createCoordinator(deps) {
   const fleetOf = deps.fleet ?? (() => readFleetFile(root));
   const branchesOf = deps.branchesOf ?? attemptBranchesOf;
   const mergesOf = deps.mergesOf ?? integrationMergesOf;
+  const numbersOf = deps.numbersOf ?? branchNumbersOf;
+  const stagesOf = deps.stagesOf ?? stageBranchesOf;
   const parts = { ...PARTS, ...deps.parts };
   const startedAt = clock.now();
   state.put('meta', { name: 'startedAt', value: startedAt });
@@ -126,12 +130,17 @@ export function createCoordinator(deps) {
   async function rebuildFrom(snapshots, now) {
     const branches = [];
     const merges = [];
+    const reservations = [];
+    const stages = [];
     for (const snapshot of snapshots) {
-      branches.push(...await branchesOf(snapshot));
+      const own = await branchesOf(snapshot);
+      branches.push(...own);
       merges.push(...await mergesOf(snapshot));
+      reservations.push(...await numbersOf(snapshot, own));
+      stages.push(...await stagesOf(snapshot));
     }
     const { rebuild } = await import('./state.js');
-    rebuild(state, { branches, merges, now });
+    rebuild(state, { branches, merges, reservations, stages, now });
   }
 
   function decide(fleet, queues, now) {
@@ -396,6 +405,44 @@ async function attemptBranchesOf(snapshot, git = realGit) {
   return got.out.split('\n').filter(Boolean).map((line) => {
     const [head, ref] = line.split('\t');
     return { project: snapshot.work.project, branch: ref.replace(/^refs\/heads\//, ''), head };
+  });
+}
+
+/**
+ * The numbered files the newest attempt branch of each item adds to the integration branch, as
+ * the numbers that item holds, for the rebuild of a lost state. The project reader fetched every
+ * branch, so the heads are here.
+ */
+async function branchNumbersOf(snapshot, branches, git = realGit) {
+  const numbered = Object.entries(snapshot.work.numbered ?? {});
+  if (!numbered.length) return [];
+  const { newestBranches } = await import('./state.js');
+  const out = [];
+  for (const [item, { head }] of Object.entries(newestBranches(branches))) {
+    const got = await git(snapshot.folder, ['diff', '--name-only', '--diff-filter=A', `refs/remotes/origin/${snapshot.work.integration}...${head}`]);
+    if (got.code !== 0) throw new Error(`${snapshot.folder}: the files of ${head.slice(0, 12)} cannot be read: ${got.err.trim()}`);
+    const added = got.out.split('\n').filter(Boolean);
+    for (const [resource, { folder, name }] of numbered) {
+      const prefix = `${folder.replace(/\/+$/, '')}/`;
+      for (const file of added.filter((f) => f.startsWith(prefix) && !f.slice(prefix.length).includes('/'))) {
+        const number = highestPresent([file.slice(prefix.length)], name);
+        if (number) out.push({ project: snapshot.work.project, resource, number, item });
+      }
+    }
+  }
+  return out;
+}
+
+/** The commit each stage branch `env/<stage>` of a project's remote holds, for the rebuild of a lost state. */
+async function stageBranchesOf(snapshot, git = realGit) {
+  const stages = snapshot.work.release?.stages ?? [];
+  if (!stages.length) return [];
+  const got = await git(snapshot.folder, ['ls-remote', '--heads', snapshot.remote, 'refs/heads/env/*']);
+  if (got.code !== 0) throw new Error(`${snapshot.folder}: the stage branches cannot be listed: ${got.err.trim()}`);
+  const heads = new Map(got.out.split('\n').filter(Boolean).map((line) => line.split('\t')).map(([commit, ref]) => [ref, commit]));
+  return stages.flatMap(({ name }) => {
+    const commit = heads.get(`refs/heads/${stageBranch(name)}`);
+    return commit ? [{ project: snapshot.work.project, stage: name, commit }] : [];
   });
 }
 

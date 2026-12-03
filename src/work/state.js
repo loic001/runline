@@ -131,38 +131,62 @@ function wrap(db) {
 }
 
 /**
+ * The newest attempt branch of each item among the attempt branches `run/<change>/<task>/a<n>`
+ * of a remote, by item id.
+ * @param {{ project: string, branch: string, head: string }[]} branches
+ * @returns {Record<string, { n: number, head: string, branch: string }>}
+ */
+export function newestBranches(branches) {
+  const items = {};
+  for (const { project, branch, head } of branches) {
+    const [, change, task, n] = branch.match(ATTEMPT_BRANCH) ?? [];
+    if (!change) continue;
+    let item;
+    try {
+      item = itemId(project, change, task);
+      attemptId(item, Number(n));
+    } catch {
+      continue;
+    }
+    if ((items[item]?.n ?? 0) < Number(n)) items[item] = { n: Number(n), head, branch };
+  }
+  return Object.fromEntries(Object.keys(items).sort().map((item) => [item, items[item]]));
+}
+
+/**
  * Rebuilds a lost state from what lasts: the attempt branches `run/<change>/<task>/a<n>` of each
- * project's remote, and the merges its integration branch holds. It writes the meta row
+ * project's remote, the merges its integration branch holds, the numbered files the newest
+ * attempt branch of each item adds, and the stage branches `env/<stage>`. It writes the meta row
  * `branches`: per item, its newest attempt number and that branch's head. The coordinator numbers
  * new attempts above it, adopts a reported attempt only if it is that newest one, and tells the
  * machine to stop any other. The merges, given oldest first, come back as `merged` rows stamped
- * one millisecond apart just before `now`, so their order holds, every later merge is newer, and
- * the stages promote the newest merged commit again. History is lost; nothing is run twice. A
- * state that holds attempts or branches already is left as it is.
+ * one millisecond apart just before `now`, so their order holds and every later merge is newer.
+ * The numbers come back `held` by their item, so an adopted attempt keeps the number it already
+ * wrote and no other item is given it. Each stage gets one run of the commit its branch holds,
+ * in `checking`: its check runs again, it is not deployed again, and a stage that passed it
+ * promotes nothing it had promoted (a stage that names approvers asks them again). History is
+ * lost; nothing is run twice. A state that holds attempts or branches already is left as it is.
  * @param {import('./core/types.js').State} state
- * @param {{ branches: { project: string, branch: string, head: string }[], merges?: import('./core/types.js').Merge[], now: number }} input
+ * @param {{ branches: { project: string, branch: string, head: string }[], merges?: import('./core/types.js').Merge[], reservations?: import('./core/types.js').Reservation[], stages?: { project: string, stage: string, commit: string }[], now: number }} input
  * @returns {void}
  */
-export function rebuild(state, { branches, merges = [], now }) {
+export function rebuild(state, { branches, merges = [], reservations = [], stages = [], now }) {
   state.transaction(() => {
     if (state.get('meta', 'branches') || state.list('attempts').length) return;
     merges.forEach((merge, i) => {
       if (!state.get('merges', merge.attempt)) state.put('merges', { ...merge, life: { ...merge.life, at: now - (merges.length - i) } });
     });
-    const items = {};
-    for (const { project, branch, head } of branches) {
-      const [, change, task, n] = branch.match(ATTEMPT_BRANCH) ?? [];
-      if (!change) continue;
-      let item;
-      try {
-        item = itemId(project, change, task);
-        attemptId(item, Number(n));
-      } catch {
-        continue;
-      }
-      if ((items[item]?.n ?? 0) < Number(n)) items[item] = { n: Number(n), head };
+    for (const one of reservations) {
+      const id = `${one.project}/${one.resource}/${one.number}`;
+      if (!state.get('reservations', id)) state.put('reservations', { ...one, id, state: 'held', at: now });
     }
-    const sorted = Object.fromEntries(Object.keys(items).sort().map((item) => [item, items[item]]));
-    state.put('meta', { name: 'branches', at: now, items: sorted });
+    for (const { project, stage, commit } of stages) {
+      const id = `${project}/${stage}/1`;
+      if (state.list('stageRuns', (run) => run.project === project && run.stage === stage).length) continue;
+      state.put('stageRuns', { project, stage, commit, seq: 1, life: { state: 'checking', at: now }, id });
+      state.append('events', { at: now, item: null, project, stage, commit, seq: 1, state: 'checking', cause: `rebuilt from env/${stage}: checked again, not deployed again` });
+    }
+    const items = Object.fromEntries(Object.entries(newestBranches(branches)).map(([item, { n, head }]) => [item, { n, head }]));
+    state.put('meta', { name: 'branches', at: now, items });
   });
 }
