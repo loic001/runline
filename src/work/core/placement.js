@@ -175,3 +175,89 @@ export function place(view, { overlap = foldersOverlap } = {}) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- what the loop applies
+
+const LIVE = new Set(['ordered', 'running']);
+/** An attempt that still holds its machine. */
+export const isLive = (attempt) => LIVE.has(attempt.life.state);
+
+const lifeOf = (report) => {
+  const { id: _, ...life } = report;
+  return life;
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * An attempt row after what its machine reported of it, or null when nothing changes. A final
+ * row (done, reviewed, failed, requeued) is never moved by a report: a machine that comes back
+ * after its lease was lost cannot revive its attempt. An attempt the coordinator ordered may end
+ * before a report saw it run: it moves through running, both moves of ATTEMPT_MOVES. `pushed`
+ * keeps the last commit the machine pushed, so a resumed attempt starts there.
+ * @param {import('./types.js').Attempt & { pushed?: string | null }} row
+ * @param {import('./types.js').AttemptReport} report
+ * @returns {(import('./types.js').Attempt & { pushed: string | null }) | null}
+ */
+export function attemptAfter(row, report) {
+  if (!isLive(row)) return null;
+  const pushed = report.head ?? row.pushed ?? null;
+  const life = report.state === 'running' && row.life.state === 'running' ? { ...row.life, head: report.head ?? row.life.head } : lifeOf(report);
+  const next = { ...row, life, pushed };
+  return same(next, row) ? null : next;
+}
+
+/**
+ * Whether a report names an attempt the coordinator does not hold that it may adopt after a
+ * rebuild: the newest attempt branch of its item, which no row of the item has passed, still
+ * running or done. Any other unknown attempt is told to stop.
+ * @param {import('./types.js').AttemptReport} report
+ * @param {{ items: Record<string, { n: number, head: string }> } | null} branches  the meta row `rebuild` wrote
+ * @param {import('./types.js').Attempt[]} rows  the attempts of the same item
+ */
+export function adoptable(report, branches, rows) {
+  const parsed = parseAttemptId(report.id);
+  if (!parsed || !['running', 'done'].includes(report.state)) return false;
+  const newest = branches?.items?.[parsed.item];
+  return newest?.n === parsed.n && rows.every((row) => row.n < parsed.n);
+}
+
+/**
+ * The orders of one machine, the whole wanted set: every live attempt the coordinator placed
+ * there; a stop, with its reason, for each attempt the machine last said it runs that is not in
+ * that set; what was received, acked.
+ * @param {{ name: string, reported?: string[], ackAttempts?: string[], usageUpTo?: number, logAcks?: { attempt: string, upTo: number }[], drained: { why: string } | null }} machine
+ * @param {(import('./types.js').Attempt & { spec?: import('./types.js').AttemptSpec | null })[]} attempts  the rows of that machine
+ * @param {number} now
+ * @returns {import('./types.js').Orders}
+ */
+export function ordersFor(machine, attempts, now) {
+  const run = attempts.filter((a) => isLive(a) && a.spec).map((a) => a.spec).sort((a, b) => (a.id < b.id ? -1 : 1));
+  const running = new Set(run.map((s) => s.id));
+  const why = new Map(attempts.map((a) => [a.id, a.life.why ?? 'lost']));
+  const stop = (machine.reported ?? []).filter((id) => !running.has(id)).sort().map((attempt) => ({ attempt, why: why.get(attempt) ?? 'lost' }));
+  return {
+    v: 1, kind: 'orders', machine: machine.name, at: now, run, stop,
+    ack: { attempts: [...(machine.ackAttempts ?? [])].sort(), usage: machine.usageUpTo ?? 0, logs: machine.logAcks ?? [] },
+    drain: machine.drained ? { why: machine.drained.why } : null,
+  };
+}
+
+/** Two orders the same but for when they were written. */
+export const sameOrders = (a, b) => Boolean(a && b) && same({ ...a, at: 0 }, { ...b, at: 0 });
+
+/**
+ * The derived state of an item at this tick, as its `events` row says it: held, waiting,
+ * running, ready, merge-queued, merging, merged, stopped.
+ * @param {{ item: import('./types.js').Item, control: import('./types.js').Control | null, next: { kind: string, reason?: string, attempt?: string, run?: string }, live: import('./types.js').Attempt | null, merge: import('./types.js').Merge | null }} input
+ * @returns {{ state: string, cause: string | null, machine: string | null, attempt: string | null }}
+ */
+export function itemState({ item, control, next, live, merge }) {
+  const at = (state, cause = null) => ({ state, cause, machine: live?.machine ?? null, attempt: live?.id ?? merge?.attempt ?? null });
+  if (control?.kind === 'hold') return at('held', control.reason || null);
+  if (live) return at('running', live.kind);
+  if (item.wait) return at('waiting', item.wait.kind);
+  if (next.kind === 'stopped') return at('stopped', next.reason ?? null);
+  if (next.kind === 'merge') return at(merge ? ({ merging: 'merging', merged: 'merged' })[merge.life.state] ?? 'merge-queued' : 'merge-queued', merge && !['merging', 'merged'].includes(merge.life.state) ? merge.life.state : null);
+  if (next.kind === 'run') return at('ready', next.run ?? null);
+  return at('waiting', null);
+}

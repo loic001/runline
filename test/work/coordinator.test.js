@@ -1,0 +1,262 @@
+// The coordinator (tasks 3.1, 3.2, 3.5, 3.6) with its machines, in one process: the real state,
+// sync and machine agents, fakes for the queue, the attempt policy, pacing and ssh (fleet.js).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FLEET, GB, SHA, dump, fleetOf, ordersOf, roomy, snapshotOf } from './fleet.js';
+import { fakeClock } from './fakes/clock.js';
+import { fakeBuildQueue as PARTS_QUEUE } from './fakes/cores.js';
+import { openState } from '../../src/work/state.js';
+import { fakeRepo, tasksMd } from './fakes/repo.js';
+import { LOCK_FILE, STATE_FILE, reviewer, runCoordinator } from '../../src/work/coordinator.js';
+import { fakeRunner } from './fakes/runner.js';
+import { ORDERS } from './fakes/messages.js';
+import { takeLock } from '../../src/work/lock.js';
+import { LEASE_MS } from '../../src/work/core/types.js';
+
+const slots = (by) => ({ ...FLEET, machines: FLEET.machines.map((m) => ({ ...m, slots: by[m.name] ?? 0 })) });
+const TWO_CHANGES = () => {
+  const snapshot = snapshotOf();
+  snapshot.work = { ...snapshot.work, run: [{ change: 'billing' }, { change: 'search' }] };
+  snapshot.tasks = { billing: snapshot.tasks.billing, search: tasksMd([['1. Index', ['1.1 Build the index', false]]]) };
+  return snapshot;
+};
+const attempt = (state, id) => state.get('attempts', id);
+const lifeOf = (state, id) => attempt(state, id)?.life.state;
+/** The machines report, the coordinator ticks, and the machines take their orders. */
+const rounds = async (fleet, n, names) => {
+  for (let i = 0; i < n; i += 1) await fleet.round(names);
+};
+
+test('ready items go to the roomiest machines, their orders name them, and a tick run again writes nothing', async () => {
+  const fleet = fleetOf({ project: TWO_CHANGES, fleet: slots({ alpha: 1, beta: 2, gamma: 1 }) });
+  await fleet.round();
+  assert.deepEqual(fleet.state.list('attempts').map((a) => [a.id, a.machine, a.life.state]), [
+    ['atlas/billing/1.1/a1', 'beta', 'ordered'],
+    ['atlas/search/1.1/a1', 'alpha', 'ordered'],
+  ]);
+  assert.deepEqual(ordersOf(fleet.state, 'beta').run.map((s) => [s.id, s.branch, s.from, s.account]), [['atlas/billing/1.1/a1', 'run/billing/1.1/a1', SHA('1'), 'main']]);
+  assert.deepEqual(ordersOf(fleet.state, 'gamma').run, []);
+  assert.deepEqual(fleet.state.list('events').map((e) => [e.item, e.state]), [
+    ['atlas/billing/1.1', 'running'], ['atlas/billing/1.2', 'waiting'], ['atlas/billing/2.1', 'waiting'], ['atlas/search/1.1', 'running'],
+  ]);
+  const before = fleet.dump();
+  await fleet.coordinator.tick();
+  assert.deepEqual(fleet.dump(), before);
+});
+
+test('an attempt runs, ends done with its pushed head, is acked, and the machine forgets it', async () => {
+  const fleet = fleetOf({ fleet: slots({ beta: 1 }) });
+  await rounds(fleet, 2);
+  const id = 'atlas/billing/1.1/a1';
+  assert.deepEqual(fleet.machines.beta.runner.running(), [id]);
+  await fleet.round();
+  assert.equal(lifeOf(fleet.state, id), 'running');
+  fleet.machines.beta.runner.finish(id, { state: 'done', endedAt: fleet.clock.now(), head: SHA('b') });
+  await fleet.round();
+  assert.deepEqual([lifeOf(fleet.state, id), attempt(fleet.state, id).pushed], ['done', SHA('b')]);
+  assert.deepEqual(ordersOf(fleet.state, 'beta').ack.attempts, [id]);
+  await fleet.machines.beta.agent.step();
+  assert.deepEqual(fleet.machines.beta.runner.report(), []);
+  assert.equal(fleet.state.list('events').findLast((e) => e.item === 'atlas/billing/1.1').state, 'merge-queued');
+});
+
+test('a machine silent 3 minutes has its item resumed elsewhere from the last pushed commit, and is told to stop when it returns', async () => {
+  const fleet = fleetOf({ fleet: slots({ beta: 1, gamma: 1 }) });
+  await rounds(fleet, 2);
+  const [a1, a2] = ['atlas/billing/1.1/a1', 'atlas/billing/1.1/a2'];
+  assert.equal(attempt(fleet.state, a1).machine, 'beta');
+  fleet.machines.beta.runner.finish(a1, { state: 'running', startedAt: fleet.clock.now(), head: SHA('a') });
+  await fleet.round();
+  fleet.machines.beta.transport.cut();
+  await fleet.clock.advance(LEASE_MS);
+  await fleet.round(['alpha', 'gamma']);
+  assert.equal(lifeOf(fleet.state, a1), 'running', 'at 3 minutes the lease still holds');
+  await fleet.clock.advance(1_000);
+  await fleet.round(['alpha', 'gamma']);
+  assert.deepEqual(attempt(fleet.state, a1).life, { state: 'requeued', endedAt: fleet.clock.now(), why: 'lost' });
+  await fleet.round(['alpha', 'gamma']);
+  assert.deepEqual([attempt(fleet.state, a2).machine, attempt(fleet.state, a2).from, attempt(fleet.state, a2).branch], ['gamma', SHA('a'), 'run/billing/1.1/a2']);
+  assert.ok(fleet.state.list('attempts', (a) => a.life.state === 'failed').length === 0, 'a lost attempt counts no failure');
+
+  fleet.machines.beta.transport.mend();
+  await fleet.machines.beta.agent.step();
+  assert.deepEqual(fleet.machines.beta.runner.report().map((a) => [a.id, a.state, a.why]), [[a1, 'requeued', 'lost']]);
+  fleet.machines.beta.runner.finish(a1, { state: 'done', endedAt: fleet.clock.now(), head: SHA('e') });
+  await fleet.round();
+  assert.equal(lifeOf(fleet.state, a1), 'requeued', 'what the old attempt says now changes nothing: it can never be done, so never merged');
+  assert.deepEqual(ordersOf(fleet.state, 'beta').run, []);
+});
+
+test('below its memory floor a machine stops its youngest attempt, which is ready again without a failure', async () => {
+  const allReady = (input) => {
+    const queue = PARTS_QUEUE(input);
+    return { ...queue, items: queue.items.map((i) => ({ ...i, wait: null })) };
+  };
+  const fleet = fleetOf({ fleet: slots({ beta: 3 }), parts: { buildQueue: allReady } });
+  await rounds(fleet, 2);
+  const ids = ['atlas/billing/1.1/a1', 'atlas/billing/1.2/a1', 'atlas/billing/2.1/a1'];
+  ids.forEach((id, i) => fleet.machines.beta.runner.finish(id, { state: 'running', startedAt: 1_000 + [5, 9, 7][i], head: null }));
+  fleet.machines.beta.metrics.now = { ...roomy, ram: { ...roomy.ram, available: 5 * GB } };
+  await fleet.round();
+  assert.deepEqual(ids.map((id) => lifeOf(fleet.state, id)), ['running', 'requeued', 'running']);
+  assert.equal(attempt(fleet.state, ids[1]).life.why, 'drain');
+  await fleet.machines.beta.agent.step();
+  assert.deepEqual(fleet.machines.beta.runner.running(), [ids[0], ids[2]]);
+  fleet.machines.beta.metrics.now = roomy;
+  await rounds(fleet, 2);
+  assert.equal(lifeOf(fleet.state, 'atlas/billing/1.2/a2'), 'ordered', 'the item runs again, as a new attempt');
+  assert.equal(fleet.state.list('attempts', (a) => a.life.state === 'failed').length, 0);
+});
+
+test('a machine drained by a person finishes its attempts and takes nothing new', async () => {
+  const fleet = fleetOf({ project: TWO_CHANGES, fleet: slots({ beta: 2 }) });
+  await rounds(fleet, 1);
+  assert.equal(fleet.state.list('attempts').length, 2);
+  fleet.machines.beta.runner.finish('atlas/search/1.1/a1', { state: 'done', endedAt: 5, head: SHA('d') });
+  fleet.state.put('machines', { ...fleet.state.get('machines', 'beta'), drained: { by: 'maya', why: 'maintenance', at: 1 } });
+  await rounds(fleet, 3);
+  assert.deepEqual(fleet.state.list('attempts').map((a) => [a.id, a.life.state]), [['atlas/billing/1.1/a1', 'running'], ['atlas/search/1.1/a1', 'done']]);
+  assert.deepEqual(ordersOf(fleet.state, 'beta').drain, { why: 'maintenance' });
+});
+
+test('a machine whose attempts report another account than its own is drained with the reason', async () => {
+  const fleet = fleetOf({ fleet: slots({ beta: 1 }) });
+  await rounds(fleet, 2);
+  fleet.machines.beta.runner.usage = () => [{ attempt: 'atlas/billing/1.1/a1', account: 'spare', at: 10, tokens: null, costUsd: 0.1, window: null, limit: null }];
+  await fleet.round();
+  assert.match(fleet.state.get('machines', 'beta').drained.why, /account spare/);
+  assert.equal(fleet.state.list('usage').length, 1);
+  await fleet.round();
+  assert.equal(fleet.state.list('usage').length, 1, 'a sample sent again is kept once');
+});
+
+test('a crash at any write of a tick converges, on the next tick, to the state one clean tick gives', async () => {
+  const prepare = async (state) => {
+    const fleet = fleetOf({ project: TWO_CHANGES, fleet: slots({ alpha: 1, beta: 2, gamma: 1 }), state });
+    await rounds(fleet, 2);
+    fleet.machines.beta.runner.finish('atlas/billing/1.1/a1', { state: 'done', endedAt: 7, head: SHA('b') });
+    fleet.machines.beta.runner.usage = () => [{ attempt: 'atlas/billing/1.1/a1', account: 'main', at: 9, tokens: null, costUsd: 0.2, window: null, limit: null }];
+    fleet.machines.beta.runner.logs = () => [{ attempt: 'atlas/billing/1.1/a1', offset: 0, text: 'done\n' }];
+    for (const name of ['alpha', 'beta', 'gamma']) await fleet.machines[name].agent.step();
+    return fleet;
+  };
+  const clean = await prepare();
+  await clean.coordinator.tick();
+  const want = clean.dump();
+  let k = 1;
+  for (; ; k += 1) {
+    const crashing = crashAt(k);
+    const fleet = await prepare(crashing);
+    crashing.arm();
+    const crashed = await fleet.coordinator.tick().then(() => false, (error) => /crash at write/.test(error.message) || Promise.reject(error));
+    crashing.disarm();
+    if (!crashed) break;
+    await fleet.coordinator.tick();
+    assert.deepEqual(fleet.dump(), want, `a crash at write ${k}`);
+  }
+  assert.ok(k - 1 >= 10, `the tick made ${k - 1} writes, each crashed once`);
+});
+
+test('after a restart the coordinator keeps the attempts whose machines report them, and loses no machine for its own absence', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'runline-restart-')), 'state.db');
+  const clock = fakeClock();
+  const first = fleetOf({ path, clock, fleet: slots({ beta: 1 }) });
+  await rounds(first, 3);
+  const id = 'atlas/billing/1.1/a1';
+  assert.equal(lifeOf(first.state, id), 'running');
+  first.state.close();
+  await clock.advance(10 * 60_000);
+  const again = fleetOf({ path, clock, fleet: slots({ beta: 1 }) });
+  again.machines.beta.runner = first.machines.beta.runner;
+  await again.coordinator.tick();
+  assert.equal(lifeOf(again.state, id), 'running');
+  assert.equal(again.state.list('attempts').length, 1);
+  again.state.close();
+});
+
+test('a deleted state is rebuilt from the attempt branches of the store and the reports of the machines', async () => {
+  const repo = fakeRepo();
+  repo.write({ 'work.txt': 'a1\n' });
+  const a1 = repo.commit('a1', 'run/billing/1.1/a1');
+  repo.write({ 'work.txt': 'a2\n' });
+  const a2 = repo.commit('a2', 'run/billing/1.1/a2');
+  repo.git('push', '-q', 'origin', 'run/billing/1.1/a1', 'run/billing/1.1/a2');
+  const project = () => snapshotOf({ folder: repo.folder, remote: repo.remote });
+  const fleet = fleetOf({ fleet: slots({ beta: 1, gamma: 1 }), project, branches: null });
+  const beta = fleet.machines.beta.runner;
+  for (const [id, head] of [['atlas/billing/1.1/a1', a1], ['atlas/billing/1.1/a2', a2]]) {
+    beta.started.add(id);
+    beta.finish(id, { state: 'running', startedAt: 3, head });
+  }
+  await fleet.round();
+  assert.deepEqual(fleet.state.get('meta', 'branches').items, { 'atlas/billing/1.1': { n: 2, head: a2 } });
+  assert.deepEqual(fleet.state.list('attempts').map((a) => [a.id, a.machine, a.life.state, a.pushed]), [['atlas/billing/1.1/a2', 'beta', 'running', a2]]);
+  const orders = ordersOf(fleet.state, 'beta');
+  assert.deepEqual([orders.run.map((s) => s.id), orders.stop], [['atlas/billing/1.1/a2'], [{ attempt: 'atlas/billing/1.1/a1', why: 'lost' }]]);
+  await fleet.machines.beta.agent.step();
+  assert.deepEqual(beta.running(), ['atlas/billing/1.1/a2']);
+  assert.deepEqual(ordersOf(fleet.state, 'gamma').run, [], 'nothing runs twice');
+});
+
+test('a second coordinator exits naming the holder of the lock, and changes nothing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'runline-second-'));
+  mkdirSync(join(root, '.runline'));
+  writeFileSync(join(root, '.runline/fleet.yaml'), 'version: 1\ncoordinator: alpha\naccounts:\n  main: subscription\nmachines:\n  alpha:\n    local: true\n    account: main\n    slots: 2\n');
+  const held = takeLock(join(root, LOCK_FILE), { machine: 'alpha', pid: process.ppid, now: Date.UTC(2026, 0, 5, 9) });
+  const said = [];
+  const code = await runCoordinator(['--root', root], { print: (t) => said.push(t), complain: (t) => said.push(t), cwd: root, hostname: 'alpha' });
+  assert.equal(code, 1);
+  assert.match(said.join(''), new RegExp(`another coordinator holds the lock: alpha, pid ${process.ppid}, since 2026-01-05T09:00:00.000Z`));
+  assert.equal(existsSync(join(root, STATE_FILE)), false);
+  held.release();
+  rmSync(root, { recursive: true });
+});
+
+/** A state whose k-th write, once armed, throws as a crash would stop the process there. */
+function crashAt(k) {
+  const real = openState(':memory:');
+  let armed = false;
+  let writes = 0;
+  const write = (name) => (...args) => {
+    if (armed && (writes += 1) === k) throw new Error(`crash at write ${k}`);
+    return real[name](...args);
+  };
+  return {
+    ...real,
+    put: write('put'), append: write('append'), amend: write('amend'), remove: write('remove'), prune: write('prune'),
+    arm: () => {
+      armed = true;
+    },
+    disarm: () => {
+      armed = false;
+    },
+  };
+}
+
+test('the merger reviews through the runner on the coordinator, and gets the findings once the review ends', async () => {
+  const clock = fakeClock();
+  const runner = fakeRunner(clock);
+  const spec = { ...ORDERS.run[0], id: 'atlas/billing/2.2/a2', kind: 'review', branch: null };
+  const pending = reviewer(runner, clock)(spec);
+  await clock.advance(2_000);
+  runner.finish(spec.id, { state: 'reviewed', endedAt: clock.now(), findings: ['the tick is missing'] });
+  await clock.advance(2_000);
+  assert.deepEqual(await pending, { findings: ['the tick is missing'] });
+  assert.deepEqual(runner.report(), []);
+});
+
+test('ctl requests are applied each tick with the items in view, and a paused project places nothing', async () => {
+  const seen = [];
+  const applyRequests = (state, viewAt, now) => {
+    seen.push(viewAt(now).items.map((i) => i.id));
+    state.put('meta', { name: 'paused:atlas', paused: true, by: 'maya', at: now });
+  };
+  const fleet = fleetOf({ fleet: slots({ beta: 1 }), parts: { applyRequests } });
+  await fleet.round();
+  assert.deepEqual(seen[0], ['atlas/billing/1.1', 'atlas/billing/1.2', 'atlas/billing/2.1']);
+  assert.deepEqual(fleet.state.list('attempts'), []);
+  assert.equal(fleet.state.list('events').find((e) => e.item === 'atlas/billing/1.1').state, 'ready');
+});

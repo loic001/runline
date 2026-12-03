@@ -1,6 +1,7 @@
 // The coordinator (part B, tasks 3.1, 3.2, 3.6): holds the lock, then ticks. One tick reads
 // what is, asks the pure parts what to do, and writes the difference. Every step converges:
-// a tick run twice, or after a crash at any point, leaves the same state.
+// a tick run twice, or after a crash at any point, leaves the same state, because each write
+// is made in one transaction with the mark that says it was made.
 //
 // One tick, in this order (docs/work-architecture.md, "The loop"):
 //   1. read fleet.yaml and each project (src/work/project.js)
@@ -9,6 +10,31 @@
 //   4. decide: queue (A), next runs (C), pacing (C), placement (B), reservations (A)
 //   5. write attempts, orders per machine, events; the merger (D) and stage runner (E) step
 //   6. write status.json every 15 s (core/status.js), by rename
+import { readFile } from 'node:fs/promises';
+import { hostname as osHostname } from 'node:os';
+import { join, resolve } from 'node:path';
+import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
+import { REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId } from './core/types.js';
+import { encode, parseReport } from './core/protocol.js';
+import { adoptable, attemptAfter, isLive, itemState, ordersFor, place, sameOrders } from './core/placement.js';
+import { buildQueue } from './core/queue.js';
+import { highestPresent, numberedName, reserve } from './core/numbers.js';
+import { nextRun, specOf } from './core/attempts.js';
+import { pace, wrongAccounts } from './core/usage.js';
+import { git as realGit } from './git.js';
+import { storeLogs, pruneLogs } from './logs.js';
+import { applyRequests } from './ctl.js';
+import { readProject as realReadProject } from './project.js';
+
+export const TICK_MS = 3_000;
+const PRUNE_EVERY_MS = 3_600_000;
+const USAGE_READ_MS = 32 * 86_400_000;
+const INBOX_KEEP_MS = 86_400_000; // reports as received; a result not applied is sent again until acked
+export const STATE_FILE = '.runline/state.db';
+export const LOCK_FILE = '.runline/coordinator.lock';
+
+/** The pure calls of the other parts, given so a test can fake each. */
+export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, reserve, nextRun, specOf, pace, wrongAccounts, storeLogs, pruneLogs, applyRequests });
 
 /**
  * Everything the coordinator touches from outside, given.
@@ -20,6 +46,11 @@
  * @property {string} machine          this machine's name in fleet.yaml
  * @property {(folder: string) => Promise<import('./project.js').ProjectSnapshot>} readProject
  * @property {{ step: (now: number) => Promise<void> }[]} workers  mergers (D) and stage runners (E)
+ * @property {() => Promise<object>} [fleet]   the fleet as readFleet gives it; by default read from root
+ * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<{ project: string, branch: string, head: string }[]>} [branchesOf]  attempt branches of a project's remote, for the rebuild
+ * @property {Partial<typeof PARTS>} [parts]
+ * @property {(rows: object) => Promise<void>} [writeStatus]  task 6.1; none: no status.json
+ * @property {(line: string) => void} [say]   what went wrong in a worker or a project, for the person
  */
 
 /**
@@ -27,10 +58,407 @@
  * @returns {{ tick: () => Promise<void>, run: (signal: AbortSignal) => Promise<void> }}
  */
 export function createCoordinator(deps) {
-  throw new Error('not built: 3.1');
+  const { clock, state, root, projects, machine: me, workers = [], say = () => {} } = deps;
+  const readProjectOf = deps.readProject ?? ((folder) => realReadProject(folder));
+  const fleetOf = deps.fleet ?? (() => readFleetFile(root));
+  const branchesOf = deps.branchesOf ?? attemptBranchesOf;
+  const parts = { ...PARTS, ...deps.parts };
+  const startedAt = clock.now();
+  state.put('meta', { name: 'startedAt', value: startedAt });
+  let statusAt = -Infinity;
+
+  async function tick() {
+    const now = clock.now();
+    const fleet = await fleetOf();
+    const snapshots = [];
+    let allRead = true;
+    for (const folder of projects) {
+      try {
+        const snapshot = await readProjectOf(folder);
+        if (snapshot.work) snapshots.push(snapshot);
+        else {
+          allRead = false;
+          say(`${folder}: its work file is refused, ${snapshot.problems.length} problem(s); its items wait`);
+        }
+      } catch (error) {
+        allRead = false;
+        say(`${folder}: ${error.message}`);
+      }
+    }
+    if (!state.get('meta', 'branches') && allRead) await rebuildFrom(snapshots, now);
+
+    applyInbox(state, parts, now);
+    const queues = snapshots.map((snapshot) => ({ snapshot, queue: parts.buildQueue({ work: snapshot.work, tasks: snapshot.tasks, active: activeItems(state, snapshot.work.project) }) }));
+    parts.applyRequests(state, (at) => ctlView(state, queues, at), now);
+    if (state.get('meta', 'branches')) decide(fleet, queues, now);
+
+    for (const worker of workers) {
+      try {
+        await worker.step(now);
+      } catch (error) {
+        say(`a worker failed: ${error.message}`);
+      }
+    }
+    prune(now);
+    if (deps.writeStatus && now - statusAt >= STATUS_EVERY_MS) {
+      await deps.writeStatus({ now, coordinator: { machine: me, pid: process.pid, startedAt }, queues: queues.map(({ queue }) => queue), machines: state.list('machines'), attempts: state.list('attempts'), controls: state.list('controls'), stageRuns: state.list('stageRuns'), usage: state.list('usage', (u) => u.at > now - USAGE_READ_MS) });
+      statusAt = now;
+    }
+  }
+
+  async function rebuildFrom(snapshots, now) {
+    const branches = [];
+    for (const snapshot of snapshots) branches.push(...await branchesOf(snapshot));
+    const { rebuild } = await import('./state.js');
+    rebuild(state, { branches, now });
+  }
+
+  function decide(fleet, queues, now) {
+    const machines = fleet.machines.map((m) => ({ m, row: state.get('machines', m.name) ?? emptyMachine(m.name) }));
+    const declared = new Map(fleet.machines.map((m) => [m.name, m.account]));
+    const wrong = parts.wrongAccounts(machines.map(({ m, row }) => ({ machine: m.name, declared: m.account, seen: row.accountSeen ? [row.accountSeen] : [] })));
+    const usage = state.list('usage', (u) => u.at > now - USAGE_READ_MS);
+    const paces = new Map(Object.entries(fleet.accounts ?? {}).map(([label, account]) => [label, parts.pace({
+      samples: usage.filter((u) => u.account === label || (u.account === null && declared.get(u.machine) === label)),
+      account: { label, kind: account.kind, monthlyCapUsd: account.monthlyCap ?? null }, now,
+    })]));
+    const attempts = state.list('attempts');
+    const live = attempts.filter(isLive);
+    const pausedAll = state.get('meta', 'paused:*')?.paused === true;
+    const branches = state.get('meta', 'branches')?.items ?? {};
+
+    const runs = [];
+    const states = new Map();
+    const stops = [];
+    const reserved = [];
+    const filled = [];
+    for (const { snapshot, queue } of queues) {
+      const { work } = snapshot;
+      const mine = attempts.filter((a) => a.item.startsWith(`${work.project}/`));
+      const open = new Set(queue.items.map((i) => i.id));
+      for (const attempt of live) if (attempt.item.startsWith(`${work.project}/`) && !open.has(attempt.item)) stops.push({ kind: 'stop', attempt: attempt.id, why: 'person' });
+      const paused = pausedAll || state.get('meta', `paused:${work.project}`)?.paused === true;
+      const wanted = [];
+      const adopted = [];
+      for (const item of queue.items) {
+        const rows = mine.filter((a) => a.item === item.id).sort((a, b) => a.n - b.n);
+        const control = state.get('controls', item.id);
+        const liveRow = rows.find(isLive) ?? null;
+        if (liveRow && control?.kind === 'stop') stops.push({ kind: 'stop', attempt: liveRow.id, why: 'person' });
+        if (liveRow && !liveRow.spec) adopted.push({ item, row: liveRow });
+        const next = item.wait ? { kind: 'wait' } : parts.nextRun({ attempts: rows, control, allowed: work.agents?.attempts ?? 3 });
+        const newest = rows.at(-1);
+        states.set(item.id, itemState({ item, control, next, live: liveRow, merge: newest ? state.get('merges', newest.id) : null }));
+        if (next.kind === 'run' && !item.wait && !paused && !liveRow) wanted.push({ item, next, rows });
+      }
+      // numbers for every item about to run, in queue order, before any spec names them
+      const reservations = state.list('reservations', (r) => r.project === work.project);
+      for (const [resource, { name: pattern }] of Object.entries(work.numbered ?? {})) {
+        const items = wanted.filter(({ item }) => item.numbered.includes(resource)).map(({ item }) => item.id);
+        if (!items.length) continue;
+        const present = parts.highestPresent(snapshot.numberedFiles?.[resource] ?? [], pattern);
+        const added = parts.reserve({ project: work.project, resource, present, items, reservations: reservations.filter((r) => r.resource === resource), now });
+        reserved.push(...added);
+        reservations.push(...added);
+      }
+      const numbersOf = (item) => reservations.filter((r) => r.item === item.id && r.state === 'held')
+        .map((r) => ({ resource: r.resource, number: r.number, name: parts.numberedName(work.numbered[r.resource].name, r.number) }));
+      for (const { item, next, rows } of wanted) {
+        const n = Math.max(next.n, (rows.at(-1)?.n ?? 0) + 1, (branches[item.id]?.n ?? 0) + 1);
+        const from = next.from ?? resumeFrom(rows, next.run) ?? snapshot.integrationHead;
+        if (from) runs.push({ spec: parts.specOf({ item, run: { run: next.run, n, from }, project: snapshot, numbers: numbersOf(item), account: null }), folders: item.folders });
+      }
+      // an attempt adopted after a rebuild gets its spec back, so its orders name it
+      for (const { item, row } of adopted) {
+        filled.push({ id: row.id, spec: parts.specOf({ item, run: { run: row.kind, n: row.n, from: row.from }, project: snapshot, numbers: numbersOf(item), account: declared.get(row.machine) ?? null }) });
+      }
+    }
+
+    const decisions = place({
+      now, startedAt, coordinator: me, live, runs,
+      machines: machines.map(({ m, row }) => ({
+        row: { ...row, drained: row.drained ?? drainOf(wrong, m.name, now) }, slots: m.slots ?? 0, limits: m.limits ?? null, account: m.account ?? null,
+        pace: paces.get(m.account) ?? { kind: 'none', percent: 100, window: 'no account', resetAt: null },
+      })),
+    });
+
+    state.transaction(() => {
+      for (const r of reserved) state.put('reservations', { id: `${r.project}/${r.resource}/${r.number}`, ...r });
+      for (const { machine, why } of wrong) {
+        const row = state.get('machines', machine) ?? emptyMachine(machine);
+        if (!row.drained) state.put('machines', { ...row, drained: { by: 'runline', why, at: now } });
+      }
+      for (const { id, spec } of filled) state.put('attempts', { ...state.get('attempts', id), spec });
+      for (const decision of [...stops, ...decisions]) {
+        if (decision.kind === 'start') {
+          const { spec, machine } = decision;
+          const { item, n } = parseAttemptId(spec.id);
+          state.put('attempts', {
+            id: spec.id, item, n, kind: spec.kind, machine, branch: spec.branch, from: spec.from, orderedAt: now,
+            life: { state: 'ordered' }, pushed: null, spec: { ...spec, account: declared.get(machine) ?? null },
+          });
+          states.set(item, { state: 'running', cause: spec.kind, machine, attempt: spec.id });
+        } else if (decision.kind === 'stop') {
+          const row = state.get('attempts', decision.attempt);
+          if (row && canMove(row.life.state, 'requeued')) state.put('attempts', { ...row, life: { state: 'requeued', endedAt: now, why: decision.why } });
+        }
+      }
+      writeOrders(state, fleet, now);
+      writeEvents(state, queues, states, now);
+    });
+  }
+
+  function prune(now) {
+    const last = state.get('meta', 'prunedAt')?.value ?? -Infinity;
+    if (now - last < PRUNE_EVERY_MS) return;
+    parts.pruneLogs(state, now);
+    state.transaction(() => {
+      state.prune('requests', now - REQUEST_KEEP_MS);
+      state.prune('usage', now - USAGE_READ_MS);
+      state.prune('inbox', now - INBOX_KEEP_MS);
+      state.put('meta', { name: 'prunedAt', value: now });
+    });
+  }
+
+  async function run(signal) {
+    while (!signal.aborted) {
+      try {
+        await tick();
+      } catch (error) {
+        say(`a tick failed: ${error.stack ?? error.message}`);
+      }
+      await clock.sleep(TICK_MS, signal);
+    }
+  }
+
+  return { tick, run };
+}
+
+const emptyMachine = (name) => ({ name, lastSyncAt: null, metrics: null, accountSeen: null, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1e9 } });
+const drainOf = (wrong, machine, now) => {
+  const found = wrong.find((w) => w.machine === machine);
+  return found ? { by: 'runline', why: found.why, at: now } : null;
+};
+
+/** Items whose folders are busy: a live attempt, a finished one on its way to a merge, or a merge under way. */
+function activeItems(state, project) {
+  const newest = new Map();
+  for (const a of state.list('attempts', (row) => row.item.startsWith(`${project}/`))) if ((newest.get(a.item)?.n ?? 0) < a.n) newest.set(a.item, a);
+  return [...newest.values()].filter((a) => isLive(a) || ['done', 'reviewed'].includes(a.life.state) || state.get('merges', a.id)?.life.state === 'merging').map((a) => a.item).sort();
+}
+
+/** The commit a new work attempt starts from when the last one was requeued: its last push. */
+function resumeFrom(rows, kind) {
+  const last = rows.at(-1);
+  return kind === 'work' && last?.life.state === 'requeued' && last.pushed ? last.pushed : null;
+}
+
+/**
+ * Step 2: each inbox row after the last applied, in its own transaction with the mark of the
+ * last applied seq, so a crash applies it again whole or not at all.
+ */
+export function applyInbox(state, parts, now) {
+  const after = state.get('meta', 'inbox')?.seq ?? 0;
+  const branches = state.get('meta', 'branches');
+  for (const row of state.since('inbox', after)) {
+    state.transaction(() => {
+      const got = parseReport(row.line, row.machine);
+      if (got.ok) applyReport(state, parts, row, got.report, branches, now);
+      state.put('meta', { name: 'inbox', seq: row.seq });
+    });
+  }
+}
+
+function applyReport(state, parts, received, report, branches, now) {
+  const machine = report.machine;
+  const before = state.get('machines', machine) ?? emptyMachine(machine);
+  for (const said of report.attempts) {
+    const row = state.get('attempts', said.id);
+    if (!row) {
+      const parsed = parseAttemptId(said.id);
+      const rows = state.list('attempts', (a) => a.item === parsed.item);
+      if (!adoptable(said, branches, rows)) continue;
+      const head = said.head ?? branches.items[parsed.item].head;
+      state.put('attempts', {
+        id: said.id, item: parsed.item, n: parsed.n, kind: 'work', machine, branch: attemptBranch(said.id), from: head, orderedAt: received.at,
+        life: said.state === 'running' ? { state: 'running', startedAt: said.startedAt, head: said.head } : { state: 'done', endedAt: said.endedAt, head: said.head },
+        pushed: head, spec: null,
+      });
+      continue;
+    }
+    if (row.machine !== machine) continue;
+    const next = attemptAfter(row, said);
+    if (next) state.put('attempts', next);
+  }
+  const fresh = report.usage.filter((u) => u.at > (before.usageUpTo ?? 0));
+  for (const sample of fresh) state.append('usage', { ...sample, machine });
+  const logAcks = report.logs.length ? parts.storeLogs(state, machine, report.logs, now) : [];
+  const seen = report.usage.findLast((u) => u.account)?.account ?? before.accountSeen;
+  state.put('machines', {
+    ...before,
+    lastSyncAt: received.at,
+    metrics: report.metrics,
+    away: report.away,
+    accountSeen: seen,
+    running: report.attempts.filter((a) => a.state === 'running').length,
+    reported: report.attempts.filter((a) => a.state === 'running').map((a) => a.id).sort(),
+    ackAttempts: report.attempts.filter((a) => a.state !== 'running').map((a) => a.id).sort(),
+    usageUpTo: Math.max(before.usageUpTo ?? 0, ...report.usage.map((u) => u.at)),
+    logAcks: mergeAcks(before.logAcks ?? [], logAcks),
+  });
+}
+
+const mergeAcks = (old, fresh) => {
+  const upTo = new Map(old.map((a) => [a.attempt, a.upTo]));
+  for (const a of fresh) upTo.set(a.attempt, Math.max(upTo.get(a.attempt) ?? 0, a.upTo));
+  return [...upTo].sort(([a], [b]) => (a < b ? -1 : 1)).map(([attempt, n]) => ({ attempt, upTo: n })).slice(-200);
+};
+
+/**
+ * Step 5: the orders of each machine of the fleet that has reported, written only when they
+ * changed. A machine not read yet gets none: sync then keeps its attempts going (sync.js).
+ */
+function writeOrders(state, fleet, now) {
+  for (const { name } of fleet.machines) {
+    const row = state.get('machines', name);
+    if (!row?.lastSyncAt) continue;
+    const orders = ordersFor(row, state.list('attempts', (a) => a.machine === name), now);
+    const stored = state.get('orders', name);
+    if (stored && sameOrders(JSON.parse(stored.line), orders)) continue;
+    state.put('orders', { machine: name, line: encode(orders) });
+  }
+}
+
+/** Step 5: an events row for each item whose derived state changed, and `gone` for a ticked one. */
+function writeEvents(state, queues, states, now) {
+  const before = state.get('meta', 'items')?.items ?? {};
+  const after = { ...before };
+  const read = new Set(queues.map(({ snapshot }) => snapshot.work.project));
+  for (const [item, said] of states) {
+    const was = before[item];
+    if (was && was.state === said.state && was.cause === said.cause) continue;
+    state.append('events', { at: now, item, ...said, stage: null });
+    after[item] = { state: said.state, cause: said.cause };
+  }
+  for (const item of Object.keys(before)) {
+    if (states.has(item) || !read.has(item.split('/')[0])) continue;
+    state.append('events', { at: now, item, state: 'gone', cause: null, machine: null, attempt: null, stage: null });
+    delete after[item];
+  }
+  state.put('meta', { name: 'items', items: after });
+}
+
+function ctlView(state, queues, now) {
+  return {
+    now,
+    projects: queues.map(({ snapshot: { work } }) => ({ project: work.project, people: work.people ?? [], stages: work.release?.stages ?? [], forbids: [] })),
+    items: queues.flatMap(({ queue }) => queue.items),
+    controls: state.list('controls'),
+    machines: state.list('machines'),
+    stageRuns: state.list('stageRuns'),
+    approvals: state.list('approvals'),
+    log: state.list('requests'),
+  };
+}
+
+async function readFleetFile(root) {
+  const path = join(root, FLEET_FILE);
+  const { fleet, problems } = readFleet(await readFile(path, 'utf8'), { file: path });
+  if (!fleet) throw new Error(`${path} is refused: ${problems.map((p) => p.message ?? JSON.stringify(p)).join('; ')}`);
+  return fleet;
+}
+
+/** The attempt branches of a project's remote, for the rebuild of a lost state. */
+async function attemptBranchesOf(snapshot, git = realGit) {
+  const got = await git(snapshot.folder, ['ls-remote', '--heads', snapshot.remote, 'refs/heads/run/*']);
+  if (got.code !== 0) throw new Error(`${snapshot.folder}: the attempt branches cannot be listed: ${got.err.trim()}`);
+  return got.out.split('\n').filter(Boolean).map((line) => {
+    const [head, ref] = line.split('\t');
+    return { project: snapshot.work.project, branch: ref.replace(/^refs\/heads\//, ''), head };
+  });
+}
+
+/** The review agent D's merger asks for: C's runner on the coordinator, one review at a time, waited for. */
+export function reviewer(runner, clock, everyMs = 2_000) {
+  return async (spec) => {
+    runner.start(spec);
+    for (;;) {
+      const got = runner.report().find((r) => r.id === spec.id);
+      if (got && got.state !== 'running') {
+        runner.forget({ attempts: [spec.id], usage: Number.MAX_SAFE_INTEGER, logs: [] });
+        if (got.state === 'reviewed') return { findings: got.findings };
+        return { findings: [`the review did not end: ${got.state}${got.reason ? `, ${got.reason.kind}` : ''}${got.why ? `, ${got.why}` : ''}`] };
+      }
+      await clock.sleep(everyMs);
+    }
+  };
+}
+
+function option(args, name) {
+  const values = [];
+  for (let i = 0; i < args.length; i += 1) if (args[i] === name && args[i + 1] !== undefined) values.push(args[(i += 1)]);
+  return values;
 }
 
 /** `runline work coordinator [--root <folder>] [--project <folder>]...`. Gives the exit code. */
 export async function runCoordinator(args, io) {
-  throw new Error('not built: 3.2');
+  const { print, complain, cwd = process.cwd(), hostname = osHostname() } = io;
+  const root = resolve(cwd, option(args, '--root').at(-1) ?? '.');
+  const projects = option(args, '--project').map((p) => resolve(cwd, p));
+  if (!projects.length) projects.push(cwd);
+  let fleet;
+  try {
+    fleet = await readFleetFile(root);
+  } catch (error) {
+    await complain(`${error.message}\n`);
+    return 1;
+  }
+  const me = nameOf(hostname);
+  if (!fleet.coordinator) {
+    await complain(`${join(root, FLEET_FILE)} names no coordinator: no work is placed until one machine is named.\n`);
+    return 1;
+  }
+  if (fleet.coordinator !== me) {
+    await complain(`the coordinator of this fleet is ${fleet.coordinator}, and this machine is ${me}. Run it there.\n`);
+    return 1;
+  }
+  const { takeLock, Held } = await import('./lock.js');
+  let lock;
+  try {
+    lock = takeLock(join(root, LOCK_FILE), { machine: me, pid: process.pid, now: Date.now() });
+  } catch (error) {
+    if (!(error instanceof Held)) throw error;
+    await complain(`${error.message}, since ${new Date(error.holder.startedAt).toISOString()}. Nothing was changed.\n`);
+    return 1;
+  }
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  try {
+    const { openState } = await import('./state.js');
+    const { clock } = await import('./clock.js');
+    const { createMerger } = await import('./merge.js');
+    const { createStageRunner } = await import('./release.js');
+    const { createRunner } = await import('./attempt.js');
+    const state = openState(join(root, STATE_FILE));
+    try {
+      const snapshots = await Promise.all(projects.map((folder) => realReadProject(folder)));
+      const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env: { ...process.env } }), clock);
+      const workers = snapshots.filter((s) => s.work).flatMap((s) => [
+        createMerger({ clock, state, project: s.work.project, folder: s.folder, review }),
+        ...(s.work.release ? [createStageRunner({ clock, state, project: s.work.project, folder: s.folder, env: { PATH: process.env.PATH ?? '' } })] : []),
+      ]);
+      const coordinator = createCoordinator({ clock, state, root, projects, machine: me, readProject: realReadProject, workers, say: (line) => complain(`${line}\n`) });
+      await print(`coordinator of ${projects.length} project(s) on ${me}, pid ${process.pid}\n`);
+      await coordinator.run(controller.signal);
+    } finally {
+      state.close();
+    }
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+    lock.release();
+  }
+  return 0;
 }
