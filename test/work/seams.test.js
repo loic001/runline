@@ -13,6 +13,7 @@ import { applyRequests, runCtl, submit } from '../../src/work/ctl.js';
 import { nextRun, specOf } from '../../src/work/core/attempts.js';
 import { readWork } from '../../src/work/core/work-file.js';
 import { buildQueue } from '../../src/work/core/queue.js';
+import { wrongAccounts } from '../../src/work/core/usage.js';
 
 const slots = (by) => ({ ...FLEET, machines: FLEET.machines.map((m) => ({ ...m, slots: by[m.name] ?? 0 })) });
 const MAYA = { kind: 'person', name: 'maya' };
@@ -114,4 +115,21 @@ test('a merged item frees its folders: the next task of its group runs', async (
   fleet.coordinator = fleetOf({ state: fleet.state, clock: fleet.clock, fleet: slots({ beta: 1 }), project, parts: { buildQueue, nextRun, specOf } }).coordinator;
   await fleet.coordinator.tick();
   assert.deepEqual(fleet.state.list('attempts', (a) => a.item === 'atlas/billing/1.2').map((a) => [a.id, a.life.state]), [['atlas/billing/1.2/a1', 'ordered']]);
+});
+
+test('a machine whose attempts report another account is drained, no account changes, and ctl status says why', async () => {
+  const fleet = fleetOf({ fleet: slots({ beta: 1 }), parts: { wrongAccounts, applyRequests } });
+  await fleet.round();
+  await fleet.round();
+  fleet.machines.beta.runner.usage = () => [{ attempt: 'atlas/billing/1.1/a1', account: 'spare', at: 10, tokens: null, costUsd: 0.1, window: null, limit: null }];
+  await fleet.round();
+  submit(fleet.state, { caller: MAYA, verb: 'status', args: {} }, fleet.clock.now());
+  await fleet.round();
+  const { why } = fleet.state.get('machines', 'beta').drained;
+  assert.match(why, /spare/);
+  assert.match(fleet.state.list('requests').at(-1).life.result, new RegExp(`beta drained by runline \\(${why.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`));
+  assert.deepEqual(FLEET.machines.find((m) => m.name === 'beta').account, 'main', 'the declared account is not changed');
+  assert.equal(fleet.state.get('machines', 'beta').accountSeen, 'spare');
+  await fleet.round();
+  assert.equal(fleet.state.list('attempts', (a) => a.machine === 'beta' && a.n > 1).length, 0, 'a drained machine takes nothing new');
 });

@@ -11,7 +11,7 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 - [x] 1.4 Read `.runline/fleet.yaml` (version, coordinator, accounts, machines with ssh or local, root, account, slots, limits, only) in `src/hosts/config.js`, test first, and verify a machine without slots is shown and given no work, a project name in it is refused, and `runline.hosts.json` alone still reads as today with the notice
   - Note: the old format is said on the terminal and by `runline work check`; the page does not say it yet (group 6). "Given no work" is the `work: false` the reader gives such a machine: nothing places work before group 3. Since the review, a refused `fleet.yaml` leaves the page with this machine alone instead of stopping it.
 - [ ] 1.4b Write `runline work check` and `runline work init`, test first, and verify check prints every problem of both files and starts nothing, and init writes commented files from a fixture folder, converts an old machines file and never overwrites
-  - Open: check and init are written and tested (`test/work/check.test.js`, `test/work/init.test.js`). The spec also asks check to print the items that would be queued and the machines that would take them; the queue and the placement are groups 2 and 3, so today it prints the changes in order and the machines with slots, and says that the rest waits.
+  - Open: check and init are written and tested (`test/work/check.test.js`, `test/work/init.test.js`). The spec also asks check to print the items that would be queued and the machines that would take them. The queue and the placement are built now, but check does not call them: it prints the changes in order and the machines with slots, and says that the rest waits.
 - [ ] 1.4c Ship `schemas/work.schema.json` and `schemas/fleet.schema.json`, and verify every fixture gets the same verdict from the reader and the schema
   - Open: both schemas are in `schemas/` and tested (`test/work/schemas.test.js`). Not every fixture gets the same verdict: the `only-*` ones are refused by the reader alone, for rules between two places of a file (a change listed once, waits, one owner a folder, coordinator, account, one local machine), for the order of keys (`version` first), and for a whole number written with a decimal point, none of which a JSON Schema can say (`docs/decisions.md`). To decide: accept that named difference, or take those rules out of the reader.
 - [x] 1.5 Document both files in `docs/work.md` with an invented project, and verify the README example is parsed by a test
@@ -28,10 +28,10 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 
 - [x] 3.1 Store run state in `node:sqlite` behind one module (items, attempts, leases, reservations, usage, log), test first, and verify a deleted state file is rebuilt from a fixture store and machine reports
 - [x] 3.2 Hold the coordinator lock, test first, and verify a second coordinator exits naming the holder
-- [ ] 3.3 Write `runline work sync` (one JSON line in: health and attempts; one out: orders) and the machine agent loop, test first with a fake ssh, and verify the `authorized_keys` line from `docs/work.md` lets only sync run
-  - Open: sync and the machine agent are built and tested with a fake sshd (`test/work/sync.test.js`, `machine.test.js`); the line is read from `docs/work-architecture.md`, as `docs/work.md` does not show it yet (docs/work-build/b.md, For the integrator 2).
-- [ ] 3.4 Move `headroom` to `src/work/core` with slots, measured load and memory per attempt and usage room, used by both the page's next machine and placement, test first, and verify the roomiest machine wins, a saturated one takes nothing, and the page and coordinator pick the same machine on the same input
-  - Open: headroom, the roomiest and the saturated machine are verified (`test/work/placement.test.js`); the page reads it only once `src/core` may import `src/work/core` (docs/work-build/b.md, For the integrator 3), and the shared pick is a todo test until then.
+- [x] 3.3 Write `runline work sync` (one JSON line in: health and attempts; one out: orders) and the machine agent loop, test first with a fake ssh, and verify the `authorized_keys` line from `docs/work.md` lets only sync run
+  - Note: `test/work/sync.test.js` reads the line from `docs/work.md`; `test/work/e2e.test.js` runs every exchange of two machines through the forced command, and `runline work machine` through a fake `ssh` that runs only it.
+- [x] 3.4 Move `headroom` to `src/work/core` with slots, measured load and memory per attempt and usage room, used by both the page's next machine and placement, test first, and verify the roomiest machine wins, a saturated one takes nothing, and the page and coordinator pick the same machine on the same input
+  - Note: `src/core/machines.js` reads placement's limits, headroom and order; "the page and the coordinator pick the same machine on the same input" runs in `test/work/placement.test.js`, and the page's tests pass in the browser.
 - [x] 3.5 Drain on the memory floor and on a person's drain, test first, and verify the youngest attempt stops and requeues without a failure
 - [x] 3.6 Add leases and attempt branches `run/<change>/<task>/a<n>`, test first, and verify a machine silent 3 minutes has its item resumed elsewhere from the last pushed commit and the old attempt is told to stop
 
@@ -48,28 +48,29 @@ Every code task starts with a failing test. Machines and agents are fakes until 
   - Open: per account and machine for day, week and month is built and tested (`test/work/usage.test.js`); the sums cannot be checked against the sample of 4.1 until 4.1 runs a real agent.
 - [x] 4.9 Pace (80 percent half slots, 90 percent no start, limit pause until reset with requeue, API cap), test first with fake limit messages, and verify each case and that a requeue counts no failure
   - Note: `pace` and the requeue of an attempt that hits a limit are tested here (`test/work/usage.test.js`, `test/work/attempt.test.js`); stopping the other attempts of a paused account is B's placement.
-- [ ] 4.10 Drain a machine reporting an account other than its declared one, test first, and verify no account is changed and the status says why
-  - Open: `wrongAccounts` names the machine and the reason, changing no account (`test/work/usage.test.js`); the drain itself is applied by B's placement and the reason shown by the status (6.1).
+- [x] 4.10 Drain a machine reporting an account other than its declared one, test first, and verify no account is changed and the status says why
+  - Note: the coordinator drains with C's `wrongAccounts`, and `runline work ctl status` says why (`test/work/seams.test.js`). `status.json` (6.1) is not built, so the page does not say it yet.
 
 ## 5. Merge and control
 
-- [ ] 5.1 Write the per-project merger (dependency order, full suite, review, push, undo on red), test first with a fixture repository, and verify a red merge is undone, nothing pushed, and the item gets a failed attempt
-- [ ] 5.2 Refuse at merge an expired attempt, a used number, a secret, a protected file and a push of main, dev or the integration branch, test first, and verify each case
-- [ ] 5.3 Write `runline work ctl` (status, items, pause, resume, drain, retry, hold, log) applied in order and logged with caller for 90 days, test first, and verify two simultaneous sessions each see the other's result
+- [x] 5.1 Write the per-project merger (dependency order, full suite, review, push, undo on red), test first with a fixture repository, and verify a red merge is undone, nothing pushed, and the item gets a failed attempt
+- [x] 5.2 Refuse at merge an expired attempt, a used number, a secret, a protected file and a push of main, dev or the integration branch, test first, and verify each case
+- [x] 5.3 Write `runline work ctl` (status, items, pause, resume, drain, retry, hold, log) applied in order and logged with caller for 90 days, test first, and verify two simultaneous sessions each see the other's result
 - [ ] 5.4 Refuse ctl requests the project's rules forbid, test first, and verify a deploy item retry is refused and logged
+  - Open: the rule mechanism (`forbids`) and a deploy item retry refused and logged are tested on a view (`test/work/ctl.test.js`), and a verb aimed at a stage is refused (settled point 4). No key of work.yaml fills `forbids`, so the coordinator passes none and a real project forbids nothing yet.
 - [ ] 5.5 Run the coordinator as its own system user with the state file in mode 600, and verify a session's direct write is refused
 
 ## 5b. Release cycle
 
-- [ ] 5b.1 Read the `release` section of `.runline/work.yaml` (stages in order, from, deploy or branch, check, soak, approve, rollback, runner), test first, and verify a stage without a check, an unknown approver and a cycle are refused with their line, and the schema agrees
-  - Open: all but `runner` read and tested (test/work/work-file.test.js, schemas.test.js); the release machine is fleet.yaml's `release:` (Open points settled 3), not built by E.
+- [x] 5b.1 Read the `release` section of `.runline/work.yaml` (stages in order, from, deploy or branch, check, soak, approve, rollback, runner), test first, and verify a stage without a check, an unknown approver and a cycle are refused with their line, and the schema agrees
+  - Note: the release machine is fleet.yaml's `release:` (Open points settled 3), read with the machines of the file and in `schemas/fleet.schema.json` (`test/hosts-fleet-yaml.test.js`, `test/work/schemas.test.js`). A release machine other than the coordinator runs nothing yet.
 - [x] 5b.2 Write the pure release decisions (what each stage may take next, promotion only of a passed commit, newest wins in the first stage, stop and resume of a stage), test first, and verify the scenarios of work-release on snapshots
 - [x] 5b.3 Write the stage runner on the release machine (deploy, check, soak, way back, one at a time per stage, environment kept from attempts), test first with fake commands, and verify a failed check goes back and stops promotions, and a failed way back marks the stage broken
-- [ ] 5b.4 Add approvals to `runline work ctl` (approve, refuse, by a named person, for one commit), test first, and verify an agent's request, an unnamed person and another commit are refused and logged
-  - Open: the refusals are tested (test/work/release-core.test.js); the log of the request with its caller is D's applyRequests, not built in this branch.
+- [x] 5b.4 Add approvals to `runline work ctl` (approve, refuse, by a named person, for one commit), test first, and verify an agent's request, an unnamed person and another commit are refused and logged
+  - Note: through the real ctl and coordinator, sam, an attempt and another commit are refused and each is in `ctl log` with its caller (`test/work/e2e.test.js`).
 - [x] 5b.5 Move the stage branches forward only and keep the release record, test first with a fixture repository, and verify "where is my task" names the furthest stage and a stage branch never moves back except by the recorded way back
-- [ ] 5b.6 Let the project replace the agent command (`agents.command`), test first, and verify a scripted agent runs through the same runner, limits and checks as the real one
-  - Open: the runner side is built and tested (`test/work/attempt.test.js`: the same five outcomes through a scripted command and the default `claude`); reading `agents.command` from work.yaml is E's key.
+- [x] 5b.6 Let the project replace the agent command (`agents.command`), test first, and verify a scripted agent runs through the same runner, limits and checks as the real one
+  - Note: `agents.command` is read from work.yaml and carried by the spec; every agent of `test/work/e2e.test.js` is the project's scripted command, through the runner, the time limit and the checks.
 
 ## 6. The page
 

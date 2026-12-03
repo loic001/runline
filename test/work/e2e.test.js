@@ -217,6 +217,7 @@ test('an approval by a person the stage does not name, by an attempt, or of anot
   const log = await w.ctl(['log'], 'maya');
   assert.match(log.out, /sam approve --project atlas --stage production --commit \w{40}: refused, sam is not named/);
   assert.match(log.out, /attempt atlas\/billing\/1\.2\/a1 approve .*: refused, an attempt never acts/);
+  assert.match(log.out, /maya approve --project atlas --stage production --commit f{40}: refused, staging never passed/);
   await finish(w);
 });
 
