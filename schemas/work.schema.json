@@ -239,7 +239,7 @@
           }
         },
         "blockHosts": {
-          "description": "Hosts that agents and tests cannot reach.",
+          "description": "Hosts to keep agents and tests from. Read, not enforced yet: agents can reach them.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/host"

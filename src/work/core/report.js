@@ -40,7 +40,8 @@ export function describeWork(work, defaults, file) {
   const open = !guard.protect.some((path) => sameFolder(path) === '.runline') && '.runline/ is not protected, an agent can change this file and the rules it is given';
   const guarded = [
     guard.removeEnv.length && `removes ${guard.removeEnv.join(', ')} from the environment of agents`,
-    guard.blockHosts.length && `blocks ${guard.blockHosts.join(', ')}`,
+    // read and not enforced yet (docs/work.md, Not built yet): say so, never "blocks"
+    guard.blockHosts.length && `names ${guard.blockHosts.join(', ')} to block: not enforced yet, agents can reach ${guard.blockHosts.length === 1 ? 'it' : 'them'}`,
     guard.forbid.length && `refuses in ctl: ${guard.forbid.join(', ')}`,
     guard.protect.length ? `protects ${guard.protect.join(', ')}` : `protects nothing: ${open}`,
     guard.protect.length && open,

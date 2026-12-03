@@ -158,7 +158,7 @@ export const REQUEUE_WHYS = Object.freeze(['drain', 'usage', 'lost', 'person']);
  * @property {MachineName} machine
  * @property {string | null} branch  run/<change>/<task>/a<n>; null for a review
  * @property {Sha} from              the commit it starts from (a review: the head it reads)
- * @property {Ms} orderedAt 
+ * @property {Ms} orderedAt
  * @property {Ms} [endSeenAt]  when the coordinator read its end, on the coordinator's clock as orderedAt; `life.endedAt` is what the machine said
  * @property {AttemptState} life
  * @property {Sha | null} pushed      the last commit its machine reported pushed; a requeued work resumes from it

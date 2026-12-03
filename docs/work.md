@@ -56,7 +56,7 @@ agents:
   attempts: 3
   command: claude -p {text} --output-format stream-json --verbose
 
-guard:                          # enforced by the runner and the merge, not only said
+guard:                          # enforced by the runner and the merge, blockHosts not yet
   removeEnv: [PAYMENT_*, CLOUD_TOKEN]
   blockHosts: [api.payments.example]
   protect: [.runline/, openspec/config.yaml]
@@ -84,7 +84,7 @@ release:                        # where merged work goes live, stage after stage
 | `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, and a folder has one owner in the file: written once, in one group of one change. `Db` and `db` are two folders | no folder is owned |
 | `numbered` | by name, a `folder` and the `name` of its files, with `NN` where the number goes | nothing is numbered |
 | `agents` | `rules`, a file of the project given word for word to every agent, 65536 characters at most (each order carries it to the machine; a larger one refuses the project); `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10; `command`, the agent an attempt runs (below) | no rules, `2h`, `3`, the default agent |
-| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
+| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts to keep agents and tests from, read and not enforced yet (see Not built yet); `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
 
 | `release` | `stages`, where merged work goes live, in order (below) | nothing is deployed: work is merged and stays there |
 
@@ -356,7 +356,7 @@ $ runline work check
   agents     rules .runline/rules.md, 2h at most for one attempt, 3 attempts for a task
              agent: claude -p {text} --output-format stream-json --verbose
   guard      removes PAYMENT_*, CLOUD_TOKEN from the environment of agents
-             blocks api.payments.example
+             names api.payments.example to block: not enforced yet, agents can reach it
              refuses in ctl: retry deploy
              protects .runline/, openspec/config.yaml
   release    production: the newest merge, approved by Ada, deployed by npm run deploy, checked by npm run check for 10m, back by npm run rollback
