@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { createMerger, outside } from '../../src/work/merge.js';
+import { checksFolder, createMerger, outside } from '../../src/work/merge.js';
 import { suiteEnvId } from '../../src/work/attempt.js';
 import { checkEnv } from '../../src/work/core/attempts.js';
 import { nextRun as realNextRun } from '../../src/work/core/attempts.js';
@@ -43,7 +43,7 @@ function world({ files = {}, realPolicy = false, realShell = false, env, full = 
     return { code: red ? 1 : 0, output: red ? 'suite: 1 failing' : 'suite: ok' };
   };
   const review = async (spec, cwd, signal, reviewEnv) => {
-    reviews.push({ spec, cwd, env: reviewEnv });
+    reviews.push({ spec, cwd, env: reviewEnv, remotes: gitSync(cwd, 'remote').trim() });
     return { findings: config.findings };
   };
   const items = [];
@@ -280,14 +280,14 @@ test('the merge review gets the same environment from nothing, and reads a copy 
   w.finish('2.1', { 'a.txt': 'a\n' });
   await w.step();
   assert.equal(row(w, '2.1').life.state, 'merged');
-  const [{ spec, cwd, env }] = w.reviews;
+  const [{ spec, cwd, env, remotes }] = w.reviews;
   assert.equal(env.DEPLOY_TOKEN, undefined);
   assert.equal(env.CI, undefined, 'a name the project does not list in guard.mergeEnv');
   assert.deepEqual(Object.keys(env).toSorted(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'PATH', 'RUNLINE_ATTEMPT', 'TMPDIR']);
   assert.equal(env.RUNLINE_ATTEMPT, 'atlas/billing/2.1/a1', 'the merge runs the attempt\'s code as the attempt: a ctl it calls never acts');
   assert.ok(outside(cwd, w.root) && outside(env.HOME, w.root));
   assert.equal(spec.repo, cwd);
-  assert.equal(gitSync(cwd, 'remote').trim(), '');
+  assert.equal(remotes, '', 'the copy the review read had no remote');
 });
 
 test('a crash after the push: the row says merging, the remote has it, the step records the merge and pushes nothing', async () => {
@@ -716,4 +716,17 @@ test('a suite is skipped only in the very environment the merge gives it, and th
   await assert.rejects(merger.step(w.clock.now()), /ALARM atlas: the remote's env\/production moved/);
   assert.equal(w.suites.length, 1, 'the suite was skipped');
   assert.deepEqual([row(w, '2.2').life.state, row(w, '2.2').life.rule], ['refused', 'remote-moved']);
+});
+
+test('the copy of a merge its suite and review ran in is removed when the merge job ends, green or red', async () => {
+  const w = world();
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(existsSync(checksFolder(w.folder)), false, 'nothing of the merged code is left in the temporary folder');
+  w.repo.git('fetch', '-q', 'origin');
+  w.finish('2.2', { RED: 'x\n' });
+  await w.step();
+  assert.equal(row(w, '2.2').life.state, 'red');
+  assert.equal(existsSync(checksFolder(w.folder)), false);
 });

@@ -275,7 +275,9 @@ export function createMerger(deps) {
     const stop = new AbortController();
     job = { attempt: candidate.attempt.id, stop, result: null, done: null };
     const mine = job;
-    mine.done = mergeJob(candidate, context, stop.signal).then(
+    // the copy of the merge holds the attempt's code: it goes when the job ends, whatever the end
+    const checked = () => mergeJob(candidate, context, stop.signal).finally(() => rm(checks, { recursive: true, force: true }));
+    mine.done = checked().then(
       // the end of the job is the end of the merge: the step that reads it comes up to a tick later
       (result) => { mine.result = { ...result, endedAt: deps.clock.now() }; },
       (error) => { mine.result = error instanceof Halted ? { kind: 'halted' } : { kind: 'lost', why: error.message }; },
