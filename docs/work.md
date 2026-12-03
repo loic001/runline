@@ -391,7 +391,7 @@ One machine of the fleet is the coordinator. It holds the queue, the leases and 
 runline work coordinator --project /srv/atlas
 ```
 
-Each machine with slots runs `runline work machine` in the folder of its own `fleet.yaml`. Under its `root`, it keeps one clone per project, `<root>/<project>`, and one folder per attempt, `<root>/.runline/attempts/`. Every few seconds it sends one line to the coordinator over ssh and reads one line back: what to run, what to stop. It listens on no port.
+Each machine with slots runs `runline work machine` in the folder of its own `fleet.yaml`. Under its `root`, it keeps one clone per project, `<root>/<project>`, and one folder per attempt, `<root>/.runline/attempts/`. Every few seconds it sends one line to the coordinator over ssh and reads one line back: what to run, what to stop. It listens on no port. Each agent runs in a process group of its own, whose id is written in the attempt's folder before the agent starts; if the machine's process dies, the next start of `runline work machine` stops that group, the agent and everything it started, and reports the attempt lost.
 
 The machine's key on the coordinator forces the command and names the machine, so the key cannot speak for another machine nor run anything else:
 

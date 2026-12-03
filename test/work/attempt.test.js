@@ -1,6 +1,7 @@
 // The attempt runner on a machine (part C, src/work/attempt.js), with the scripted agent on a real
 // repository. The contract (test/work/contracts/runner.test.js) holds the seam; these hold the rest.
 import test from 'node:test';
+import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -297,4 +298,48 @@ test('a project command and the default agent go through the same runner, limits
   const of = (label) => outcomes.filter(([l]) => l === label).map(([, ...rest]) => rest);
   assert.deepEqual(of('scripted'), [['done', 'done', null], ['not ticked', 'failed', 'not-ticked'], ['time limit', 'failed', 'time-limit'], ['red tests', 'failed', 'tests-red'], ['protected', 'failed', 'checks-red']]);
   assert.deepEqual(of('default'), of('scripted'));
+});
+
+/** Alive, and not a zombie waiting for its parent. ps reads the same on macOS and Linux. */
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  const got = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  return got.status === 0 && !got.stdout.trim().startsWith('Z');
+};
+
+test('an agent left alive by a crash of the machine\'s process is stopped, with its children, when the runner starts again', { timeout: 60_000 }, async () => {
+  const ORPHAN = join(import.meta.dirname, 'fakes/orphan.mjs');
+  const folder = temp('machine');
+  const pids = join(temp('pids'), 'pids');
+  const spec = specOn(fakeRepo(), { command: `node ${ORPHAN} agent ${pids}` });
+  const specFile = join(temp('spec'), 'spec.json');
+  writeFileSync(specFile, JSON.stringify(spec));
+  const machine = spawn(process.execPath, [ORPHAN, 'machine', specFile, folder], { stdio: 'ignore' });
+  const end = Date.now() + 30_000;
+  while (!existsSync(pids) || !readFileSync(pids, 'utf8').endsWith('\n')) {
+    if (Date.now() > end) throw new Error('the agent never started');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const [agent, child] = readFileSync(pids, 'utf8').trim().split(' ').map(Number);
+  machine.kill('SIGKILL');
+  await new Promise((resolve) => machine.once('exit', resolve));
+  try {
+    assert.ok(alive(agent) && alive(child), 'the crash left the agent and its child running');
+    const runner = createRunner({ clock, folder, env: { PATH: process.env.PATH } });
+    for (const deadline = Date.now() + 15_000; alive(agent) || alive(child);) {
+      if (Date.now() > deadline) throw new Error(`still alive: agent ${alive(agent)}, child ${alive(child)}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.deepEqual(runner.report().map((r) => [r.id, r.state, r.why]), [[spec.id, 'requeued', 'lost']]);
+  } finally {
+    for (const pid of [agent, child]) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
+  }
 });

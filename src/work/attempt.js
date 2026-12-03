@@ -6,12 +6,16 @@
 // branch pushed. What the agent says is never proof.
 //
 // On disk, under `<folder>/.runline/attempts/<id with _ for />/`: `state.json` (the last report,
-// whether the coordinator acked it, how much of the log it acked), `instructions.md`, `log`, and
-// `tree/`, the worktree, removed when the attempt ends. The clone each worktree comes from is
+// whether the coordinator acked it, how much of the log it acked), `instructions.md`, `log`,
+// `group` (the process group of the program it runs, written before the program starts, and
+// the machine's boot time), and `tree/`, the worktree, removed when the attempt ends. A runner
+// that starts again stops the process group of each attempt that was running: an agent left
+// alive by a crash of the machine's process never runs on beside the next attempt. The clone each worktree comes from is
 // `<folder>/<project>`. An id with a folder here is never started again.
 import { spawn as nodeSpawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { uptime } from 'node:os';
+import { join, resolve } from 'node:path';
 import { git as nodeGit } from './git.js';
 import { attemptEnv, findingsOf, instructions, isTicked, ownedTests, protectedFiles, verdict } from './core/attempts.js';
 import { AGENT_COMMAND_DEFAULT } from './core/work-file.js';
@@ -22,6 +26,10 @@ import { redact } from '../redact.js';
 const PUSH_EVERY_MS = 30_000;
 const KEEP_OUTPUT = 4_000; // characters of a red test's output kept in its reason
 const KILL_GRACE_MS = 5_000;
+const BOOT_SLACK_S = 120; // two readings of the boot time differ by less: more means the machine started again
+/** Writes its own pid, the id of the process group it leads, to the file given, then becomes the program. */
+const RECORD_GROUP = 'printf %s "$$" > "$1.tmp" && mv "$1.tmp" "$1" && shift && exec "$@"';
+const bootTime = () => Math.round(Date.now() / 1000 - uptime());
 
 /**
  * What the machine agent (part B) holds of the runner.
@@ -57,7 +65,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
 
   const paths = (id) => {
     const dir = join(top, id.replaceAll('/', '_'));
-    return { dir, state: join(dir, 'state.json'), file: join(dir, 'instructions.md'), log: join(dir, 'log'), tree: join(dir, 'tree') };
+    return { dir, state: join(dir, 'state.json'), file: join(dir, 'instructions.md'), log: join(dir, 'log'), tree: join(dir, 'tree'), group: join(dir, 'group') };
   };
 
   const save = (rec, report = rec.report) => {
@@ -74,6 +82,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     const logAt = kept.logAcked ?? 0;
     const rec = { id: kept.id, report: kept.report, forgotten: kept.forgotten, active: false, logAt, logText: existsSync(log) ? readFileSync(log, 'utf8').slice(logAt) : '' };
     if (rec.report.state === 'running') {
+      stopLeftGroup(paths(rec.id).group);
       rec.report = { id: rec.id, state: 'requeued', endedAt: clock.now(), why: 'lost' };
       save(rec);
       const { tree } = paths(rec.id);
@@ -165,8 +174,14 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       if (keep) output = `${output}${line}\n`.slice(-KEEP_OUTPUT);
     };
     let child;
+    const { group } = paths(rec.id);
     try {
-      child = spawn(args[0], args.slice(1), { cwd, env: programEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      // the shell would say a missing program only by its exit code: say it as spawn does
+      if (!findProgram(args[0], cwd, programEnv.PATH)) throw Object.assign(new Error(`spawn ${args[0]} ENOENT`), { code: 'ENOENT' });
+      rmSync(`${group}.pid`, { force: true });
+      writeFileSync(group, `0 ${bootTime()}`);
+      // detached: the program leads a process group of its own, whose id the shell records before it becomes the program
+      child = spawn('/bin/sh', ['-c', RECORD_GROUP, 'sh', `${group}.pid`, ...args], { cwd, env: programEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     } catch (error) {
       return { code: null, timedOut: false, error };
     }
@@ -346,6 +361,48 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     },
     running: () => [...records.values()].filter((r) => r.active).map((r) => r.id),
   };
+}
+
+/** Whether a program name runs: a path to an executable file, or a name found on the path. */
+function findProgram(name, cwd, path = '') {
+  const runs = (file) => {
+    try {
+      accessSync(file, constants.X_OK);
+      return statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (name.includes('/')) return runs(resolve(cwd, name));
+  return path.split(':').filter(Boolean).some((dir) => runs(join(dir, name)));
+}
+
+/**
+ * Stops the process group an attempt's folder records, when it is still there: left alive by a
+ * crash of the machine's process. Nothing when the machine started again since (the group id is
+ * another process's now), or when none was recorded. TERM, then KILL after the grace.
+ * @param {string} file  the attempt's `group` file; its pid is in `<file>.pid`
+ */
+function stopLeftGroup(file) {
+  let pgid;
+  let boot;
+  try {
+    [, boot] = readFileSync(file, 'utf8').split(' ').map(Number);
+    pgid = Number(readFileSync(`${file}.pid`, 'utf8'));
+  } catch {
+    return;
+  }
+  if (!Number.isSafeInteger(pgid) || pgid <= 1 || Math.abs(boot - bootTime()) > BOOT_SLACK_S) return;
+  try {
+    process.kill(-pgid, 'SIGTERM');
+  } catch {
+    return; // no process of that group is left
+  }
+  setTimeout(() => {
+    try {
+      process.kill(-pgid, 'SIGKILL');
+    } catch {}
+  }, KILL_GRACE_MS).unref();
 }
 
 /**
