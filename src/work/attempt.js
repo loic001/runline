@@ -17,7 +17,7 @@ import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileS
 import { uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { git as nodeGit } from './git.js';
-import { attemptEnv, findingsOf, instructions, isTicked, ownedTests, protectedFiles, verdict } from './core/attempts.js';
+import { attemptEnv, findingsOf, instructions, isTasksFile, isTicked, ownedTests, protectedFiles, tasksChanges, verdict } from './core/attempts.js';
 import { AGENT_COMMAND_DEFAULT } from './core/work-file.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
 import { readStreamLine } from './core/usage.js';
@@ -26,6 +26,7 @@ import { redact } from '../redact.js';
 const PUSH_EVERY_MS = 30_000;
 const KEEP_OUTPUT = 4_000; // characters of a red test's output kept in its reason
 const KILL_GRACE_MS = 5_000;
+const SHELL_NOT_FOUND = 127; // the exit code of sh for a program it cannot find: the tests did not run
 const BOOT_SLACK_S = 120; // two readings of the boot time differ by less: more means the machine started again
 /** Writes its own pid, the id of the process group it leads, to the file given, then becomes the program. */
 const RECORD_GROUP = 'printf %s "$$" > "$1.tmp" && mv "$1.tmp" "$1" && shift && exec "$@"';
@@ -34,7 +35,7 @@ const bootTime = () => Math.round(Date.now() / 1000 - uptime());
 /**
  * What the machine agent (part B) holds of the runner.
  * @typedef {object} Runner
- * @property {(spec: import('./core/types.js').AttemptSpec) => void} start   the same id twice starts once; an id it ever started is never started again; one whose result was acked is reported requeued, lost
+ * @property {(spec: import('./core/types.js').AttemptSpec, env?: Record<string, string>) => void} start   the same id twice starts once; an id it ever started is never started again; one whose result was acked is reported requeued, lost. `env`, when given, is the attempt's environment instead of the runner's (the merge review on the coordinator)
  * @property {(id: string, why: import('./core/types.js').RequeueWhy) => void} stop  the agent is ended, the attempt reports requeued with that why
  * @property {() => import('./core/types.js').AttemptReport[]} report   every attempt not yet forgotten, its last state
  * @property {() => import('./core/types.js').UsageSample[]} usage      samples not yet forgotten
@@ -76,8 +77,15 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
 
   // What a crash left: each attempt folder is an id never run again; one that was running is lost.
   for (const name of existsSync(top) ? readdirSync(top) : []) {
-    const { state, log } = paths(name.replaceAll('_', '/'));
-    if (!existsSync(state)) continue;
+    const id = name.replaceAll('_', '/');
+    const { state, log } = paths(id);
+    if (!existsSync(state)) {
+      // made, then the process died before its state was written: a start cut short, never run again, said lost
+      const rec = { id, report: { id, state: 'requeued', endedAt: clock.now(), why: 'lost' }, forgotten: false, active: false, logAt: 0, logText: '' };
+      save(rec);
+      records.set(id, rec);
+      continue;
+    }
     const kept = JSON.parse(readFileSync(state, 'utf8'));
     const logAt = kept.logAcked ?? 0;
     const rec = { id: kept.id, report: kept.report, forgotten: kept.forgotten, active: false, logAt, logText: existsSync(log) ? readFileSync(log, 'utf8').slice(logAt) : '' };
@@ -226,7 +234,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (rec.requeue) return finish(rec, {});
     const text = instructions(spec);
     writeFileSync(file, text);
-    const agentEnv = { ...attemptEnv(env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
+    const agentEnv = { ...attemptEnv(rec.env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
     const polling = spec.branch ? pollPushes(rec) : null;
     const said = [];
     const heard = (line) => {
@@ -270,19 +278,32 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     facts.testsGreen = true;
     for (const command of ownedTests(spec)) {
       note(rec, `runline: tests: ${command}\n`);
-      const run = await runProgram(rec, command.trim().split(/\s+/), { cwd: tree, env: agentEnv, deadline, keep: true });
+      // read by the shell, as the merger reads tests.full and the stage runner its commands
+      const run = await runProgram(rec, ['/bin/sh', '-c', command], { cwd: tree, env: agentEnv, deadline, keep: true });
       if (run.error) note(rec, `runline: the tests did not start: ${run.error.message}\n`);
       facts.timedOut ||= run.timedOut;
-      facts.testsRan &&= !run.error;
+      facts.testsRan &&= !run.error && run.code !== SHELL_NOT_FOUND;
       facts.testsGreen &&= run.code === 0;
       if (run.code !== 0) facts.testsOutput += run.output;
       if (run.error || run.timedOut || rec.requeue) return facts;
     }
     if (!facts.testsGreen) return facts;
-    const changed = (await must(tree, ['diff', '--name-only', spec.from, head], 'git diff')).split('\n').filter(Boolean);
+    // a rename as its two names: a protected file moved away is changed
+    const changed = (await must(tree, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', spec.from, head], 'git diff')).split('\n').filter(Boolean);
     const touched = protectedFiles(changed, spec.protect);
-    facts.checksGreen = touched.length === 0;
-    facts.checksOutput = touched.length ? `protected files changed: ${touched.join(', ')}` : '';
+    // the merger's rule on task lists, so a done attempt is one the merger takes
+    const fileAt = async (commit, path) => {
+      const got = await git(tree, ['show', `${commit}:${path}`]);
+      return got.code === 0 ? got.out : null;
+    };
+    const files = [];
+    for (const path of changed.filter(isTasksFile)) files.push({ path, before: await fileAt(spec.from, path), after: await fileAt(head, path) });
+    const { others } = tasksChanges({ change: spec.change, task: spec.task, files });
+    facts.checksGreen = touched.length === 0 && others.length === 0;
+    facts.checksOutput = [
+      touched.length ? `protected files changed: ${touched.join(', ')}` : '',
+      others.length ? `task lists changed beyond the tick of ${spec.task}: ${others.join(', ')}` : '',
+    ].filter(Boolean).join('; ');
     return facts;
   }
 
@@ -296,7 +317,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
   }
 
   return {
-    start(spec) {
+    start(spec, ownEnv) {
       const known = records.get(spec.id);
       if (known?.forgotten && !known.active) {
         // its result was acked, and the id is ordered again: a coordinator that lost its state.
@@ -310,7 +331,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       mkdirSync(paths(spec.id).dir, { recursive: true });
       let stop;
       const rec = {
-        id: spec.id, spec, active: true, forgotten: false, logAt: 0, logText: '', pushed: null, requeue: null,
+        id: spec.id, spec, env: ownEnv ?? env, active: true, forgotten: false, logAt: 0, logText: '', pushed: null, requeue: null,
         report: { id: spec.id, state: 'running', startedAt: clock.now(), head: null },
         stopped: new Promise((resolve) => { stop = resolve; }),
       };

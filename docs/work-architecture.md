@@ -59,7 +59,7 @@ An item is never stored. At each tick the coordinator derives the state of every
 | `merging` | its merge is `merging` | D |
 | `merged` | its merge is `merged`, until the tick shows on the integration branch | D |
 | `held` | its last control is `hold` | D, through ctl |
-| `stopped` with a reason | `attempts` failures since the last retry, or a merge refusal that needs a person | C, `nextRun`, and D |
+| `stopped` with a reason | `attempts` failures since the last retry, or a merge refusal that needs a person: the refused attempt is failed, so after `ctl retry` a new work attempt follows | C, `nextRun`, and D |
 | gone | its task is ticked on the integration branch | A |
 
 Tasks that wait for a person never become items. They are listed apart as `PersonWait`. A refused change gives a `RefusedChange` and no item.
@@ -87,7 +87,7 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 | `running` | `reviewed` | the machine reports the end of a review, with its findings | B, sync |
 | `running` | `failed` | the machine reports a failure with its `FailReason` | B, sync |
 | `running` | `requeued` | lease lost, drain, usage pause, or a person | B, placement |
-| `done` | `failed` | the suite or the merge review is red after the merge | D, merge |
+| `done` | `failed` | the suite or the merge review is red after the merge, or the merge is refused (`refused-merge`, with the rules) | D, merge |
 
 `requeued` and `failed` are final. A machine that comes back after its lease expired is told to stop the attempt, and its branch is never merged, because only a `done` attempt that is the newest of its item can merge.
 
@@ -234,6 +234,7 @@ A person can overturn each of these. Each names the simplest choice that keeps c
 | The coordinator learns its projects from `--project <folder>`, repeated, or the folder it runs in. | fleet.yaml names no project and work.yaml names no machine. |
 | A machine's `root` is its work folder. Attempts clone each project from the `repo` in their spec, under `<root>/.runline/attempts/`. | One fleet serves many projects. |
 | Merges and stages run as workers inside the coordinator process. | The coordinator runs as its own user (task 5.5), so deploy commands get an environment no attempt can read. |
+| The merge suite and the merge review run in a copy of the merge, a repository with no remote, under the system's temporary folder (`runline-check-<hash>`), outside the coordinator's folder, with an environment built from nothing (`checkEnv`: PATH, LANG, an empty HOME and TMPDIR, `guard.mergeEnv`). The coordinator pushes from its own clone the commit whose tree was tested, after reading the remote's integration and `env/*` heads again: a move it did not make refuses the merge (`remote-moved`) and pauses the project. | Code an attempt wrote never runs with the coordinator's environment, credentials or reach. Running the suite on a work machine as an attempt kind of its own would cross the protocol, placement and the policy; it is not built. What remains (the same unix user) is in docs/work.md, "What runline cannot protect". |
 | The runner runs the owned tests and the checks itself, after the agent ends. It pushes each new commit of the branch when it sees one. | The proof is never the agent's word. A lost attempt resumes from its last pushed commit. |
 | A lost attempt counts no failure. | The machine failed, not the task. |
 | Findings after the fix count one failure, and a new `work` attempt follows. | The plan allows one fix. Three failures still stop the item. |

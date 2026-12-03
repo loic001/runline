@@ -12,6 +12,8 @@ import { openState } from '../../src/work/state.js';
 import { fakeRepo, tasksMd } from './fakes/repo.js';
 import { LOCK_FILE, STATE_FILE, reviewer, runCoordinator } from '../../src/work/coordinator.js';
 import { fakeRunner } from './fakes/runner.js';
+import { createRunner } from '../../src/work/attempt.js';
+import { clock as realClock } from '../../src/work/clock.js';
 import { ORDERS } from './fakes/messages.js';
 import { takeLock } from '../../src/work/lock.js';
 import { readFleet } from '../../src/hosts/config.js';
@@ -47,6 +49,18 @@ test('ready items go to the roomiest machines, their orders name them, and a tic
   const before = fleet.dump();
   await fleet.coordinator.tick();
   assert.deepEqual(fleet.dump(), before);
+});
+
+test('an item whose next attempt cannot be named (number 1000) stops alone: the other items are still placed', async () => {
+  const fleet = fleetOf({ project: TWO_CHANGES, fleet: slots({ alpha: 1, beta: 2, gamma: 1 }) });
+  // a coordinator that has run (its rebuild mark written), and 999 attempts lost to their machines: no failure counted, the next would be a1000
+  fleet.state.put('meta', { name: 'branches', at: 0, items: {} });
+  fleet.state.put('attempts', { id: 'atlas/billing/1.1/a999', item: 'atlas/billing/1.1', n: 999, kind: 'work', machine: 'beta', branch: 'run/billing/1.1/a999', from: SHA('1'), orderedAt: 0, pushed: null, life: { state: 'requeued', endedAt: 1, why: 'lost' } });
+  await fleet.round();
+  assert.deepEqual(fleet.state.list('attempts', (a) => a.life.state === 'ordered').map((a) => a.id), ['atlas/search/1.1/a1']);
+  const last = fleet.state.list('events', (e) => e.item === 'atlas/billing/1.1').at(-1);
+  assert.equal(last.state, 'stopped');
+  assert.match(last.cause, /a1000/);
 });
 
 test('an attempt runs, ends done with its pushed head, is acked, and the machine forgets it', async () => {
@@ -355,6 +369,21 @@ test('the merger reviews through the runner on the coordinator, and gets the fin
   const late = clock.advance(2_000).then(() => 'still waiting');
   assert.deepEqual(await Promise.race([again, late.then(() => clock.advance(2_000)).then(() => 'still waiting')]), { findings: ['the tick is missing'] });
   assert.equal(runner.started.size, 1, 'one review run');
+});
+
+test('a merge review cut short by the death of the coordinator is asked again under a new id, and gives the new verdict, not a finding', { timeout: 60_000 }, async () => {
+  const repo = fakeRepo();
+  const folder = mkdtempSync(join(tmpdir(), 'runline-reviews-'));
+  const agent = join(import.meta.dirname, 'fakes/agent.mjs');
+  const spec = { ...ORDERS.run[0], id: 'atlas/billing/2.1/m1', kind: 'review', branch: null, repo: repo.remote, from: repo.head(), command: `node ${agent}`, tests: { full: 'true', folders: {} }, timeLimitMs: 60_000, removeEnv: [], protect: [], base: null, findings: [] };
+  const env = (plan) => ({ PATH: process.env.PATH, FAKE_AGENT: JSON.stringify(plan) });
+  const first = createRunner({ clock: realClock, folder, env: env({ sleepMs: 60_000 }) });
+  first.start(spec);
+  for (let i = 0; i < 200 && !existsSync(join(folder, '.runline/attempts', `${spec.id.replaceAll('/', '_')}`, 'group.pid')); i += 1) await new Promise((r) => setTimeout(r, 25));
+  // the coordinator dies here; the next one makes its runner on the same folder and the merger asks the same review again
+  const second = createRunner({ clock: realClock, folder, env: env({ stream: ['review: clean'] }) });
+  assert.deepEqual(await reviewer(second, () => new Promise((r) => setTimeout(r, 20)))(spec), { findings: [] });
+  assert.deepEqual(second.report().map((r) => [r.id, r.state]), [[spec.id, 'requeued'], [`${spec.id}.2`, 'reviewed']]);
 });
 
 test('ctl requests are applied each tick with the items in view, and a paused project places nothing', async () => {

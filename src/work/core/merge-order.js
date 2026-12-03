@@ -46,10 +46,11 @@ const BRANCH = /^refs\/heads\//;
 
 /**
  * Why a branch may not be merged, every reason found, [] when none: not the live attempt, a
- * number used by another, a secret the project's checks found, a protected file changed, a push
+ * number used by another, a secret the project's checks found, a protected file changed, its
+ * task not ticked, a task list changed beyond that tick (`tasks`, from `tasksChanges`), a push
  * of main, dev or the integration branch from an attempt. `rule` is a stable word, `file` says
  * what it is about (a file, `migrations 15`, a branch), null when it is about the attempt.
- * @param {{ attempt: Attempt, live: boolean, changed: string[], protect: string[], numbers: { resource: string, number: number, usedBy: string | null }[], secrets: string[], pushedTo: string[], integration: string }} facts
+ * @param {{ attempt: Attempt, live: boolean, changed: string[], protect: string[], numbers: { resource: string, number: number, usedBy: string | null }[], secrets: string[], tasks: { file: string, ticks: boolean, others: string[] }, pushedTo: string[], integration: string }} facts
  * @returns {{ rule: string, file: string | null }[]}
  */
 export function refusals(facts) {
@@ -59,6 +60,8 @@ export function refusals(facts) {
   for (const file of facts.changed) if (guards.some((shape) => shape.test(file))) found.push({ rule: 'protected-file', file });
   for (const { resource, number, usedBy } of facts.numbers) if (usedBy !== null) found.push({ rule: 'number-used', file: `${resource} ${number}` });
   for (const file of facts.secrets) found.push({ rule: 'secret', file });
+  if (!facts.tasks.ticks && !facts.tasks.others.includes(facts.tasks.file)) found.push({ rule: 'not-ticked', file: facts.tasks.file });
+  for (const file of facts.tasks.others) found.push({ rule: 'tasks-file', file });
   const never = new Set(['main', 'dev', facts.integration]);
   for (const pushed of facts.pushedTo) {
     const name = pushed.replace(BRANCH, '');

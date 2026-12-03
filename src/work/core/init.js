@@ -81,6 +81,7 @@ export function workYaml({ project, changes, full, folders }) {
     '# What is enforced (guard), by the runner and the merge, not only said.',
     '# guard:',
     '#   removeEnv: [PAYMENT_*, CLOUD_TOKEN]          # names taken out of the environment of agents',
+    '#   mergeEnv: [CI]                               # the only names the merge suite and review get, with PATH',
     '#   blockHosts: [api.payments.example]           # hosts that agents and tests cannot reach',
     '#   protect: [.runline/, openspec/config.yaml]   # files an agent cannot change',
     '#   forbid: [retry deploy]                       # ctl requests refused for this project, whoever asks',

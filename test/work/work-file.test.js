@@ -25,7 +25,7 @@ test('the five-line file is accepted, and the defaults it takes are named', () =
     owners: {},
     numbered: {},
     agents: { rules: null, timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3, command: null },
-    guard: { removeEnv: [], blockHosts: [], protect: ['.runline/'], forbid: [] },
+    guard: { removeEnv: [], mergeEnv: [], blockHosts: [], protect: ['.runline/'], forbid: [] },
     release: null,
   });
   assert.deepEqual(defaults, [
@@ -38,6 +38,7 @@ test('the five-line file is accepted, and the defaults it takes are named', () =
     { key: 'agents.attempts', value: '3' },
     { key: 'agents.command', value: 'the default agent, claude -p {text} --output-format stream-json --verbose' },
     { key: 'guard.removeEnv', value: 'nothing is removed from the environment of an agent' },
+    { key: 'guard.mergeEnv', value: 'none: the merge suite and review get PATH, LANG, an empty HOME and TMPDIR only' },
     { key: 'guard.blockHosts', value: 'no host is blocked' },
     { key: 'guard.protect', value: '.runline/' },
     { key: 'guard.forbid', value: 'no ctl request is refused for the project' },
@@ -58,7 +59,7 @@ test('the whole file of the design is read, and takes no default', () => {
     owners: { billing: { 2: ['packages/db', 'apps/api/src/billing'] } },
     numbered: { migrations: { folder: 'packages/db/migrations', name: 'NNNN_*.sql' } },
     agents: { rules: '.runline/rules.md', timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3, command: 'claude -p {text} --output-format stream-json --verbose' },
-    guard: { removeEnv: ['PAYMENT_*', 'CLOUD_TOKEN'], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'], forbid: ['retry deploy'] },
+    guard: { removeEnv: ['PAYMENT_*', 'CLOUD_TOKEN'], mergeEnv: ['CI'], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'], forbid: ['retry deploy'] },
     release: { stages: [{ name: 'production', from: 'merges', deploy: { kind: 'command', command: 'npm run deploy' }, check: 'npm run check', soakMs: 600_000, approve: ['Ada'], rollback: 'npm run rollback' }] },
   });
 });
@@ -66,13 +67,13 @@ test('the whole file of the design is read, and takes no default', () => {
 test('a section written empty is not a default, and a default is told only for what is not written', () => {
   const { work, defaults, problems } = read('ok-nothing-to-run');
   assert.deepEqual(problems, []);
-  assert.deepEqual(defaults.map((d) => d.key), ['agents.rules', 'agents.timeLimit', 'agents.attempts', 'agents.command', 'guard.removeEnv', 'guard.blockHosts', 'guard.protect', 'guard.forbid', 'release']);
+  assert.deepEqual(defaults.map((d) => d.key), ['agents.rules', 'agents.timeLimit', 'agents.attempts', 'agents.command', 'guard.removeEnv', 'guard.mergeEnv', 'guard.blockHosts', 'guard.protect', 'guard.forbid', 'release']);
   assert.deepEqual([work.run, work.people, work.guard.protect], [[], [], ['.runline/']]);
   const blocks = read('ok-blocks');
   assert.deepEqual(blocks.problems, []);
   assert.deepEqual(blocks.work.run[1], { change: 'search', waits: [{ task: '4.2', after: { change: 'billing', task: '2.4' } }, { task: '1', after: { change: 'billing', task: '1.1' } }] });
   assert.deepEqual([blocks.work.agents.timeLimit, blocks.work.guard.removeEnv, blocks.work.owners.billing], [{ ms: 5_400_000, written: '90m' }, [], { 2: ['packages/db'], 2.1: ['apps/api/src/billing'] }]);
-  assert.deepEqual(blocks.defaults.map((d) => d.key), ['agents.rules', 'agents.attempts', 'agents.command', 'guard.protect', 'guard.forbid', 'release']);
+  assert.deepEqual(blocks.defaults.map((d) => d.key), ['agents.rules', 'agents.attempts', 'agents.command', 'guard.mergeEnv', 'guard.protect', 'guard.forbid', 'release']);
 });
 
 test('a misspelled key is refused with its file, its line, its key and the nearest known key', () => {
@@ -81,6 +82,14 @@ test('a misspelled key is refused with its file, its line, its key and the neare
   assert.deepEqual(problems, [{ file: WORK_FILE, line: 7, key: 'guard.blockHost', message: 'runline does not know this key, did you mean blockHosts?', nearest: 'blockHosts' }]);
   assert.equal(formatProblem(problems[0]), '.runline/work.yaml:7  guard.blockHost: runline does not know this key, did you mean blockHosts?');
   assert.equal(readWork(fixture('no-key-misspelled').text, { file: 'apps/x/.runline/work.yaml' }).problems[0].file, 'apps/x/.runline/work.yaml');
+});
+
+test('a test command the shell cannot read, a quote left open, is refused with its key', () => {
+  const text = (full) => `version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests:\n  full: ${full}\n  folders:\n    db: npm test -w db\n`;
+  assert.deepEqual(readWork(text("npm test && npm run lint -- --grep 'a b'")).problems, []);
+  const { problems } = readWork(text("npm test -- --grep 'a b"));
+  assert.deepEqual(problems.map((p) => [p.line, p.key]), [[6, 'tests.full']]);
+  assert.match(problems[0].message, /quote/);
 });
 
 test('a time limit written 2 is refused, naming the units it takes', () => {

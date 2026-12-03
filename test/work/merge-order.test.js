@@ -62,7 +62,7 @@ test('the same view gives the same answer, and the view is not changed', () => {
 
 // ---------------------------------------------------------------- refusals (5.2)
 
-const facts = (over = {}) => deepFreeze({ attempt: done('2.1'), live: true, changed: ['apps/api/x.js'], protect: ['.runline/', 'openspec/config.yaml'], numbers: [], secrets: [], pushedTo: [], integration: 'integ/main', ...over });
+const facts = (over = {}) => deepFreeze({ attempt: done('2.1'), live: true, changed: ['apps/api/x.js'], protect: ['.runline/', 'openspec/config.yaml'], numbers: [], secrets: [], tasks: { file: 'openspec/changes/billing/tasks.md', ticks: true, others: [] }, pushedTo: [], integration: 'integ/main', ...over });
 
 test('a clean branch has no refusal', () => {
   assert.deepEqual(refusals(facts()), []);

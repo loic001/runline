@@ -130,6 +130,16 @@ test('an attempt the machine was running when it died is reported requeued, lost
   assert.deepEqual(runner.running(), []);
 });
 
+test('an attempt whose folder was made but whose state was not written when the machine died is reported requeued, lost, and never run', async () => {
+  const { folder } = runnerFor({});
+  const spec = specOn(fakeRepo());
+  mkdirSync(join(folder, '.runline', 'attempts', spec.id.replaceAll('/', '_')), { recursive: true });
+  const { runner } = runnerFor({ commit: true, tick: true }, { folder });
+  runner.start(spec);
+  assert.deepEqual(runner.report().map((r) => [r.id, r.state, r.why]), [[spec.id, 'requeued', 'lost']]);
+  assert.deepEqual(runner.running(), []);
+});
+
 test('the worktree of an attempt cut short by a crash is removed when the runner starts again', async () => {
   const repo = fakeRepo();
   const spec = specOn(repo);
@@ -183,6 +193,14 @@ test('the runner runs the tests of the owned folders itself: red tests fail the 
   assert.match(got.reason.output, /db-suite-red/);
 });
 
+test('a test command is read by the shell, as the merger and the stages read theirs', async () => {
+  const { runner } = runnerFor({ commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { tests: { full: 'false || test -n "$RUNLINE_ATTEMPT"', folders: {} } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['done', undefined]);
+});
+
 test('a ticked task whose tests could not run is a failure, tests-not-run', async () => {
   const { runner } = runnerFor({ commit: true, tick: true });
   const spec = specOn(fakeRepo(), { tests: { full: 'runline-no-such-test-program', folders: {} } });
@@ -194,7 +212,7 @@ test('a ticked task whose tests could not run is a failure, tests-not-run', asyn
 test('a change to a protected file fails the checks, and the tests ran in the attempt with the removed names gone', async () => {
   const seen = join(temp('seen'), 'tests.json');
   const { runner } = runnerFor({ commit: true, tick: true }, { env: { PAYMENT_KEY: 'x' } });
-  const probe = `node -e require("fs").writeFileSync(${JSON.stringify(seen)},JSON.stringify(process.env))`;
+  const probe = `node -e 'require("fs").writeFileSync(${JSON.stringify(seen)},JSON.stringify(process.env))'`;
   const spec = specOn(fakeRepo(), { folders: ['.runline'], protect: ['.runline/'], removeEnv: ['PAYMENT_*'], tests: { full: probe, folders: {} } });
   runner.start(spec);
   const got = await ended(runner, spec.id);
@@ -203,6 +221,38 @@ test('a change to a protected file fails the checks, and the tests ran in the at
   const testEnv = JSON.parse(readFileSync(seen, 'utf8'));
   assert.equal(testEnv.PAYMENT_KEY, undefined);
   assert.equal(testEnv.RUNLINE_ATTEMPT, spec.id);
+});
+
+test('a protected file renamed away fails the checks under its old name', async () => {
+  const script = join(temp('agent'), 'move.sh');
+  writeFileSync(script, [
+    'git mv .runline/work.yaml notes.yaml',
+    "sed 's/- \\[ \\] 2.2 /- [x] 2.2 /' openspec/changes/billing/tasks.md > t && mv t openspec/changes/billing/tasks.md",
+    'git add -A && git -c user.name=agent -c user.email=agent@atlas.example -c commit.gpgsign=false commit -qm move',
+    '',
+  ].join('\n'));
+  const { runner } = runnerFor({});
+  const spec = specOn(fakeRepo({ files: { '.runline/work.yaml': 'version: 1\n' } }), { command: `sh ${script}`, protect: ['.runline/'] });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'checks-red']);
+  assert.match(got.reason.output, /\.runline\/work\.yaml/);
+});
+
+test('an attempt that changes a tasks.md beyond its own tick fails the checks, as the merger would refuse it', async () => {
+  const script = join(temp('agent'), 'more.sh');
+  writeFileSync(script, [
+    "sed 's/- \\[ \\] 2.2 /- [x] 2.2 /' openspec/changes/billing/tasks.md > t && mv t openspec/changes/billing/tasks.md",
+    "echo '- [ ] 2.3 A task the agent added' >> openspec/changes/billing/tasks.md",
+    'echo x > work.txt && git add -A && git -c user.name=agent -c user.email=agent@atlas.example -c commit.gpgsign=false commit -qm more',
+    '',
+  ].join('\n'));
+  const { runner } = runnerFor({});
+  const spec = specOn(fakeRepo(), { command: `sh ${script}` });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'checks-red']);
+  assert.match(got.reason.output, /openspec\/changes\/billing\/tasks\.md/);
 });
 
 test('a review runs on the head it was given, pushes nothing, and reports its findings', async () => {

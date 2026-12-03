@@ -58,6 +58,7 @@ agents:
 
 guard:                          # enforced by the runner and the merge, not only said
   removeEnv: [PAYMENT_*, CLOUD_TOKEN]
+  mergeEnv: [CI]                # all the merge suite and review get of the coordinator's environment, with PATH and LANG
   blockHosts: [api.payments.example]
   protect: [.runline/, openspec/config.yaml]
   forbid: [retry deploy]        # ctl requests refused for this project, whoever asks
@@ -80,11 +81,11 @@ release:                        # where merged work goes live, stage after stage
 | `integration` | the branch finished work is merged into: a name git takes, so not `HEAD`, no part that begins with a dot or a dash, no `.lock` at the end | refused |
 | `run` | a list of changes, each the name of its folder in `openspec/changes`, in the order to build them. An item is a name, or `change` with `waits`: tasks of that change that start after a task of another, `"4.2": billing 2.4`, or after several, `"4.2": [billing 2.4, search 1.1]`. The other change may be listed later. The number of a task has one spelling: `4.2`, never `04.2` or `4.02`. No task waits for itself, or in a circle, counting that a task comes after the ones before it in its change | refused. An empty list is read: nothing is queued |
 | `people` | a list of names. A task that names one of them waits for a person | nobody: no task waits for a person by name |
-| `tests` | `full`, the command of the whole suite, on one line; `folders`, the suite of one folder | `full` is required; without `folders` only the full suite is known |
+| `tests` | `full`, the command of the whole suite, on one line; `folders`, the suite of one folder. Each is read by `sh -c`, by the runner on a machine and by the merger alike, so `npm test && npm run lint` works; a quote left open is refused | `full` is required; without `folders` only the full suite is known |
 | `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, and a folder has one owner in the file: written once, in one group of one change. `Db` and `db` are two folders | no folder is owned |
 | `numbered` | by name, a `folder` and the `name` of its files, with `NN` where the number goes | nothing is numbered |
 | `agents` | `rules`, a file of the project given word for word to every agent; `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10; `command`, the agent an attempt runs (below) | no rules, `2h`, `3`, the default agent |
-| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
+| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `mergeEnv`, the only names of the coordinator's environment the merge suite and the merge review get, beside `PATH` and `LANG` (`removeEnv` still takes them out); `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, nothing of the coordinator's environment given to the merge, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
 
 | `release` | `stages`, where merged work goes live, in order (below) | nothing is deployed: work is merged and stays there |
 
@@ -428,6 +429,8 @@ command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,
 
 The coordinator merges one finished item at a time per project into the integration branch, runs the full suite and a review agent on the merge, and pushes only when both pass. A merge runs beside the coordinator's loop: while a long suite runs, machines are still synced and given work. Two items of one change often tick adjacent lines of the same `tasks.md`, which git calls a conflict; a conflict that is only ticks in `tasks.md` files is merged as the union of the ticks. Any other conflict fails the attempt, and the item is tried again from the new head.
 
+Before merging, the merger reads the branch itself and refuses it, stopping the item for a person, when: the attempt is not the live one; a file of `guard.protect` is changed, renamed away or deleted; a numbered file takes a number another item holds; an added line has the shape of a secret; the branch was pushed to `main`, `dev` or the integration branch; the item's own task is not ticked; or a `tasks.md` of any change is changed in any other way than that one line going from `[ ]` to `[x]`. The runner holds a work or fix attempt to the same rule on task lists, so a done attempt is one the merger takes. The refused attempt is failed (`the merge was refused: ...`), so after `runline work ctl retry` the item starts again with a new work attempt. A merge review cut short by a restart of the coordinator is no verdict: the merge runs again and its review is asked again under a new id (`<item>/m<n>.2`), counting no failure.
+
 A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts. A request that `guard.forbid` names is refused and logged with the rule, whoever asks: with `forbid: [retry deploy]`, `runline work ctl retry --item atlas/billing/2.2` of a task titled "Deploy the worker" says `refused: the project forbids it: retry deploy`.
 
 ## The agent contract
@@ -463,7 +466,7 @@ numbers: migrations 0015 (0015_*.sql)
 
 An agent that runs `runline work ctl` with `RUNLINE_ATTEMPT` set is always refused: an attempt never acts.
 
-**What `work` and `fix` must leave.** One commit or more on the branch, in which the task's line is ticked (`- [x] 2.2 ...`), the owned folders' tests pass (`tests.folders`, or `tests.full` when none is owned), and no file of `guard.protect` changed. The runner checks each of these itself after the agent ends; the agent's word counts for nothing. It pushes every new commit it sees while the agent runs, so the agent never pushes. Exit code 0 is required; any other code is a failure (`the agent ended with code N`) whatever was committed.
+**What `work` and `fix` must leave.** One commit or more on the branch, in which the task's line is ticked (`- [x] 2.2 ...`) and no other line of any `tasks.md` changed, the owned folders' tests pass (`tests.folders`, or `tests.full` when none is owned), and no file of `guard.protect` changed. The runner checks each of these itself after the agent ends; the agent's word counts for nothing. It pushes every new commit it sees while the agent runs, so the agent never pushes. Exit code 0 is required; any other code is a failure (`the agent ended with code N`) whatever was committed.
 
 **What `review` must print.** On its standard output, one line per finding, each beginning `finding: `, or the one line `review: clean`. Any other line is ignored; a review that prints neither counts as one finding. A stream-json agent says it in the `result` of its last line. Exit code 0 is required. A finding gives one `fix` attempt and a second review; findings after the fix count one failure.
 
@@ -489,6 +492,17 @@ An item is ready when the coordinator first sees its task open, and merged when 
 | suite and review of the merge | being merged: the full suite and the merge review |
 
 A numbered resource never holds an item: every ready item gets its number in the tick it is ready. From merged to each stage, the time goes to the deploy and check of a run that holds the item, a person's approval, a stopped stage, or the wait for the stage to take a newer commit.
+
+## What runline cannot protect
+
+The merge runs code an attempt wrote: the full suite, and a review agent reading that code. Runline runs both with nothing of the coordinator. Each merge is copied into a repository of its own, with no remote, in a folder of the system's temporary folder outside the coordinator's folder, so no path leads to `.runline/state.db`, the lock or the clones. Their environment is built from nothing: `PATH`, `LANG`, an empty `HOME` and `TMPDIR`, git told to read no system or global configuration (so no credential helper), and only the names `guard.mergeEnv` lists, without what `guard.removeEnv` takes. A review agent that needs its login names it there (`CLAUDE_CONFIG_DIR`, or the key's variable). The coordinator pushes the merge from its own clone, and only the commit whose tree was tested. After the suite and the review, it reads the remote's integration branch and every `env/<stage>` branch again: one that moved, except a stage branch the stage runner moved, refuses the merge, stops the item, pauses the project (`ALARM` on the coordinator's output, `paused` in `runline work ctl status`), and nothing more is merged or placed for it until `runline work ctl resume --project` after a person looked.
+
+That is not a wall. The suite runs as the coordinator's unix user, so it can read what that user can read: its ssh keys, a credential store, the state file if it finds the path. Runline sees a push it did not make and stops, after the fact. For real use, two things are required, outside runline:
+
+- **Server-side protection of the integration branch and of every `env/*` branch**: only the coordinator's key may push them, and no force push. Without it, a suite that finds a key can move a stage branch, and a pipeline that deploys `env/production` deploys it before runline's check runs.
+- **A unix user of its own for the coordinator** (task 5.5), whose home holds the state, the keys and the release environment in mode 600, and a different user, with no key that can push, for nothing else to run as. The merge suite and review run as the coordinator's user today.
+
+The suite could also run on a work machine as an attempt of its own; that is not built.
 
 ## Not built yet
 

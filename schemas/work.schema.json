@@ -101,7 +101,7 @@
       "properties": {
         "full": {
           "$ref": "#/$defs/command",
-          "description": "The command of the whole suite, as npm test."
+          "description": "The command of the whole suite, as npm test, on one line, read by sh -c."
         },
         "folders": {
           "description": "The suite of one folder: packages/db: npm test -w db.",
@@ -233,6 +233,13 @@
       "properties": {
         "removeEnv": {
           "description": "Names taken out of the environment of agents. Names only, never a value.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/env"
+          }
+        },
+        "mergeEnv": {
+          "description": "The only names of the coordinator's environment given to the merge suite and the merge review, beside PATH and LANG; removeEnv still takes them out. By default none.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/env"

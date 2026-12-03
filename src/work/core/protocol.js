@@ -31,7 +31,7 @@ const need = (ok, why) => {
 function failReason(raw) {
   need(isObject(raw) && FAIL_KINDS.includes(raw.kind), 'a failure without a known kind');
   if (raw.kind === 'exit') need(Number.isInteger(raw.code), 'an exit without its code');
-  if (['tests-red', 'checks-red', 'red-merge'].includes(raw.kind)) need(isText(raw.output), `${raw.kind} without its output`);
+  if (['tests-red', 'checks-red', 'red-merge', 'refused-merge'].includes(raw.kind)) need(isText(raw.output), `${raw.kind} without its output`);
   if (raw.kind === 'findings-after-fix') need(words(raw.findings), 'findings that are not a list of words');
   return structuredClone(raw);
 }

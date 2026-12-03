@@ -9,14 +9,17 @@
 // with no job of its own (a crash) records it merged if the remote has it, or runs it again.
 
 import { exec } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { git as realGit } from './git.js';
 import { redact } from '../redact.js';
 import { SECRET_SHAPES } from './core/secret.js';
 import { nextMerge, refusals } from './core/merge-order.js';
 import { unionOfTicks } from './core/tick-merge.js';
 import { parseAttemptId } from './core/types.js';
+import { checkEnv, isTasksFile, tasksChanges } from './core/attempts.js';
 
 /** The subject of the merge commit of one attempt. The rebuild of a lost state reads it back. */
 export const mergeSubject = (item, attempt) => `Merge ${item} (${attempt})`;
@@ -34,9 +37,10 @@ export function parseMergeSubject(subject) {
  * @property {string} project
  * @property {string} folder     the coordinator's clone of the project
  * @property {typeof import('./git.js').git} [git]
- * @property {(spec: import('./core/types.js').AttemptSpec, cwd: string) => Promise<{ findings: string[] }>} review  runs a review agent here (part C's runner, used locally)
+ * @property {(spec: import('./core/types.js').AttemptSpec, cwd: string, signal: AbortSignal) => Promise<{ findings: string[] }>} review  runs a review agent here (part C's runner, used locally); the signal says the merge was given up
  * @property {(command: string, cwd: string, env: Record<string, string> | undefined, signal: AbortSignal) => Promise<{ code: number, output: string }>} [shell]  runs the full suite; default: `sh -c`
- * @property {Record<string, string>} [env]  the suite's environment; default: this process's
+ * @property {Record<string, string>} [env]  the coordinator's environment, read only for PATH, LANG and the names `guard.mergeEnv` lists (`checkEnv`); default: this process's
+ * @property {string} [checks]   where the suite and the review run, outside the coordinator's root; default: a folder of the system's temporary folder named by a hash of `folder`
  * @property {typeof import('./core/attempts.js').nextRun} [nextRun]   part C; default: the real one
  * @property {typeof import('./core/attempts.js').specOf} [specOf]     part C; default: the real one
  * @property {() => Promise<{ work: any, items: import('./core/types.js').Item[], project: any }>} [read]  the project at this tick: its work file value, its open items, its snapshot; default: readProject then buildQueue (part A)
@@ -47,7 +51,6 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'runline', GIT_AUTHOR_EMAIL: 'runline@localh
 const OUTPUT_KEEP = 4000;
 const SUITE_LIMIT_MS = 30 * 60_000;
 const LIVE = new Set(['ordered', 'running']);
-const TASKS_FILE = /^openspec\/changes\/[^/]+\/tasks\.md$/;
 
 /** The last words of an output, with nothing of a secret in it. */
 const shortOutput = (text) => redact(String(text).slice(-OUTPUT_KEEP));
@@ -56,6 +59,15 @@ const shortOutput = (text) => redact(String(text).slice(-OUTPUT_KEEP));
 export const mergeReviewId = (attempt) => {
   const { item, n } = parseAttemptId(attempt);
   return `${item}/m${n}`;
+};
+
+/** The folder where the code of one clone's merges runs: under the system's temporary folder, named by a hash, never under the clone. */
+export const checksFolder = (folder) => join(tmpdir(), `runline-check-${createHash('sha256').update(resolve(folder)).digest('hex').slice(0, 16)}`);
+
+/** Whether `path` lies outside `folder`: never in it nor under it. */
+export const outside = (path, folder) => {
+  const way = relative(resolve(folder), resolve(path));
+  return way === '..' || way.startsWith(`..${sep}`) || isAbsolute(way);
 };
 
 /** Thrown inside a job the merger was told to give up: nothing more is done or written. */
@@ -93,6 +105,8 @@ function numberOf(pattern, file) {
  */
 export function createMerger(deps) {
   const { state, project, folder } = deps;
+  const checks = deps.checks ?? checksFolder(folder);
+  if (!outside(checks, folder)) throw new Error(`${checks}: the merge checks must run outside the clone ${folder}`);
   const run = deps.git ?? realGit;
   const shell = deps.shell ?? runShell;
   /** The merge under way in this process: `{ attempt, done, result, stop }`, or null. */
@@ -146,23 +160,46 @@ export function createMerger(deps) {
     return start({ item, attempt, head }, context);
   }
 
-  const touchedBy = async (integration, head) => lines((await g('diff', '--name-only', `origin/${integration}...${head}`)).out);
+  /** Every file the branch changes, a rename as its two names: a protected file moved away is changed. */
+  const touchedBy = async (integration, head) => lines((await g('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', `origin/${integration}...${head}`)).out);
 
-  /** The files whose added lines have the shape of a secret. */
+  /**
+   * The files whose added lines have the shape of a secret. A file's header runs from its
+   * `diff --git` line to its first `@@`; after it, every line is content, whatever it begins
+   * with, until the next file. No content line begins with `diff --git`: each begins with
+   * `+`, `-`, a space or `\`.
+   */
   async function secretsIn(integration, head) {
     const found = new Set();
     let file = null;
-    for (const line of (await g('diff', '-U0', '--no-color', `origin/${integration}...${head}`)).out.split('\n')) {
-      if (line.startsWith('+++ ')) file = line.startsWith('+++ b/') ? line.slice(6) : null;
-      else if (file && line.startsWith('+') && SHAPES.some((shape) => shape.test(line))) found.add(file);
+    let inHeader = false;
+    for (const line of (await g('-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-renames', `origin/${integration}...${head}`)).out.split('\n')) {
+      if (line.startsWith('diff --git ')) [file, inHeader] = [null, true];
+      else if (inHeader && line.startsWith('+++ ')) file = line.startsWith('+++ b/') ? line.slice(6) : null;
+      else if (inHeader && line.startsWith('@@')) inHeader = false;
+      else if (!inHeader && file && line.startsWith('+') && SHAPES.some((shape) => shape.test(line))) found.add(file);
     }
     return [...found];
+  }
+
+  /** A file as a commit holds it, or null. */
+  const fileAt = async (commit, path) => {
+    const got = await g('show', `${commit}:${path}`);
+    return got.code === 0 ? got.out : null;
+  };
+
+  /** What the branch did to the task lists since it left the integration branch (`tasksChanges`). */
+  async function tasksIn(integration, head, item, changed) {
+    const base = await must('merge-base', `origin/${integration}`, head);
+    const files = [];
+    for (const path of changed.filter(isTasksFile)) files.push({ path, before: await fileAt(base, path), after: await fileAt(head, path) });
+    return tasksChanges({ change: item.change, task: item.task, files });
   }
 
   /** For each numbered file the branch adds: who else holds its number. */
   async function numbersIn(work, integration, head, item) {
     const out = [];
-    const added = lines((await g('diff', '--name-only', '--diff-filter=A', `origin/${integration}...${head}`)).out);
+    const added = lines((await g('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=A', `origin/${integration}...${head}`)).out);
     for (const [resource, { folder: where, name }] of Object.entries(work.numbered ?? {})) {
       const prefix = `${where.replace(/\/+$/, '')}/`;
       for (const file of added.filter((f) => f.startsWith(prefix) && !f.slice(prefix.length).includes('/'))) {
@@ -198,12 +235,17 @@ export function createMerger(deps) {
     });
   }
 
+  /**
+   * A refused merge stops the item for a person, and fails the attempt: it can never merge, so
+   * after a retry the policy asks for a new work attempt instead of this one's merge again.
+   */
   function refuse(attempt, row, now, found) {
     const [first] = found;
+    const rules = found.map(({ rule, file }) => (file ? `${rule} ${file}` : rule)).join('; ');
     state.transaction(() => {
       state.put('merges', { ...row, life: { state: 'refused', at: now, rule: first.rule, file: first.file } });
-      const reason = `merge refused: ${found.map(({ rule, file }) => (file ? `${rule} ${file}` : rule)).join('; ')}`;
-      state.put('controls', { item: attempt.item, kind: 'stop', reason, by: 'merger', at: now, afterAttempt: attempt.n });
+      if (attempt.life.state === 'done') state.put('attempts', { ...attempt, life: { state: 'failed', endedAt: now, reason: { kind: 'refused-merge', output: rules } } });
+      state.put('controls', { item: attempt.item, kind: 'stop', reason: `merge refused: ${rules}`, by: 'merger', at: now, afterAttempt: attempt.n });
     });
   }
 
@@ -214,9 +256,11 @@ export function createMerger(deps) {
     const row = { project, item: item.id, attempt: attempt.id };
     // a review reads the attempt's head and makes no branch: only a newer work or fix supersedes it
     const live = attempt.life.state === 'done' && !attemptsOf(item.id).some((other) => other.n > attempt.n && other.kind !== 'review');
+    const changed = await touchedBy(integration, head);
     const found = refusals({
-      attempt, live, changed: await touchedBy(integration, head), protect: work.guard?.protect ?? [],
+      attempt, live, changed, protect: work.guard?.protect ?? [],
       numbers: await numbersIn(work, integration, head, item), secrets: await secretsIn(integration, head),
+      tasks: await tasksIn(integration, head, item, changed),
       pushedTo: await pushedTo(attempt, integration, head), integration,
     });
     if (found.length) return refuse(attempt, row, now, found);
@@ -236,9 +280,52 @@ export function createMerger(deps) {
   }
 
   /**
-   * The merge itself, in the clone: merge, full suite, review, push. Gives what happened and
-   * writes no state: `merged` with its commit, `red` with the output, `raced` when the remote
-   * moved during the suite (nothing is lost: the merge is tried again on the new head).
+   * A repository of its own for the code of one merge, with no remote and no path to the
+   * coordinator: the merge commit and the attempt's head pushed into it from the clone, the
+   * merge checked out. Beside it, an empty HOME and TMPDIR. Gives the tree checked out.
+   */
+  async function checkout(commit, head) {
+    const tree = join(checks, 'tree');
+    await rm(checks, { recursive: true, force: true });
+    for (const dir of [tree, join(checks, 'home'), join(checks, 'tmp')]) await mkdir(dir, { recursive: true, mode: 0o700 });
+    const inTree = async (...args) => {
+      const got = await run(tree, args, { env: { ...IDENTITY, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+      if (got.code !== 0) throw new Error(`git ${args[0]} in the check folder failed: ${got.err.trim()}`);
+      return got.out.trim();
+    };
+    await inTree('init', '-q');
+    await must('push', '-q', tree, `${commit}:refs/heads/runline-check`, `${head}:refs/heads/runline-head`);
+    await inTree('checkout', '-q', 'runline-check');
+    return inTree('rev-parse', 'HEAD^{tree}');
+  }
+
+  /** The heads of the remote that only the coordinator moves: the integration branch and each `env/<stage>`. */
+  async function guardedHeads(integration) {
+    const got = await g('ls-remote', 'origin', 'refs/heads/*');
+    if (got.code !== 0) throw new Error(`git ls-remote failed: ${got.err.trim()}`);
+    const heads = new Map();
+    for (const [commit, ref] of lines(got.out).map((line) => line.split('\t'))) {
+      const name = ref.replace(/^refs\/heads\//, '');
+      if (name === integration || name.startsWith('env/')) heads.set(name, commit);
+    }
+    return heads;
+  }
+
+  /** The guarded heads that moved since `before`, except a stage branch moved to a commit the stage runner deployed or rolled back to. */
+  function movedHeads(before, after) {
+    const ran = (stage, commit) => state.list('stageRuns', (r) => r.project === project && r.stage === stage && (r.commit === commit || r.life.to === commit)).length > 0;
+    return [...new Set([...before.keys(), ...after.keys()])].filter((name) => {
+      if (before.get(name) === after.get(name)) return false;
+      return !(name.startsWith('env/') && after.has(name) && ran(name.slice(4), after.get(name)));
+    }).toSorted();
+  }
+
+  /**
+   * The merge itself: merge in the clone, then the full suite and the review on a copy of the
+   * merge in the check folder, with an environment built from nothing; then the remote's guarded
+   * heads read again, and the push from the clone of the very commit whose tree was tested. Gives
+   * what happened and writes no state: `merged` with its commit, `red` with the output, `moved`
+   * when a guarded head moved while the attempt's code ran, `raced` when the push was refused.
    */
   async function mergeJob({ item, attempt, head }, context, signal) {
     const { work, integration } = context;
@@ -249,26 +336,42 @@ export function createMerger(deps) {
       await clean(integration);
       return { kind: 'red', output: `the branch does not merge into ${integration}:\n${merged.out}${merged.err}` };
     }
-    const suite = await shell(work.tests.full, folder, deps.env, signal);
+    const commit = await must('rev-parse', 'HEAD');
+    const before = await guardedHeads(integration);
+    const tested = await checkout(commit, head);
+    const tree = join(checks, 'tree');
+    const env = checkEnv(deps.env ?? process.env, { keep: work.guard?.mergeEnv ?? [], remove: work.guard?.removeEnv ?? [], home: join(checks, 'home'), tmp: join(checks, 'tmp') });
+    const suite = await shell(work.tests.full, tree, env, signal);
     if (signal.aborted) throw new Halted();
+    let findings = [];
+    if (suite.code === 0) {
+      try {
+        const specOf = deps.specOf ?? (await import('./core/attempts.js')).specOf;
+        const spec = specOf({ item, run: { run: 'review', n: attempt.n, from: head }, project: context.project, numbers: [], account: null });
+        // the review clones the check folder's repository, never the project's remote
+        ({ findings } = await deps.review({ ...spec, id: mergeReviewId(attempt.id), repo: tree }, tree, signal, env));
+      } catch (error) {
+        findings = [`the merge review could not run: ${error.message}`];
+      }
+      if (signal.aborted) throw new Halted();
+    }
+    const moved = movedHeads(before, await guardedHeads(integration));
+    if (moved.length) {
+      await clean(integration);
+      return { kind: 'moved', heads: moved };
+    }
     if (suite.code !== 0) {
       await clean(integration);
       return { kind: 'red', output: `the full suite failed (exit ${suite.code}):\n${suite.output}` };
     }
-    let findings;
-    try {
-      const specOf = deps.specOf ?? (await import('./core/attempts.js')).specOf;
-      const spec = specOf({ item, run: { run: 'review', n: attempt.n, from: head }, project: context.project, numbers: [], account: null });
-      ({ findings } = await deps.review({ ...spec, id: mergeReviewId(attempt.id) }, folder));
-    } catch (error) {
-      findings = [`the merge review could not run: ${error.message}`];
-    }
-    if (signal.aborted) throw new Halted();
     if (findings.length) {
       await clean(integration);
       return { kind: 'red', output: `the merge review has findings:\n${findings.join('\n')}` };
     }
-    const commit = await must('rev-parse', 'HEAD');
+    if ((await must('rev-parse', 'HEAD')) !== commit || (await must('rev-parse', `${commit}^{tree}`)) !== tested) {
+      await clean(integration);
+      return { kind: 'lost', why: 'the clone moved while the merge was checked' };
+    }
     const pushed = await g('push', 'origin', `${commit}:refs/heads/${integration}`);
     if (pushed.code !== 0) {
       await clean(integration);
@@ -283,7 +386,7 @@ export function createMerger(deps) {
    */
   async function ticksOnly(subject) {
     const conflicted = lines((await g('diff', '--name-only', '--diff-filter=U')).out);
-    if (!conflicted.length || !conflicted.every((file) => TASKS_FILE.test(file))) return false;
+    if (!conflicted.length || !conflicted.every(isTasksFile)) return false;
     const resolved = [];
     for (const file of conflicted) {
       const text = unionOfTicks(await readFile(join(folder, file), 'utf8'));
@@ -295,13 +398,29 @@ export function createMerger(deps) {
     return (await g('commit', '-q', '--no-verify', '-m', subject)).code === 0;
   }
 
+  /**
+   * A guarded head of the remote moved while the attempt's code ran: the merge is refused, the
+   * attempt failed, the item stopped, and the project paused by the merger, which merges nothing
+   * more for it until a person resumes it (`runline work ctl resume --project`).
+   */
+  function alarm(attempt, row, at, heads) {
+    const why = `the remote's ${heads.join(', ')} moved while the merge suite and review of ${attempt.id} ran: nothing of it is merged, and nothing more is merged or placed for ${project} until a person looks and resumes it`;
+    state.transaction(() => {
+      state.put('merges', { ...row, life: { state: 'refused', at, rule: 'remote-moved', file: heads.join(', ') } });
+      if (attempt.life.state === 'done') state.put('attempts', { ...attempt, life: { state: 'failed', endedAt: at, reason: { kind: 'refused-merge', output: `remote-moved ${heads.join(', ')}` } } });
+      state.put('controls', { item: attempt.item, kind: 'stop', reason: `merge refused: ${why}`, by: 'merger', at, afterAttempt: attempt.n });
+      state.put('meta', { name: `paused:${project}`, paused: true, by: 'merger', at, why });
+    });
+  }
+
   /** A finished job's result, written once, when its row still says merging. */
   function apply(done) {
     const row = state.get('merges', done.attempt);
     if (row?.life.state !== 'merging') return;
     const { result } = done;
     const attempt = state.get('attempts', done.attempt);
-    if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit } });
+    if (result.kind === 'moved' && attempt) alarm(attempt, row, result.endedAt, result.heads);
+    else if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit } });
     else if (result.kind === 'red' && attempt) fail(attempt, row, result.endedAt, result.output);
     else if (result.kind === 'raced' || result.kind === 'red') state.remove('merges', done.attempt);
     // halted or lost: the row stays merging, and the next step finds it as after a crash
@@ -313,10 +432,12 @@ export function createMerger(deps) {
       const done = job;
       job = null;
       apply(done);
+      if (done.result.kind === 'moved') throw new Error(`ALARM ${project}: the remote's ${done.result.heads.join(', ')} moved while the merge of ${done.attempt} was checked; the project is paused`);
       if (done.result.kind === 'lost') throw new Error(`the merge of ${done.attempt} stopped, it runs again: ${done.result.why}`);
       return; // the next merge starts at the next step, on the branch as the remote has it then
     }
     if (job) return; // one merge at a time: the one under way goes on
+    if (state.get('meta', `paused:${project}`)?.by === 'merger') return; // an alarm stands: a person resumes the project
     const context = await (deps.read ?? (() => defaultRead(folder)))();
     const integration = context.work.integration;
     const fetched = await g('fetch', '--prune', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*');

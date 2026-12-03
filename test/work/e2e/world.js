@@ -56,7 +56,9 @@ agents:
   timeLimit: 30m
   attempts: 3
   command: node ${AGENT} {file}
-${forbid.length ? `guard:\n  forbid: [${forbid.join(', ')}]\n` : ''}release:
+guard:
+  mergeEnv: [FAULTS, E2E_PLAN, E2E_DIR]
+${forbid.length ? `  forbid: [${forbid.join(', ')}]\n` : ''}release:
   stages:
     - name: development
       deploy: sh deploy.sh
@@ -165,11 +167,12 @@ export function world({ small = false, plan = {}, faults = [], forbid = [] } = {
 
   const hanging = (id) => existsSync(join(dirs.agent, `${id.replaceAll('/', '_')}.hang`));
   const suiteHeld = () => existsSync(join(dirs.faults, 'suite-hold'));
+  let mergesWatched = true; // false: a round never waits for a merge job (one whose review hangs)
   /** Waits, on real time, until every attempt started has ended or is hanging, and the stage commands and merges too (not a held merge). */
   async function settle(names) {
     const end = Date.now() + 60_000;
     for (;;) {
-      await current.coordinator.idle({ merges: !suiteHeld() });
+      await current.coordinator.idle({ merges: mergesWatched && !suiteHeld() });
       const busy = names.flatMap((n) => machines[n].runner.running()).filter((id) => !hanging(id));
       if (!busy.length) break;
       if (Date.now() > end) throw new Error(`attempts never ended: ${busy.join(', ')}`);
@@ -292,6 +295,10 @@ export function world({ small = false, plan = {}, faults = [], forbid = [] } = {
       current = startCoordinator();
     },
     kills: () => kills,
+    /** Whether a round waits for the merge jobs to end; off for a merge whose review hangs. */
+    watchMerges(on) {
+      mergesWatched = on;
+    },
     /** The full suite of a merge waits while held: a suite that takes as long as the test wants. */
     holdSuite(on) {
       if (on) writeFileSync(join(dirs.faults, 'suite-hold'), '');

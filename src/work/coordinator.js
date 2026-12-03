@@ -27,7 +27,7 @@ import { git as realGit } from './git.js';
 import { storeLogs, pruneLogs } from './logs.js';
 import { applyRequests } from './ctl.js';
 import { readProject as realReadProject } from './project.js';
-import { createMerger, parseMergeSubject } from './merge.js';
+import { checksFolder, createMerger, outside, parseMergeSubject } from './merge.js';
 import { createStageRunner } from './release.js';
 import { createRunner } from './attempt.js';
 import { STATE_FILE } from './state.js';
@@ -208,14 +208,25 @@ export function createCoordinator(deps) {
       }
       const numbersOf = (item) => reservations.filter((r) => r.item === item.id && r.state === 'held')
         .map((r) => ({ resource: r.resource, number: r.number, name: parts.numberedName(work.numbered[r.resource].name, r.number) }));
+      // a spec that cannot be built (an attempt number past a999) stops its item alone, said, and the tick goes on
+      const specFor = (item, run, account) => {
+        try {
+          return parts.specOf({ item, run, project: snapshot, numbers: numbersOf(item), account });
+        } catch (error) {
+          states.set(item.id, { state: 'stopped', cause: `its next attempt cannot be ordered: ${error.message}` });
+          return null;
+        }
+      };
       for (const { item, next, rows } of wanted) {
         const n = Math.max(next.n, (rows.at(-1)?.n ?? 0) + 1, (branches[item.id]?.n ?? 0) + 1);
         const from = next.from ?? snapshot.integrationHead;
-        if (from) runs.push({ spec: parts.specOf({ item, run: { ...next, n, from }, project: snapshot, numbers: numbersOf(item), account: null }), folders: item.folders });
+        const spec = from ? specFor(item, { ...next, n, from }, null) : null;
+        if (spec) runs.push({ spec, folders: item.folders });
       }
       // an attempt adopted after a rebuild gets its spec back, so its orders name it
       for (const { item, row } of adopted) {
-        filled.push({ id: row.id, spec: parts.specOf({ item, run: { run: row.kind, n: row.n, from: row.from }, project: snapshot, numbers: numbersOf(item), account: declared.get(row.machine) ?? null }) });
+        const spec = specFor(item, { run: row.kind, n: row.n, from: row.from }, declared.get(row.machine) ?? null);
+        if (spec) filled.push({ id: row.id, spec });
       }
     }
 
@@ -446,7 +457,7 @@ async function branchNumbersOf(snapshot, branches, git = realGit) {
   const { newestBranches } = await import('./state.js');
   const out = [];
   for (const [item, { head }] of Object.entries(newestBranches(branches))) {
-    const got = await git(snapshot.folder, ['diff', '--name-only', '--diff-filter=A', `refs/remotes/origin/${snapshot.work.integration}...${head}`]);
+    const got = await git(snapshot.folder, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=A', `refs/remotes/origin/${snapshot.work.integration}...${head}`]);
     if (got.code !== 0) throw new Error(`${snapshot.folder}: the files of ${head.slice(0, 12)} cannot be read: ${got.err.trim()}`);
     const added = got.out.split('\n').filter(Boolean);
     for (const [resource, { folder, name }] of numbered) {
@@ -504,18 +515,27 @@ export function statusWriter(root) {
 /**
  * The review agent D's merger asks for: C's runner on the coordinator, one review at a time,
  * waited for. Its verdict is kept, never forgotten: the runner starts an id once, and a merge
- * undone by a push race asks the same review again. `wait` is how it waits between two looks.
+ * undone by a push race asks the same review again. A review the runner reports lost (the
+ * coordinator died while it ran) is no verdict: it is asked again under the next id, `<id>.2`,
+ * `<id>.3`, so a restart walks the same ids to the first one that ended. `wait` is how it waits
+ * between two looks; a `signal` aborted (the merge job is given up) ends the wait at once. `env`
+ * is the review agent's whole environment (`checkEnv`), never the coordinator's.
  */
 export function reviewer(runner, wait) {
-  return async (spec) => {
-    runner.start(spec);
-    for (;;) {
-      const got = runner.report().find((r) => r.id === spec.id);
-      if (got && got.state !== 'running') {
-        if (got.state === 'reviewed') return { findings: got.findings };
-        return { findings: [`the review did not end: ${got.state}${got.reason ? `, ${got.reason.kind}` : ''}${got.why ? `, ${got.why}` : ''}`] };
+  return async (spec, cwd, signal, env) => {
+    for (let k = 1; ; k += 1) {
+      const id = k === 1 ? spec.id : `${spec.id}.${k}`;
+      runner.start({ ...spec, id }, env);
+      let got;
+      for (;;) {
+        if (signal?.aborted) throw new Error('the merge was given up during its review');
+        got = runner.report().find((r) => r.id === id);
+        if (got && got.state !== 'running') break;
+        await wait();
       }
-      await wait();
+      if (got.state === 'reviewed') return { findings: got.findings };
+      if (got.state === 'requeued' && got.why === 'lost') continue;
+      return { findings: [`the review did not end: ${got.state}${got.reason ? `, ${got.reason.kind}` : ''}${got.why ? `, ${got.why}` : ''}`] };
     }
   };
 }
@@ -532,7 +552,8 @@ export function reviewer(runner, wait) {
  *   halt: the merges under way are given up, as by a process that dies, and a later coordinator runs them again
  */
 export function coordinatorOf({ clock, state, root, projects, machine, env, say, fleet, readProject = realReadProject, reviewWait = () => clock.sleep(2_000) }) {
-  const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env }), reviewWait);
+  // the merge reviews run outside the root, with the environment each merge gives (`checkEnv`); none given, nothing but PATH
+  const review = reviewer(createRunner({ clock, folder: outsideRoot(root, join(checksFolder(root), 'reviews')), env: { PATH: env.PATH ?? '/usr/bin:/bin' } }), reviewWait);
   const workersOf = projectWorkers({ clock, state, root, env, review });
   return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, writeStatus: statusWriter(root) }), idle: workersOf.idle, halt: workersOf.halt };
 }
@@ -556,7 +577,7 @@ export function projectWorkers({ clock, state, root, env, review, git = realGit 
         if (cloned.code !== 0) throw new Error(`git clone ${snapshot.remote}: ${cloned.err.trim()}`);
       }
       one = { folder, latest: null, stages: null };
-      one.merger = createMerger({ clock, state, project, folder, env, review, read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
+      one.merger = createMerger({ clock, state, project, folder, env, review, checks: outsideRoot(root, checksFolder(folder)), read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
       made.set(project, one);
     }
     one.latest = { snapshot, queue };
@@ -572,6 +593,12 @@ export function projectWorkers({ clock, state, root, env, review, git = realGit 
     await Promise.all([...made.values()].map((one) => one.merger.halt()));
   };
   return workersOf;
+}
+
+/** `path`, when it lies outside the coordinator's root; else it throws: code an attempt wrote never runs where the state is. */
+function outsideRoot(root, path) {
+  if (!outside(path, root)) throw new Error(`${path} is inside ${root}: the merge checks and reviews must run outside the coordinator's folder`);
+  return path;
 }
 
 function option(args, name) {

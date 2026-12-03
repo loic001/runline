@@ -10,6 +10,42 @@ const TICK = (task) => `- [x] ${task}`;
 /** Whether a tasks.md ticks the task. */
 export const isTicked = (tasksMd, task) => new RegExp(`^\\s*- \\[x\\] ${task.replaceAll('.', '\\.')}(?:\\s|$)`, 'm').test(tasksMd ?? '');
 
+/** Whether a path is the task list of a change, `openspec/changes/<change>/tasks.md`. */
+export const isTasksFile = (path) => /^openspec\/changes\/[^/]+\/tasks\.md$/.test(path);
+
+const OPEN_TASK = /^(\s*- )\[ \]( .*)$/;
+
+/** Whether `after` is `before` with one line changed: the open line of the task, ticked. */
+function onlyItsTick(before, after, task) {
+  const was = before.split('\n');
+  const now = after.split('\n');
+  if (was.length !== now.length) return false;
+  const changed = was.flatMap((line, i) => (line === now[i] ? [] : [i]));
+  if (changed.length !== 1) return false;
+  const open = OPEN_TASK.exec(was[changed[0]]);
+  return Boolean(open) && now[changed[0]] === `${open[1]}[x]${open[2]}` && isTicked(now[changed[0]], task);
+}
+
+/**
+ * What a branch did to the task lists, against the one rule the runner and the merger share:
+ * the only change a branch may make to any `openspec/changes/<change>/tasks.md` is its own
+ * task's line going from `[ ]` to `[x]`. `files` are the task lists the branch changed, each
+ * before and after (null when absent). `ticks`: its own line was ticked and nothing else of
+ * that file changed; `others`: every task list changed in any other way.
+ * @param {{ change: string, task: string, files: { path: string, before: string | null, after: string | null }[] }} input
+ * @returns {{ file: string, ticks: boolean, others: string[] }}
+ */
+export function tasksChanges({ change, task, files }) {
+  const file = `openspec/changes/${change}/tasks.md`;
+  let ticks = false;
+  const others = [];
+  for (const { path, before, after } of files) {
+    if (path === file && before !== null && after !== null && onlyItsTick(before, after, task)) ticks = true;
+    else others.push(path);
+  }
+  return { file, ticks, others };
+}
+
 const globRe = (pattern) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\0').replace(/\*/g, '[^/]*').replaceAll('\0', '.*')}$`);
 
 /** The changed files that `protect` covers: a folder ending in /, a file, or a glob. */
@@ -116,6 +152,26 @@ export function attemptEnv(env, removeEnv, attempt) {
 }
 
 /**
+ * The environment of code an attempt wrote when it runs on the coordinator (the merge suite and
+ * the merge review), built from nothing: never the coordinator's environment minus a list.
+ * PATH and LANG from `source`, HOME and TMPDIR the folders given, git told to read no system
+ * or global configuration (so no credential helper) and to ask for nothing, then the names
+ * `keep` lists (the project's `guard.mergeEnv`), then without every name `remove` takes.
+ * @param {Record<string, string | undefined>} source  the coordinator's environment
+ * @param {{ keep: string[], remove: string[], home: string, tmp: string }} options
+ * @returns {Record<string, string>}
+ */
+export function checkEnv(source, { keep, remove, home, tmp }) {
+  const env = {
+    PATH: source.PATH ?? '/usr/bin:/bin', LANG: source.LANG ?? 'C.UTF-8', HOME: home, TMPDIR: tmp,
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
+  };
+  for (const name of keep) if (typeof source[name] === 'string') env[name] = source[name];
+  const gone = removed(remove);
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !gone(name)));
+}
+
+/**
  * The verdict of a work or fix attempt, from facts the runner read itself. 4.3.
  * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean }} facts
  * @returns {{ state: 'done', head: string } | { state: 'failed', reason: import('./types.js').FailReason }}
@@ -207,6 +263,7 @@ export function failWords(reason) {
     case 'checks-red': return `the checks were red: ${reason.output}`;
     case 'findings-after-fix': return `findings after the fix: ${reason.findings.join('; ')}`;
     case 'red-merge': return 'red after the merge';
+    case 'refused-merge': return `the merge was refused: ${reason.output}`;
     default: return 'unknown';
   }
 }

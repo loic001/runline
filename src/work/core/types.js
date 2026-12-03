@@ -130,9 +130,10 @@ export const ATTEMPT_KINDS = Object.freeze(['work', 'review', 'fix']);
  *   | { kind: 'tests-red', output: string }
  *   | { kind: 'checks-red', output: string }
  *   | { kind: 'findings-after-fix', findings: string[] }
- *   | { kind: 'red-merge', output: string }} FailReason
+ *   | { kind: 'red-merge', output: string }
+ *   | { kind: 'refused-merge', output: string }} FailReason
  */
-export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'findings-after-fix', 'red-merge']);
+export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'findings-after-fix', 'red-merge', 'refused-merge']);
 
 /** Why an attempt ended without counting a failure. @typedef {'drain' | 'usage' | 'lost' | 'person'} RequeueWhy */
 export const REQUEUE_WHYS = Object.freeze(['drain', 'usage', 'lost', 'person']);
@@ -166,7 +167,7 @@ export const REQUEUE_WHYS = Object.freeze(['drain', 'usage', 'lost', 'person']);
 /**
  * Allowed moves of an attempt: `from > to`, and who makes it. Anything else is a bug.
  * B applies machine reports and lease losses; C's policy decides what follows a result;
- * D fails a done attempt whose merge is red.
+ * D fails a done attempt whose merge is red or refused.
  */
 export const ATTEMPT_MOVES = Object.freeze({
   'ordered>running': 'B: sync, the machine reports it started',
@@ -175,7 +176,7 @@ export const ATTEMPT_MOVES = Object.freeze({
   'running>reviewed': 'B: sync, the machine reports a review ended (review)',
   'running>failed': 'B: sync, the machine reports a failure',
   'running>requeued': 'B: placement, lease lost, drain, usage pause, or a person',
-  'done>failed': 'D: merge, the suite or the merge review is red after the merge',
+  'done>failed': 'D: merge, the suite or the merge review is red after the merge, or the merge is refused',
 });
 
 /** @returns {boolean} */
