@@ -78,7 +78,7 @@ const FILES = {
     '# the suite of atlas: one folder (passed as $1), or the whole of it',
     'if [ -n "$1" ]; then echo "suite of $1: ok"; exit 0; fi',
     '# a long suite, while the test holds it',
-    'while [ -n "$FAULTS" ] && [ -e "$FAULTS/suite-hold" ]; do sleep 0.05; done',
+    'while [ -n "$FAULTS" ] && [ -e "$FAULTS/suite-hold" ]; do : > "$FAULTS/suite-held"; sleep 0.05; done',
     "if find . -name POISON -not -path './.git/*' | grep -q .; then echo 'suite: POISON is refused'; exit 1; fi",
     "if [ -n \"$(ls db/migrations | cut -c1-4 | sort | uniq -d)\" ]; then echo 'suite: two migrations share a number'; exit 1; fi",
     "echo 'suite: ok'",
@@ -296,7 +296,10 @@ export function world({ small = false, plan = {}, faults = [], forbid = [] } = {
     holdSuite(on) {
       if (on) writeFileSync(join(dirs.faults, 'suite-hold'), '');
       else rmSync(join(dirs.faults, 'suite-hold'), { force: true });
+      rmSync(join(dirs.faults, 'suite-held'), { force: true });
     },
+    /** Whether a suite has been held since the hold was set: the merge it belongs to is the held one. */
+    suiteWaits: () => existsSync(join(dirs.faults, 'suite-held')),
     round, until, ctl, settle, remote, integrationHead, tasksOn, mergesOnBranch, deploys, runsOf, hanging, cleanup,
   };
 }

@@ -144,7 +144,7 @@ test('two items merge one after the other, and the second is tested with the fir
   w.finish('2.1', { 'a.txt': 'a\n' });
   await w.step();
   assert.equal(row(w, '2.1').life.state, 'merged');
-  assert.equal(row(w, '2.2'), null);
+  assert.equal(row(w, '2.2').life.state, 'merging', 'the step that applied the first started the second');
   await w.step();
   assert.equal(row(w, '2.2').life.state, 'merged');
   assert.equal(w.remoteFile('a.txt'), 'a');
@@ -175,7 +175,7 @@ test('an item waits while an item that owns a folder it touched is running, then
   assert.equal(row(w, '2.1').life.state, 'merged');
 });
 
-test('the remote moved while the suite ran: nothing is lost, the next step merges on the new head', async () => {
+test('the remote moved while the suite ran: nothing is lost, the merge starts again at once on the new head', async () => {
   const w = world();
   w.finish('2.1', { 'a.txt': 'a\n' });
   w.config.during = async () => {
@@ -187,7 +187,7 @@ test('the remote moved while the suite ran: nothing is lost, the next step merge
     w.repo.git('push', '-q', 'origin', w.repo.integration);
   };
   await w.step();
-  assert.equal(row(w, '2.1'), null);
+  assert.equal(row(w, '2.1').life.state, 'merging', 'the step that read the race started the merge again');
   assert.equal(w.remoteFile('other.txt'), 'o');
   await w.step();
   assert.equal(row(w, '2.1').life.state, 'merged');
@@ -421,4 +421,26 @@ test('a merged or red row says when its job ended, not the later step that read 
   await w.merger.step(w.clock.now());
   assert.deepEqual([row(w, '2.2').life.state, row(w, '2.2').life.startedAt, row(w, '2.2').life.at], ['red', second, second + 90_000]);
   assert.equal(w.state.get('attempts', 'atlas/billing/2.2/a1').life.endedAt, second + 90_000);
+});
+
+test('the step that applies a finished merge starts the next one in the same step, and the first result is applied once', async () => {
+  const w = world();
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  w.finish('2.2', { 'b.txt': 'b\n' });
+  await w.merger.step(w.clock.now());
+  await w.merger.idle();
+  w.clock.advance(1_000);
+  await w.merger.step(w.clock.now());
+  const first = row(w, '2.1');
+  assert.equal(first.life.state, 'merged');
+  assert.equal(row(w, '2.2').life.state, 'merging', 'no step in between: the merger is never idle while an item is ready');
+  assert.equal(row(w, '2.2').life.startedAt, w.clock.now());
+  await w.merger.idle();
+  await w.merger.step(w.clock.now());
+  await w.merger.step(w.clock.now());
+  assert.deepEqual(row(w, '2.1'), first, 'applied once');
+  assert.equal(row(w, '2.2').life.state, 'merged');
+  assert.equal(w.suites.length, 2);
+  assert.equal(w.remoteFile('a.txt'), 'a');
+  assert.equal(w.remoteFile('b.txt'), 'b');
 });

@@ -314,7 +314,7 @@ export function createMerger(deps) {
       job = null;
       apply(done);
       if (done.result.kind === 'lost') throw new Error(`the merge of ${done.attempt} stopped, it runs again: ${done.result.why}`);
-      return; // the next merge starts at the next step, on the branch as the remote has it then
+      // the result is written: the next merge starts now, on the branch as the remote has it after this one
     }
     if (job) return; // one merge at a time: the one under way goes on
     const context = await (deps.read ?? (() => defaultRead(folder)))();
