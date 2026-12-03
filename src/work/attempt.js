@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { git as nodeGit } from './git.js';
 import { attemptEnv, findingsOf, instructions, isTicked, ownedTests, protectedFiles, verdict } from './core/attempts.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
+import { readStreamLine } from './core/usage.js';
 import { redact } from '../redact.js';
 
 const PUSH_EVERY_MS = 30_000;
@@ -211,7 +212,12 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     const agentEnv = { ...attemptEnv(env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
     const polling = spec.branch ? pollPushes(rec) : null;
     const said = [];
-    const agent = await runProgram(rec, agentArgs(spec.command, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: (line) => said.push(line) });
+    const heard = (line) => {
+      said.push(line);
+      const sample = readStreamLine(line, { attempt: spec.id, at: clock.now() });
+      if (sample) samples.push({ ...sample, account: sample.account ?? spec.account });
+    };
+    const agent = await runProgram(rec, agentArgs(spec.command, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: heard });
     rec.wake.abort();
     await polling;
     if (agent.error) note(rec, `runline: the agent did not start: ${agent.error.message}\n`);

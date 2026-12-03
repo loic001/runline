@@ -219,3 +219,16 @@ test('a failed attempt keeps its branch on the remote and its log on the machine
   assert.match(readFileSync(join(dir, 'log'), 'utf8'), /working on 2\.2/);
   assert.equal(existsSync(join(dir, 'tree')), false);
 });
+
+test('what the stream says of usage is kept per attempt, stamped with the declared account when it names none', async () => {
+  const stream = [{ type: 'system', subtype: 'init' }, { type: 'result', total_cost_usd: 0.25, usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }];
+  const { runner } = runnerFor({ stream, commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { account: 'main' });
+  runner.start(spec);
+  await ended(runner, spec.id);
+  const [sample, ...rest] = runner.usage();
+  assert.deepEqual(rest, []);
+  assert.deepEqual([sample.attempt, sample.account, sample.costUsd], [spec.id, 'main', 0.25]);
+  runner.forget({ attempts: [], usage: sample.at, logs: [] });
+  assert.deepEqual(runner.usage(), []);
+});
