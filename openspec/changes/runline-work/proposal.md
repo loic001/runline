@@ -30,6 +30,9 @@ runline already sees every machine, its load, its agents and where the next task
 - `work-control`: the `ctl` command, its order and log, and what the page shows of the work
 - `project-work-config`: `.runline/work.yaml` and `.runline/fleet.yaml`, how they are read, checked, started and refused
 
+- `work-release`: stages of a release declared by the project, one commit promoted with checks, approval and a way back
+- `work-proof`: a demo project and a report that show, with explained numbers, what several machines gain
+
 ### Modified Capabilities
 
 None: runline has no specs yet. The page's read-only promise is kept and restated in `work-control`.

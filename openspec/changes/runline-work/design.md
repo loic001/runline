@@ -122,6 +122,14 @@ Alternatives: one file for all (refused: a fleet belongs to a person, the work t
 
 **12. What the page reads.** The coordinator writes `status.json` (schema versioned) every 15 s next to its state. On the coordinator's machine, a new adapter `work` reads it; other machines' pages get it through the existing ssh reading. The page adds per machine slots, items, leases, pacing; per agent its item and attempt; per plan "limited by usage" next to the estimate. No control appears.
 
+**13. Release cycle: one commit promoted through declared stages (Loïc, 2026-12-03).** Stages live in `release.stages` of `.runline/work.yaml`, in order. The first follows the merges by itself; later ones take only a commit the stage before passed; a stage that names approvers waits for one of them through `ctl`. A stage is deployed either by a command or by moving its branch (`env/<stage>`, forward only) for a pipeline to follow; in both cases the stage's check decides. A failed stage goes back to its last passed commit and stops promotions until a later commit passes. Deploy and check commands run on `release.runner`, outside attempts, with an environment attempts never see. Runline holds no deploy secret and knows no platform. Refused: runline calling a cloud API itself (not a library's business); a branch per release (the promoted commit is the release); agents approving (a person's act).
+
+**14. The agent command is the project's.** `agents.command` defaults to the real agent; a project may name another program with the same contract (instructions file in, work committed, exit code). The proof uses a scripted one. The runner, limits, checks and review are the same for both.
+
+**15. Proof before the move.** A demo repository of its own (`runline-demo`, invented project) carries the plans, a scripted agent and three local environments. `runline work report` reads the run state and gives the numbers with the time waited by cause, so a speed-up is explained and not only stated. The move of a real project (group 7) starts after the proof.
+
+**16. One coordinator, no election.** The fleet file names the coordinator. A second one exits. If its machine dies, work stops being placed and attempts under way finish and push their branches; a person names another coordinator in the fleet file and starts it, and it rebuilds its state from the branches and the machines' reports (3.1). Refused: leader election over a git branch, as in the scripts this replaces, which twice left two leaders or none.
+
 ## Risks / Trade-offs
 
 - [Coordinator machine lost] → machine agents finish their attempts then wait; the state rebuilds on another machine from OpenSpec and their reports; the person starts the coordinator there.

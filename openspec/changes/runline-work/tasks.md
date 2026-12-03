@@ -54,12 +54,30 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 - [ ] 5.4 Refuse ctl requests the project's rules forbid, test first, and verify a deploy item retry is refused and logged
 - [ ] 5.5 Run the coordinator as its own system user with the state file in mode 600, and verify a session's direct write is refused
 
+## 5b. Release cycle
+
+- [ ] 5b.1 Read the `release` section of `.runline/work.yaml` (stages in order, from, deploy or branch, check, soak, approve, rollback, runner), test first, and verify a stage without a check, an unknown approver and a cycle are refused with their line, and the schema agrees
+- [ ] 5b.2 Write the pure release decisions (what each stage may take next, promotion only of a passed commit, newest wins in the first stage, stop and resume of a stage), test first, and verify the scenarios of work-release on snapshots
+- [ ] 5b.3 Write the stage runner on the release machine (deploy, check, soak, way back, one at a time per stage, environment kept from attempts), test first with fake commands, and verify a failed check goes back and stops promotions, and a failed way back marks the stage broken
+- [ ] 5b.4 Add approvals to `runline work ctl` (approve, refuse, by a named person, for one commit), test first, and verify an agent's request, an unnamed person and another commit are refused and logged
+- [ ] 5b.5 Move the stage branches forward only and keep the release record, test first with a fixture repository, and verify "where is my task" names the furthest stage and a stage branch never moves back except by the recorded way back
+- [ ] 5b.6 Let the project replace the agent command (`agents.command`), test first, and verify a scripted agent runs through the same runner, limits and checks as the real one
+
 ## 6. The page
 
 - [ ] 6.1 Write `status.json` every 15 s with a schema version, test first, and verify its fields against `docs/contract.md`
 - [ ] 6.2 Add the `work` adapter and its conformance test, and verify a stale file makes the page say the coordinator is not answering
 - [ ] 6.3 Show slots, items, leases and pacing per machine, item and attempt per agent, and "limited by usage" by the estimate, in the demo with an invented fleet, test first in the page tests, and verify no control to start, stop or move work appears
 - [ ] 6.4 Add a fake fleet to `runline --demo` and refresh `docs/demo.png`, and verify the demo test passes and no real name appears
+
+## 6b. Proof on a demo project
+
+- [ ] 6b.1 Build the demo repository (three plans, about thirty small tasks with order, owners and a numbered resource, tests that take time, three environments as local services with deploy, check and rollback scripts, a scripted agent with prepared work), and verify `runline work check` passes on it and no real name appears
+- [ ] 6b.2 Write `runline work report` (tasks per hour, ready to merged, merged to each stage, idle slot time, failed attempts, usage, and time waited by cause), test first on a recorded run, and verify the waits add up to the run
+- [ ] 6b.3 Run the scripted proof on one machine with one slot, then on the fleet, twice each from the same commit, and verify the report of each and that two same runs agree within a tenth
+- [ ] 6b.4 Run the faults (machine stopped mid task, red merge, failed staging check, production approval and way back), and verify each outcome against work-release and work-placement
+- [ ] 6b.5 Run a small set with the real agent on the fleet, and verify the tasks merged pass the demo's tests and usage is reported per account
+- [ ] 6b.6 Write the result in `docs/proof.md` with what limited each number, and verify a second person can rerun it from the document
 
 ## 7. Moving atlas over
 
