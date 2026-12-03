@@ -182,3 +182,35 @@ test('runline work report reads a state and prints the report, or its JSON, or t
   const none = await run(['--root', join(a, 'nowhere')]);
   assert.deepEqual([none.code, /no state/.test(none.out)], [1, true]);
 });
+
+test('a task seen ticked by a tick that began just before the push is the end of the merge, not a time with no cause', () => {
+  // the tick that wrote `gone` took its time before it read the branch; the merge's push came between
+  const record = {
+    fleet: HAND.fleet,
+    events: [ev(0, A11, 'running', 'work', `${A11}/a1`), ev(50, A11, 'merge-queued'), ev(60, A11, 'merging'), { ...ev(90, A11, 'gone'), at: T0 + 90 * S - 36 }].map((e, i) => ({ ...e, seq: i + 1 })),
+    attempts: [att(`${A11}/a1`, 'work', 0, 50)],
+    merges: [merged(A11, 60, 90, sha('1'))],
+    stageRuns: [],
+    usage: [],
+  };
+  const [item] = reportOf(record).items;
+  assert.deepEqual(item.causes, { work: 50 * S, 'merge-queue': 10 * S, merge: 30 * S });
+  assert.equal(reportOf(record).waits.some((w) => w.cause === 'other'), false);
+});
+
+test('when the order of the plan is the largest wait, the report also names the largest wait besides it', () => {
+  // A12 waits 400 s for A11, which waited 300 s for the slot: order is the largest wait, the slot is behind it
+  const record = {
+    fleet: HAND.fleet,
+    events: [ev(0, A11, 'ready', 'slots'), ev(0, A12, 'waiting', 'order'), ev(300, A11, 'running', 'work', `${A11}/a1`), ev(400, A11, 'gone'),
+      ev(400, A12, 'running', 'work', `${A12}/a1`), ev(450, A12, 'gone')].map((e, i) => ({ ...e, seq: i + 1 })),
+    attempts: [att(`${A11}/a1`, 'work', 300, 390), att(`${A12}/a1`, 'work', 400, 440)],
+    merges: [merged(A11, 390, 400, sha('1')), merged(A12, 440, 450, sha('2'))],
+    stageRuns: [],
+    usage: [],
+  };
+  const r = reportOf(record);
+  assert.deepEqual([r.limiter.cause, r.besideOrder.cause, r.besideOrder.ms], ['order', 'slots', 300 * S]);
+  assert.match(reportLines(r).join('\n'), /largest limiter: order after another task, 6.7 min, 47% of the time from ready to merged; besides the order of the plan: no free slot, 5.0 min, 35%/);
+  assert.equal(reportOf(HAND).besideOrder, null, 'said only when order is the largest');
+});

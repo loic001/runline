@@ -189,7 +189,9 @@ export function createCoordinator(deps) {
         if (liveRow && !liveRow.spec) adopted.push({ item, row: liveRow });
         const next = item.wait ? { kind: 'wait' } : parts.nextRun({ attempts: rows, control, allowed: work.agents?.attempts ?? 3 });
         const newest = rows.at(-1);
-        const derived = itemState({ item, control, next, live: liveRow, merge: newest ? state.get('merges', newest.id) : null });
+        // a merge row is keyed by the attempt it merges, the work or fix before the clean review
+        const mergeOf = next.kind === 'merge' ? next.attempt : newest?.id;
+        const derived = itemState({ item, control, next, live: liveRow, merge: mergeOf ? state.get('merges', mergeOf) : null });
         // a ready item keeps, as its cause, why it was not started: a person paused it, or what placement says below
         states.set(item.id, derived.state === 'ready' ? { ...derived, cause: paused ? 'person' : 'head' } : derived);
         if (next.kind === 'run' && !item.wait && !paused && !liveRow) wanted.push({ item, next, rows });

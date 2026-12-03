@@ -60,7 +60,9 @@ function pieceCauses(event, a, b, { attempts, mergesOf }) {
     const agent = attempt ? overlap(a, b, attempt.orderedAt, attempt.life.endedAt ?? Infinity) : 0;
     add(causes, attempt?.kind ?? event.cause ?? 'work', agent);
     add(causes, 'tick', b - a - agent);
-  } else if (['merge-queued', 'merging', 'merged'].includes(event.state)) {
+  } else if (['merge-queued', 'merging', 'merged', 'gone'].includes(event.state)) {
+    // `gone` is stamped with the start of the tick that read the ticked task, which can come a few
+    // milliseconds before the merge's own stamp of its push: that piece is the merge's
     const runs = mergesOf(event.item).map((m) => [m.life.startedAt ?? m.life.at, m.life.at]);
     const merging = sum(runs.map(([s, e]) => overlap(a, b, s, e)));
     const after = sum(runs.filter(([, e]) => e < b).map(([, e]) => overlap(a, b, e, b)));
@@ -171,6 +173,8 @@ export function reportOf(record, window = {}) {
   const waits = tally(items.map((i) => i.causes));
   const stageWaits = tally(items.flatMap((i) => Object.values(i.stages).map((s) => s.causes)));
   const limiter = waits.find((w) => !AGENT.has(w.cause)) ?? null;
+  // an item waiting for the order of its plan waits for what its predecessors waited for: say that too
+  const besideOrder = limiter?.cause === 'order' ? waits.find((w) => !AGENT.has(w.cause) && w.cause !== 'order') ?? null : null;
 
   const history = record.fleet?.history ?? [];
   const setting = history.filter((h) => h.at <= to).at(-1)?.machines ?? history[0]?.machines ?? {};
@@ -221,7 +225,7 @@ export function reportOf(record, window = {}) {
     window: { from, to }, setting: Object.fromEntries(Object.entries(setting).map(([m, v]) => [m, v.slots])),
     merged: items.length + unrecorded.length, perHour: to > from ? (items.length + unrecorded.length) / ((to - from) / 3_600_000) : null,
     readyToMerged: quantiles(items.map((i) => i.mergedAt - i.readyAt)), toStage,
-    idle, failed, requeued, usage, waits, stageWaits, limiter, items, unbalanced, notes,
+    idle, failed, requeued, usage, waits, stageWaits, limiter, besideOrder, items, unbalanced, notes,
   };
 }
 
@@ -259,7 +263,7 @@ export function reportLines(r) {
     `where the time went, ready to merged, over ${many(r.items.length, 'item')} (${fmt(total)}):`,
     ...ledger(r.waits),
     ...(r.stageWaits.length ? ['where the time went, merged to the last stage reached:', ...ledger(r.stageWaits)] : []),
-    r.limiter ? `largest limiter: ${label(r.limiter.cause)}, ${fmt(r.limiter.ms)}, ${pct(r.limiter.ms / total)} of the time from ready to merged` : 'largest limiter: none recorded',
+    r.limiter ? `largest limiter: ${label(r.limiter.cause)}, ${fmt(r.limiter.ms)}, ${pct(r.limiter.ms / total)} of the time from ready to merged${r.besideOrder ? `; besides the order of the plan: ${label(r.besideOrder.cause)}, ${fmt(r.besideOrder.ms)}, ${pct(r.besideOrder.ms / total)}` : ''}` : 'largest limiter: none recorded',
     ...(r.unbalanced.length ? [`the waits of ${r.unbalanced.join(', ')} do not add up: a defect of the record, report it`] : []),
     ...r.notes.map((n) => `note: ${n}`),
   ];
@@ -307,6 +311,7 @@ export function compareLines({ a, b, sameSetting, apart }) {
       a.perHour && b.perHour ? `B merges ${(b.perHour / a.perHour).toFixed(2)} times as many tasks an hour as A` : 'tasks per hour cannot be compared: a run merged nothing',
       `the waits that changed most: ${changed.map((c) => `${label(c.cause)} ${fmt(c.from)} to ${fmt(c.to)}`).join('; ')}`,
       `largest limiter: A ${a.limiter ? label(a.limiter.cause) : 'none'}, B ${b.limiter ? label(b.limiter.cause) : 'none'}`,
+      ...(a.besideOrder || b.besideOrder ? [`besides the order of the plan: A ${a.besideOrder ? label(a.besideOrder.cause) : '-'}, B ${b.besideOrder ? label(b.besideOrder.cause) : '-'}`] : []),
     ];
   }
   return [...table, ...verdict];

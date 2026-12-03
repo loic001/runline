@@ -305,6 +305,8 @@ test('the report counts a merge job\'s suite and review as the merge, and an ite
   assert.deepEqual(report.unbalanced, []);
   const row = w.state.get('merges', held.attempt);
   const own = report.items.find((one) => one.item === held.item);
+  const states = w.state.list('events', (e) => e.item === held.item).map((e) => e.state);
+  assert.ok(states.includes('merging'), `the record says the item was merging while its merge ran: ${states.join(', ')}`);
   assert.equal(own.causes.merge, row.life.at - row.life.startedAt, 'the held merge is counted from its start to the end of its job');
   assert.ok(own.causes.merge >= 12 * 5_000, `${own.causes.merge} ms`);
   const behind = report.items.filter((one) => one.item !== held.item && (one.causes['merge-queue'] ?? 0) >= 5 * 5_000);
