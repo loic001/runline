@@ -79,6 +79,11 @@ test('words: clock time, durations, pace; not enough data is said', () => {
   assert.equal(paceWords({ ...est, pace: { perHour: 0 } }), 'no task ticked in 6 h · 3 at work');
   assert.equal(finishWords({ eta: null, says: 'not enough finished tasks yet' }, NOW), 'not enough finished tasks yet');
   assert.match(around(NOW + 3 * 24 * 60 * MIN, NOW), /^\w+ \d+ \d\d:\d\d$|^\d+ \w+ \d\d:\d\d$/);
+  // a finish past midnight says so: a bare 00:58 at 23:30 reads as a time already gone
+  const lateEvening = new Date(NOW).setHours(23, 30, 0, 0);
+  assert.equal(around(lateEvening + 88 * MIN, lateEvening), 'tomorrow 00:58');
+  assert.equal(around(lateEvening + 20 * MIN, lateEvening), '23:50');
+  assert.match(around(lateEvening + 25 * 60 * MIN, lateEvening), /^\w+ \d+ \d\d:\d\d$|^\d+ \w+ \d\d:\d\d$/, 'two days on: its date');
   // Kept while the state and the minute stay.
   assert.equal(estimatesOf(two, NOW), estimatesOf(two, NOW + 1000));
   assert.notEqual(estimatesOf(two, NOW), estimatesOf({ ...two }, NOW));

@@ -17,10 +17,13 @@ export function estimatesOf(state, now, people = []) {
   return held.value;
 }
 
-/** A clock time, with its day when it is not today. */
+/** A clock time; `tomorrow` before it when it falls on the next day, its date when later. */
 export function around(t, now) {
-  const same = new Date(t).toDateString() === new Date(now).toDateString();
-  return same ? clock(t) : `${day(t)} ${clock(t)}`;
+  const next = new Date(now);
+  next.setDate(next.getDate() + 1);
+  const on = new Date(t).toDateString();
+  if (on === new Date(now).toDateString()) return clock(t);
+  return on === next.toDateString() ? `tomorrow ${clock(t)}` : `${day(t)} ${clock(t)}`;
 }
 
 /** `finishes around 18:40 (P90 21:10) · based on 23 tasks · medium`, or why there is none. */

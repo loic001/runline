@@ -12,6 +12,12 @@ import { loadFiles } from '../../src/server/files.js';
 import { serve } from '../../src/server/index.js';
 import { chrome, chromePath } from './chrome.js';
 
+// The page reads the time from the server. The server's clock runs at the real pace from noon
+// today, so what the page says of a finish an hour or two away never depends on when the suite runs.
+const NOON = new Date().setHours(12, 0, 0, 0);
+const BEGUN = Date.now();
+const now = () => NOON + Date.now() - BEGUN;
+
 const SRC = join(import.meta.dirname, '../../src');
 const files = () => loadFiles([['/web/', join(SRC, 'web')], ['/core/', join(SRC, 'core')], ['/work/core/', join(SRC, 'work/core')]]);
 const bar = (label, n = 0) => `[...document.querySelectorAll('.bar')].filter((b) => b.getAttribute('aria-label').startsWith(${JSON.stringify(label)}))[${n}]`;
@@ -24,9 +30,9 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   t.afterEach(async () => { for (const done of opened.splice(0)) await done(); });
   // Most steps work on the timeline and what stopped: they open them by the address.
   const OPEN = 'open=stopped,timeline';
-  async function open(options, { adapters = demoAdapters(Date.now()), hash = '', folds = true, root = '/', readOnly = false, fleet = null, projects = null, before = null, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
+  async function open(options, { adapters = demoAdapters(now()), hash = '', folds = true, root = '/', readOnly = false, fleet = null, projects = null, before = null, ready = "document.querySelectorAll('.bar').length > 10 && !document.body.innerText.includes(' reading')" } = {}) {
     if (folds && !hash.includes('open=')) hash = hash ? `${hash}&${OPEN}` : `#${OPEN}`;
-    const server = await serve({ adapters, ctx: { root, home: '/', now: Date.now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500, readOnly, fleet, projects });
+    const server = await serve({ adapters, ctx: { root, home: '/', now }, title: 'Demo', files: files(), port: 0, every: 300, tick: 200, beat: 500, readOnly, fleet, projects });
     const page = await browser.page(options);
     opened.push(async () => { await page.close(); await server.close(); });
     if (before) await page.on('Page.addScriptToEvaluateOnNewDocument', { source: before });
@@ -45,7 +51,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
 
   await step('the board: work first, what waits beside the machines, agents, then what stopped and the timeline, closed until asked', async () => {
     const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.live .row').length === 5";
-    const { page } = await open({ width: 1440, height: 900 }, { fleet: demoFleet(Date.now()), folds: false, ready });
+    const { page } = await open({ width: 1440, height: 900 }, { fleet: demoFleet(now(), now), folds: false, ready });
     assert.deepEqual(await page.run("[...document.querySelectorAll('#app > *')].map((n) => n.className.split(' ').slice(0, 2).join(' '))"),
       ['head', 'summary', 'plans', 'columns', 'live', 'fold stopped', 'fold timeline', 'foot']);
     assert.deepEqual(await page.run("[...document.querySelectorAll('.columns > *')].map((n) => n.className)"), ['needs', 'machines']);
@@ -188,7 +194,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
 
   await step('machines: a row each, chips on agents, a row opens its machine, m filters, the address keeps both', async () => {
     const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.bar').length > 10";
-    const { page } = await open({}, { fleet: demoFleet(Date.now()), ready });
+    const { page } = await open({}, { fleet: demoFleet(now(), now), ready });
     assert.deepEqual(await page.run("[...document.querySelectorAll('.mrow')].map((c) => c.className)"), ['mrow busy', 'mrow ok', 'mrow unreachable']);
     assert.match(await page.run("document.querySelector('.next').textContent"), /^Next task: beta has the most room/);
     assert.ok(await page.run("[...document.querySelectorAll('.live .mchip')].some((c) => c.textContent === 'beta')"));
@@ -215,9 +221,9 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   });
 
   await step('the work of a fleet: slots, items, leases and pace of each machine, the stage of each merge, limited by usage; a silent coordinator says so; nothing to start, stop or move', async () => {
-    const now = Date.now();
+    const at = now();
     const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.live .row').length === 7 && document.querySelectorAll('.work-item').length === 5";
-    const { page } = await open({ width: 1440, height: 900 }, { adapters: [...demoAdapters(now), demoWork(now)], fleet: demoFleet(now), folds: false, ready });
+    const { page } = await open({ width: 1440, height: 900 }, { adapters: [...demoAdapters(at), demoWork(at)], fleet: demoFleet(at, now), folds: false, ready });
     assert.deepEqual(await page.run("[...document.querySelectorAll('#app > *')].map((n) => n.className.split(' ').slice(0, 2).join(' '))"),
       ['head', 'summary', 'plans', 'columns', 'work', 'live', 'fold stopped', 'fold timeline', 'foot']);
     assert.match(await page.run("document.querySelector('.mrow.busy .mwork').innerText"), /1 of 3 slots, half pace/);
@@ -241,16 +247,16 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   });
 
   await step('a status older than a minute: the page says the coordinator is not answering, and shows its machines and agents as before', async () => {
-    const now = Date.now();
+    const at = now();
     const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.live .row').length === 5 && document.querySelector('.coordinator-down')";
-    const { page } = await open({ width: 1440, height: 900 }, { adapters: [...demoAdapters(now), demoWork(now, { age: 5 * 60_000 })], fleet: demoFleet(now), folds: false, ready });
+    const { page } = await open({ width: 1440, height: 900 }, { adapters: [...demoAdapters(at), demoWork(at, { age: 5 * 60_000 })], fleet: demoFleet(at, now), folds: false, ready });
     assert.match(await page.run("document.querySelector('.coordinator-down').innerText"), /^The coordinator is not answering\. Its last status is from \d\d:\d\d:\d\d, 5 min ago\.$/);
     assert.deepEqual(await page.run("[document.querySelectorAll('.work').length, document.querySelectorAll('.mwork').length, document.querySelectorAll('.limited').length, [...document.querySelectorAll('.mrow')].map((c) => c.className)]"), [0, 0, 0, ['mrow busy', 'mrow ok', 'mrow unreachable']]);
     assert.deepEqual(page.problems, []);
   });
 
   await step('machines at phone width: no sideways scroll', async () => {
-    const { page } = await open({ width: 360, height: 740, touch: true }, { fleet: demoFleet(Date.now()), ready: "document.querySelectorAll('.mrow').length === 3 && document.querySelectorAll('.bar').length > 10" });
+    const { page } = await open({ width: 360, height: 740, touch: true }, { fleet: demoFleet(now(), now), ready: "document.querySelectorAll('.mrow').length === 3 && document.querySelectorAll('.bar').length > 10" });
     assert.equal(await page.run('document.documentElement.scrollWidth'), 360);
     await clickOn(page, "document.querySelectorAll('.machine-open')[2]");
     await page.until("!document.getElementById('drawer').hidden && document.activeElement.id === 'drawer-title'");
@@ -361,7 +367,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   });
 
   await step('nothing in the folder, and a source that cannot be read', async () => {
-    const adapters = [{ id: 'none', label: 'Nothing', detect: () => false, read: async () => ({}) }, demoAdapters(Date.now()).at(-1)];
+    const adapters = [{ id: 'none', label: 'Nothing', detect: () => false, read: async () => ({}) }, demoAdapters(now()).at(-1)];
     const { page } = await open({}, { adapters, ready: "document.querySelectorAll('.sources li').length === 2 && document.body.innerText.includes('Notes cannot be read')" });
     assert.match(await page.run('document.body.innerText'), /Not known: Notes cannot be read/);
     assert.doesNotMatch(await page.run('document.body.innerText'), /Nothing\.|No agent/);
@@ -442,7 +448,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
   });
 
   await step('projects: a switcher reached by keyboard filters every view, the address keeps it, plans tell their finish', async () => {
-    const adapters = demoAdapters(Date.now()).map((a) => withProject(a, a.id === 'demo-git' ? 'ferry' : a.id === 'demo-notes' ? null : 'harbour'));
+    const adapters = demoAdapters(now()).map((a) => withProject(a, a.id === 'demo-git' ? 'ferry' : a.id === 'demo-notes' ? null : 'harbour'));
     const projects = { list: [{ id: 'harbour', label: 'harbour' }, { id: 'ferry', label: 'ferry' }], people: [] };
     const { page } = await open({}, { adapters, projects });
     const pressed = "[...document.querySelectorAll('.project')].map((b) => b.getAttribute('aria-pressed') + ' ' + b.querySelector('b').textContent).join(', ')";
@@ -467,7 +473,7 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
 
   await step('machines and projects together: cards and switcher, the address keeps project, filter and open machine', async () => {
     const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.project').length === 3 && document.querySelectorAll('.bar').length > 10";
-    const { page } = await open({}, { adapters: demoProjectAdapters(Date.now(), { work: false }), projects: DEMO_PROJECTS, fleet: demoFleet(Date.now(), Date.now, { projects: true }), ready });
+    const { page } = await open({}, { adapters: demoProjectAdapters(now(), { work: false }), projects: DEMO_PROJECTS, fleet: demoFleet(now(), now, { projects: true }), ready });
     assert.ok(await page.run("[...document.querySelectorAll('.lane-name .mchip')].some((c) => c.textContent === 'beta')"));
     await page.run("document.querySelectorAll('.project')[1].focus()");
     await page.key('Enter');
