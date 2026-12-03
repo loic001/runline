@@ -125,8 +125,20 @@ export function stageStatus({ stages, runs }) {
  * @param {{ mergeCommit: string, stages: Stage[], runs: StageRun[], contains: (ancestor: string, commit: string) => boolean }} input
  * @returns {{ stage: string, since: number } | null}
  */
-export function whereIs(input) {
-  throw new Error('not built: 5b.5');
+export function whereIs({ mergeCommit, stages, runs, contains }) {
+  let found = null;
+  for (const stage of stages) {
+    let since = null;
+    for (const run of runs.filter((one) => one.stage === stage.name).toSorted((a, b) => a.seq - b.seq)) {
+      const { life } = run;
+      const live = life.state === 'passed' ? run.commit : life.state === 'rolled-back' ? life.to : life.state === 'broken' ? null : undefined;
+      if (live === undefined) continue; // a run in progress changes nothing that counts as live yet
+      if (live && contains(mergeCommit, live)) since ??= life.at;
+      else since = null;
+    }
+    if (since !== null) found = { stage: stage.name, since };
+  }
+  return found;
 }
 
 /**

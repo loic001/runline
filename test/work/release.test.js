@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStageRunner, moveStageBranch } from '../../src/work/release.js';
-import { stageStatus } from '../../src/work/core/release.js';
+import { stageStatus, whereIs } from '../../src/work/core/release.js';
 import { readWork } from '../../src/work/core/work-file.js';
 import { fakeRepo, gitSync } from './fakes/repo.js';
 import { openFakeState } from './fakes/state.js';
@@ -247,4 +247,39 @@ test('stage branches move forward only, except by the recorded way back', async 
   assert.equal(head(), c2);
   assert.deepEqual(await moveStageBranch({ folder: repo.folder, stage: 'staging', commit: c1, back: true }), { moved: true, why: 'moved back' });
   assert.equal(head(), c1);
+});
+
+test('the release record: each commit and stage has its times, its verdicts and who gave them; where is my task', async () => {
+  const s = setup({ stages: [dev, staging, production] });
+  const c1 = s.merge('first');
+  const runner = s.runner();
+  await settle(runner, T0 + 1000);
+  s.state.put('approvals', { id: `atlas/production/${c1}/maya`, project: 'atlas', stage: 'production', commit: c1, verdict: 'approve', by: 'maya', at: T0 + 1500, request: 3 });
+  await settle(runner, T0 + 2000);
+  const c2 = s.merge('second');
+  s.sh.fail('check staging', c2);
+  await settle(runner, T0 + 3000);
+  const record = s.state.list('events').filter((e) => e.item === null).map((e) => [e.stage, e.commit === c1 ? 'c1' : 'c2', e.state, e.at - T0, e.by ?? null]);
+  assert.deepEqual(record, [
+    ['development', 'c1', 'deploying', 1000, null], ['development', 'c1', 'checking', 1000, null], ['development', 'c1', 'passed', 1000, null],
+    ['staging', 'c1', 'deploying', 1000, null], ['staging', 'c1', 'checking', 1000, null], ['staging', 'c1', 'passed', 1000, null],
+    ['production', 'c1', 'awaiting-approval', 1000, null],
+    ['production', 'c1', 'deploying', 2000, 'maya'], ['production', 'c1', 'checking', 2000, null], ['production', 'c1', 'passed', 2000, null],
+    ['development', 'c2', 'deploying', 3000, null], ['development', 'c2', 'checking', 3000, null], ['development', 'c2', 'passed', 3000, null],
+    ['staging', 'c2', 'deploying', 3000, null], ['staging', 'c2', 'checking', 3000, null], ['staging', 'c2', 'failed', 3000, null],
+    ['staging', 'c2', 'rolling-back', 3000, null], ['staging', 'c2', 'rolled-back', 3000, null],
+  ]);
+  const contains = (ancestor, commit) => {
+    try {
+      gitSync(s.repo.folder, 'merge-base', '--is-ancestor', ancestor, commit);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const runs = s.runs();
+  assert.deepEqual(whereIs({ mergeCommit: c1, stages: [dev, staging, production], runs, contains }), { stage: 'production', since: T0 + 2000 });
+  assert.deepEqual(whereIs({ mergeCommit: c2, stages: [dev, staging, production], runs, contains }), { stage: 'development', since: T0 + 3000 });
+  // the stage branches: forward to each commit deployed, and staging back to c1 by its recorded way back only
+  assert.deepEqual([s.remoteHead('development'), s.remoteHead('staging'), s.remoteHead('production')], [c2, c1, c1]);
 });

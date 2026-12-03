@@ -2,7 +2,7 @@
 // Every scenario of specs/work-release that the decisions alone settle is here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RELEASE_VERBS, SOAK_CHECK_EVERY_MS, releaseActions, stageStatus, wayBack } from '../../src/work/core/release.js';
+import { RELEASE_VERBS, SOAK_CHECK_EVERY_MS, releaseActions, stageStatus, wayBack, whereIs } from '../../src/work/core/release.js';
 import { deepFreeze } from './contracts/harness.js';
 
 const SHA = (c) => c.repeat(40);
@@ -171,4 +171,20 @@ test('a commit that already ran in the stage is not approved again; a broken sta
   const broken = runs(['development', A, passed()], ['development', B, { state: 'broken', at: 40, why: 'the way back failed' }]);
   const acted = RELEASE_VERBS.approve.decide(ask('approve', A, { kind: 'person', name: 'sam' }, 'development'), CTL_VIEW(broken));
   assert.equal(acted.ok, true, acted.rule);
+});
+
+// Where is my task (task 5b.5): the furthest stage whose live commit holds the item, and since when.
+test('where is my task: the furthest stage that holds it, and since when; a way back takes it out', () => {
+  // A, then B, then C in a line: a later commit holds the earlier ones
+  const order = [A, B, C, D];
+  const contains = (ancestor, commit) => order.indexOf(ancestor) <= order.indexOf(commit);
+  const history = runs(['development', A, passed(10)], ['development', B, passed(20)], ['staging', A, passed(30)], ['development', C, passed(40)], ['staging', C, passed(50)]);
+  const where = (mergeCommit, stageRuns = history) => whereIs({ mergeCommit, stages: STAGES, runs: stageRuns, contains });
+  assert.deepEqual(where(A), { stage: 'staging', since: 30 });
+  assert.deepEqual(where(B), { stage: 'staging', since: 50 }, 'B reached staging with C');
+  assert.deepEqual(where(C), { stage: 'staging', since: 50 });
+  assert.equal(where(D), null, 'merged, live nowhere yet');
+  const back = [...history, { project: 'harbour', stage: 'staging', commit: D, seq: 3, life: { state: 'rolled-back', at: 60, to: A } }];
+  assert.deepEqual(where(B, back), { stage: 'development', since: 20 }, 'staging went back to A, which does not hold B');
+  assert.deepEqual(where(A, back), { stage: 'staging', since: 30 }, 'A stayed live in staging the whole time');
 });
