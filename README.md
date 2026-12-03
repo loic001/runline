@@ -2,7 +2,7 @@
 
 See in five seconds where your coding agents are, what stopped, and what waits for you, and answer it. One page, on your machine, that reads, and writes one file, `runline.answers.md`, only when you press Apply.
 
-![The demo: steps, agents at work, what stopped, what waits, the timeline](docs/demo.png)
+![The demo: the summary, the plans, what waits, the machines and the work of a fleet, the agents at work](docs/demo.png)
 
 ## Start
 

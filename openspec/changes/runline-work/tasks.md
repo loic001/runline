@@ -76,11 +76,13 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 
 - [x] 6.1 Write `status.json` every 15 s with a schema version, test first, and verify its fields against `docs/contract.md`
   - Note: `test/work/status.test.js`: the value, its fields against the table of docs/contract.md both ways, the 15 s rhythm, the rename, and the real coordinator writing it beside its state.
-- [ ] 6.2 Add the `work` adapter and its conformance test, and verify a stale file makes the page say the coordinator is not answering
+- [x] 6.2 Add the `work` adapter and its conformance test, and verify a stale file makes the page say the coordinator is not answering
   - Note: `test/work-adapter.test.js`: the conformance kit (13 rules), a fresh status, a stale one (60 s, edges included), a missing one with fleet.yaml, a refused one, an entry the schema refuses. `src/adapters/work.js`; `source.work` and `agents[].machine` in `src/core/schema.js`, documented in `docs/contract.md`.
-  - Open: the page does not say it yet (6.3).
-- [ ] 6.3 Show slots, items, leases and pacing per machine, item and attempt per agent, and "limited by usage" by the estimate, in the demo with an invented fleet, test first in the page tests, and verify no control to start, stop or move work appears
-- [ ] 6.4 Add a fake fleet to `runline --demo` and refresh `docs/demo.png`, and verify the demo test passes and no real name appears
+  - Note: the page says it (6.3): `test/web/work.test.js`, "a status older than 60 seconds says the coordinator is not answering", and the step of `test/web/page.test.js` run in Chrome.
+- [x] 6.3 Show slots, items, leases and pacing per machine, item and attempt per agent, and "limited by usage" by the estimate, in the demo with an invented fleet, test first in the page tests, and verify no control to start, stop or move work appears
+  - Note: `test/web/work.test.js` (the model, the machine rows and drawer, the items and merges, the agents' item and attempt, limited by usage, a silent coordinator, no control) and the Chrome step "the work of a fleet" in `test/web/page.test.js`. Per plan, "limited by usage" is said once under the one estimate of the page (`Finishes`), not in each plan row.
+- [x] 6.4 Add a fake fleet to `runline --demo` and refresh `docs/demo.png`, and verify the demo test passes and no real name appears
+  - Note: `test/demo.test.js` (machines alpha, beta, laptop, the work of project harbour, maya, the contract kit, no real name in the files or in what the demo says). `docs/demo.png` is made again with the harness of `test/web/chrome.js` (`page.shot()`) on `runline --demo`, 1440 x 1000: no script of the repository made it, the old image showed a page of before the summary and the machines.
 
 ## 6b. Proof on a demo project
 
