@@ -1,7 +1,7 @@
 // The queue (tasks 2.1 to 2.4): items from tasks.md, tasks that wait for a person, order, owners.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readTasks, buildQueue, personReason } from '../../src/work/core/queue.js';
+import { readTasks, buildQueue, personReason, foldersOverlap } from '../../src/work/core/queue.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tasksMd } from './fakes/repo.js';
@@ -177,4 +177,75 @@ test('B 4.2 waits for A 2.4 even when A 2.4 is itself waiting for 2.3', () => {
   const work = workOf({ run: [{ change: 'a', waits: [] }, { change: 'b', waits: [{ task: '4.2', after: { change: 'a', task: '2.4' } }] }] });
   const queue = buildQueue({ work, tasks: { a: tasksMd([['2. A', ['2.3 x', false], ['2.4 y', false]]]), b: tasksMd([['4. B', ['4.2 z', false]]]) }, active: [] });
   assert.deepEqual(waitOf(queue, 'atlas/b/4.2'), { kind: 'depends', after: 'atlas/a/2.4' });
+});
+
+// ---------------------------------------------------------------- 2.4
+
+test('foldersOverlap: a folder holds what is below it, spellings do not matter, only whole names count', () => {
+  assert.equal(foldersOverlap(['packages/db'], ['packages/db']), 'packages/db');
+  assert.equal(foldersOverlap(['packages/db'], ['./packages/db/']), 'packages/db');
+  assert.equal(foldersOverlap(['packages'], ['apps', 'packages/db']), 'packages/db', 'the deeper of the two is the contested one');
+  assert.equal(foldersOverlap(['packages/db/migrations'], ['packages/db']), 'packages/db/migrations');
+  assert.equal(foldersOverlap(['packages/db'], ['packages/database']), null);
+  assert.equal(foldersOverlap(['packages/db'], ['apps/api']), null);
+  assert.equal(foldersOverlap([], ['apps/api']), null);
+  assert.equal(foldersOverlap(['.'], ['apps/api']), 'apps/api', 'the root holds everything');
+});
+
+const OWNED = workOf({
+  run: run('billing', 'search'),
+  owners: { billing: { 2: ['packages/db', 'apps/api/src/billing'], 3: ['apps/web'] }, search: { 1: ['packages/db/migrations'] } },
+  numbered: { migrations: { folder: 'packages/db/migrations', name: 'NNNN_*.sql' }, docs: { folder: 'docs/adr', name: 'NNNN-*.md' } },
+});
+const OWNED_TASKS = {
+  billing: tasksMd([['2. Db', ['2.1 Add a table', false]], ['3. Web', ['3.1 Show it', false]]]),
+  search: tasksMd([['1. Index', ['1.1 Index it', false]]]),
+};
+const itemOf = (queue, id) => queue.items.find((i) => i.id === id);
+
+test('an item gets the folders its group owns and the numbered resources inside them', () => {
+  const queue = buildQueue({ work: OWNED, tasks: OWNED_TASKS, active: [] });
+  assert.deepEqual(itemOf(queue, 'atlas/billing/2.1').folders, ['packages/db', 'apps/api/src/billing']);
+  assert.deepEqual(itemOf(queue, 'atlas/billing/2.1').numbered, ['migrations'], 'a folder above a numbered folder holds it');
+  assert.deepEqual(itemOf(queue, 'atlas/search/1.1').numbered, ['migrations']);
+  assert.deepEqual(itemOf(queue, 'atlas/billing/3.1').folders, ['apps/web']);
+  assert.deepEqual(itemOf(queue, 'atlas/billing/3.1').numbered, []);
+});
+
+test('two items owning packages/db never run together: the later one waits for the one that runs or waits to merge', () => {
+  const queue = buildQueue({ work: OWNED, tasks: OWNED_TASKS, active: ['atlas/billing/2.1'] });
+  assert.deepEqual(itemOf(queue, 'atlas/search/1.1').wait, { kind: 'owner', busy: 'atlas/billing/2.1', folder: 'packages/db/migrations' });
+  assert.equal(itemOf(queue, 'atlas/billing/3.1').wait, null, 'another folder is free');
+  assert.equal(itemOf(queue, 'atlas/billing/2.1').wait, null, 'an active item does not wait for itself');
+  assert.equal(itemOf(buildQueue({ work: OWNED, tasks: OWNED_TASKS, active: [] }), 'atlas/search/1.1').wait, null, 'nothing active: free');
+});
+
+test('an item active in a task now ticked still holds its folders until it leaves the active list', () => {
+  const ticked = { ...OWNED_TASKS, billing: tasksMd([['2. Db', ['2.1 Add a table', true]], ['3. Web', ['3.1 Show it', false]]]) };
+  const queue = buildQueue({ work: OWNED, tasks: ticked, active: ['atlas/billing/2.1'] });
+  assert.equal(itemOf(queue, 'atlas/search/1.1').wait?.busy, 'atlas/billing/2.1');
+});
+
+test('an order wait is reported before an owner wait', () => {
+  const tasks = { ...OWNED_TASKS, search: tasksMd([['1. Index', ['1.0 First', false], ['1.1 Index it', false]]]) };
+  const queue = buildQueue({ work: OWNED, tasks, active: ['atlas/billing/2.1'] });
+  assert.equal(itemOf(queue, 'atlas/search/1.1').wait.kind, 'order');
+  assert.equal(itemOf(queue, 'atlas/search/1.0').wait.kind, 'owner');
+});
+
+test('a change with a group that has an open task and no owner is refused with the group named, and none of its items is placed', () => {
+  const work = workOf({ run: run('billing', 'search'), owners: { billing: { 2: ['packages/db'] } } });
+  const tasks = { billing: tasksMd([['2. Db', ['2.1 A', false]], ['3. Web', ['3.1 B', false]], ['5. Docs', ['5.1 C', false]]]), search: open('1.1 Index it') };
+  const queue = buildQueue({ work, tasks, active: [] });
+  assert.deepEqual(queue.refused, [{ change: 'billing', reason: 'groups 3 and 5 have no owner in owners.billing' }]);
+  assert.deepEqual(ids(queue), ['atlas/search/1.1']);
+  assert.deepEqual(queue.persons, []);
+  const one = buildQueue({ work, tasks: { ...tasks, billing: tasksMd([['2. Db', ['2.1 A', true]], ['3. Web', ['3.1 B', false]]]) }, active: [] });
+  assert.equal(one.refused[0].reason, 'group 3 has no owner in owners.billing');
+});
+
+test('a group whose tasks are all ticked needs no owner, and a change owners does not name needs none', () => {
+  const work = workOf({ run: run('billing', 'search'), owners: { billing: { 2: ['packages/db'] } } });
+  const tasks = { billing: tasksMd([['2. Db', ['2.1 A', false]], ['3. Web', ['3.1 B', true]]]), search: open('1.1 Index it') };
+  assert.deepEqual(buildQueue({ work, tasks, active: [] }).refused, []);
 });
