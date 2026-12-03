@@ -177,3 +177,40 @@ test('a review answers for what it read: findings is all a review can say', () =
   assert.deepEqual(findingsOf([JSON.stringify({ type: 'assistant', message: { content: 'finding: not this one' } }), JSON.stringify({ type: 'result', result: 'Read it.\nfinding: no index on the table\n  Finding:  the tick has no work  ' })]), ['no index on the table', 'the tick has no work']);
   assert.deepEqual(findingsOf(['looks good to me']), ['the review ended without a verdict: no "finding: " line and no "review: clean" line']);
 });
+
+test('three failures stop the item with its last reason; requeues count none', () => {
+  const attempts = [
+    failed(1, 'work', { kind: 'not-ticked' }), requeued(2, 'work', 'lost'), requeued(3, 'work', 'usage'),
+    failed(4, 'work', { kind: 'time-limit' }), done(5, 'work', SHA('a')), reviewed(6, SHA('a'), []),
+  ];
+  assert.deepEqual(next(attempts.slice(0, 5)), { kind: 'run', run: 'review', n: 6, from: SHA('a'), base: SHA('c') });
+  const third = [...attempts.slice(0, 5), failed(6, 'review', { kind: 'exit', code: 1 }, SHA('a'))];
+  assert.deepEqual(next(third), { kind: 'stopped', reason: '3 failures, the last: the agent ended with code 1' });
+});
+
+test('a red merge counts a failure of the attempt that was merged', () => {
+  const attempts = [failed(1, 'work', { kind: 'red-merge', output: 'suite red' }), reviewed(2, SHA('a'), [])];
+  assert.deepEqual(next(attempts), { kind: 'run', run: 'work', n: 3, from: null });
+});
+
+test('a stopped item starts again only after a retry, which counts failures from there', () => {
+  const stopped = [failed(1, 'work', { kind: 'no-commit' }), failed(2, 'work', { kind: 'no-commit' }), failed(3, 'work', { kind: 'not-ticked' })];
+  assert.equal(next(stopped).kind, 'stopped');
+  const retry = { item: ITEM_ID, kind: 'clear', reason: 'retry', by: 'maya', at: 9, afterAttempt: 3 };
+  assert.deepEqual(next(stopped, retry), { kind: 'run', run: 'work', n: 4, from: null });
+  const again = [...stopped, failed(4, 'work', { kind: 'no-commit' }), failed(5, 'work', { kind: 'no-commit' })];
+  assert.equal(next(again, retry).kind, 'run');
+  assert.deepEqual(next([...again, failed(6, 'work', { kind: 'tests-red', output: '' })], retry), { kind: 'stopped', reason: '3 failures, the last: the tests were red' });
+});
+
+test('a person holds or stops an item; the hold waits, the stop names who and why', () => {
+  const hold = { item: ITEM_ID, kind: 'hold', reason: 'wait for the schema', by: 'sam', at: 1, afterAttempt: 0 };
+  assert.deepEqual(next([], hold), { kind: 'wait' });
+  assert.deepEqual(next([], { ...hold, kind: 'stop' }), { kind: 'stopped', reason: 'stopped by sam: wait for the schema' });
+});
+
+test('a lost work resumes from its last pushed commit when the coordinator kept it, and is reviewed against its first base', () => {
+  const lost = at(1, 'work', { state: 'requeued', endedAt: 2, why: 'lost', head: SHA('a') });
+  assert.deepEqual(next([lost]), { kind: 'run', run: 'work', n: 2, from: SHA('a') });
+  assert.deepEqual(next([lost, done(2, 'work', SHA('b'), SHA('a'))]), { kind: 'run', run: 'review', n: 3, from: SHA('b'), base: SHA('c') });
+});

@@ -206,3 +206,16 @@ test('a fix starts from the reviewed head on its own branch and is told the find
   assert.equal(repo.git('rev-parse', `${got.head}^`), head);
   assert.match(readFileSync(JSON.parse(readFileSync(seen, 'utf8')).env.RUNLINE_INSTRUCTIONS, 'utf8'), /- the table has no index/);
 });
+
+test('a failed attempt keeps its branch on the remote and its log on the machine', async () => {
+  const { runner, folder } = runnerFor({ stream: ['working on 2.2'], commit: true, tick: false });
+  const repo = fakeRepo();
+  const spec = specOn(repo);
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'not-ticked']);
+  assert.notEqual(repo.git('ls-remote', repo.remote, spec.branch), '');
+  const dir = join(folder, '.runline/attempts/atlas_billing_2.2_a1');
+  assert.match(readFileSync(join(dir, 'log'), 'utf8'), /working on 2\.2/);
+  assert.equal(existsSync(join(dir, 'tree')), false);
+});
