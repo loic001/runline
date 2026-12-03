@@ -51,6 +51,18 @@ test('ready items go to the roomiest machines, their orders name them, and a tic
   assert.deepEqual(fleet.dump(), before);
 });
 
+test('an item whose next attempt cannot be named (number 1000) stops alone: the other items are still placed', async () => {
+  const fleet = fleetOf({ project: TWO_CHANGES, fleet: slots({ alpha: 1, beta: 2, gamma: 1 }) });
+  // a coordinator that has run (its rebuild mark written), and 999 attempts lost to their machines: no failure counted, the next would be a1000
+  fleet.state.put('meta', { name: 'branches', at: 0, items: {} });
+  fleet.state.put('attempts', { id: 'atlas/billing/1.1/a999', item: 'atlas/billing/1.1', n: 999, kind: 'work', machine: 'beta', branch: 'run/billing/1.1/a999', from: SHA('1'), orderedAt: 0, pushed: null, life: { state: 'requeued', endedAt: 1, why: 'lost' } });
+  await fleet.round();
+  assert.deepEqual(fleet.state.list('attempts', (a) => a.life.state === 'ordered').map((a) => a.id), ['atlas/search/1.1/a1']);
+  const last = fleet.state.list('events', (e) => e.item === 'atlas/billing/1.1').at(-1);
+  assert.equal(last.state, 'stopped');
+  assert.match(last.cause, /a1000/);
+});
+
 test('an attempt runs, ends done with its pushed head, is acked, and the machine forgets it', async () => {
   const fleet = fleetOf({ fleet: slots({ beta: 1 }) });
   await rounds(fleet, 2);

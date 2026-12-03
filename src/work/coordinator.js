@@ -208,14 +208,25 @@ export function createCoordinator(deps) {
       }
       const numbersOf = (item) => reservations.filter((r) => r.item === item.id && r.state === 'held')
         .map((r) => ({ resource: r.resource, number: r.number, name: parts.numberedName(work.numbered[r.resource].name, r.number) }));
+      // a spec that cannot be built (an attempt number past a999) stops its item alone, said, and the tick goes on
+      const specFor = (item, run, account) => {
+        try {
+          return parts.specOf({ item, run, project: snapshot, numbers: numbersOf(item), account });
+        } catch (error) {
+          states.set(item.id, { state: 'stopped', cause: `its next attempt cannot be ordered: ${error.message}` });
+          return null;
+        }
+      };
       for (const { item, next, rows } of wanted) {
         const n = Math.max(next.n, (rows.at(-1)?.n ?? 0) + 1, (branches[item.id]?.n ?? 0) + 1);
         const from = next.from ?? snapshot.integrationHead;
-        if (from) runs.push({ spec: parts.specOf({ item, run: { ...next, n, from }, project: snapshot, numbers: numbersOf(item), account: null }), folders: item.folders });
+        const spec = from ? specFor(item, { ...next, n, from }, null) : null;
+        if (spec) runs.push({ spec, folders: item.folders });
       }
       // an attempt adopted after a rebuild gets its spec back, so its orders name it
       for (const { item, row } of adopted) {
-        filled.push({ id: row.id, spec: parts.specOf({ item, run: { run: row.kind, n: row.n, from: row.from }, project: snapshot, numbers: numbersOf(item), account: declared.get(row.machine) ?? null }) });
+        const spec = specFor(item, { run: row.kind, n: row.n, from: row.from }, declared.get(row.machine) ?? null);
+        if (spec) filled.push({ id: row.id, spec });
       }
     }
 
