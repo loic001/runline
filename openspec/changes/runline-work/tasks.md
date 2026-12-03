@@ -36,15 +36,18 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 ## 4. Attempts and usage
 
 - [ ] 4.1 Run `claude -p --output-format stream-json` on one small task and record the usage, account, limit and reset fields, and verify they are named in `docs/work.md` with a redacted sample
-- [ ] 4.2 Write the attempt runner (worktree, instructions file, input closed, time limit, stream log, removeEnv applied), test first with a fake claude, and verify a fake agent reading stdin gets nothing and its environment holds no removed name
-- [ ] 4.3 Count done only with a commit, the task ticked, owned tests run in the attempt and the project's checks passed, test first, and verify a commit without the tick is a failure (the skipped-task bug of 2026-12-02)
-- [ ] 4.4 Add the review agent and one fix attempt, test first with fakes, and verify a finding leads to a fix and a second review
-- [ ] 4.5 Stop an item after three failures with branches and logs kept, test first, and verify it is shown stopped with its reason and not restarted until retried
+- [x] 4.2 Write the attempt runner (worktree, instructions file, input closed, time limit, stream log, removeEnv applied), test first with a fake claude, and verify a fake agent reading stdin gets nothing and its environment holds no removed name
+- [x] 4.3 Count done only with a commit, the task ticked, owned tests run in the attempt and the project's checks passed, test first, and verify a commit without the tick is a failure (the skipped-task bug of 2026-12-02)
+- [x] 4.4 Add the review agent and one fix attempt, test first with fakes, and verify a finding leads to a fix and a second review
+- [x] 4.5 Stop an item after three failures with branches and logs kept, test first, and verify it is shown stopped with its reason and not restarted until retried
 - [ ] 4.6 Block the project's hosts in the lane container and in the test setup, test first, and verify a test calling a blocked host fails with no request leaving
-- [ ] 4.7 Ship attempt logs to the coordinator, kept 30 days, test first, and verify a log of a gone machine is read by item and attempt after redaction
+- [x] 4.7 Ship attempt logs to the coordinator, kept 30 days, test first, and verify a log of a gone machine is read by item and attempt after redaction
 - [ ] 4.8 Track usage per account and machine for day, week and month, test first, and verify the sums match the sample of 4.1
-- [ ] 4.9 Pace (80 percent half slots, 90 percent no start, limit pause until reset with requeue, API cap), test first with fake limit messages, and verify each case and that a requeue counts no failure
+  - Open: per account and machine for day, week and month is built and tested (`test/work/usage.test.js`); the sums cannot be checked against the sample of 4.1 until 4.1 runs a real agent.
+- [x] 4.9 Pace (80 percent half slots, 90 percent no start, limit pause until reset with requeue, API cap), test first with fake limit messages, and verify each case and that a requeue counts no failure
+  - Note: `pace` and the requeue of an attempt that hits a limit are tested here (`test/work/usage.test.js`, `test/work/attempt.test.js`); stopping the other attempts of a paused account is B's placement.
 - [ ] 4.10 Drain a machine reporting an account other than its declared one, test first, and verify no account is changed and the status says why
+  - Open: `wrongAccounts` names the machine and the reason, changing no account (`test/work/usage.test.js`); the drain itself is applied by B's placement and the reason shown by the status (6.1).
 
 ## 5. Merge and control
 
@@ -62,6 +65,7 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 - [ ] 5b.4 Add approvals to `runline work ctl` (approve, refuse, by a named person, for one commit), test first, and verify an agent's request, an unnamed person and another commit are refused and logged
 - [ ] 5b.5 Move the stage branches forward only and keep the release record, test first with a fixture repository, and verify "where is my task" names the furthest stage and a stage branch never moves back except by the recorded way back
 - [ ] 5b.6 Let the project replace the agent command (`agents.command`), test first, and verify a scripted agent runs through the same runner, limits and checks as the real one
+  - Open: the runner side is built and tested (`test/work/attempt.test.js`: the same five outcomes through a scripted command and the default `claude`); reading `agents.command` from work.yaml is E's key.
 
 ## 6. The page
 
