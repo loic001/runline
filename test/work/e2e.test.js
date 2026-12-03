@@ -158,6 +158,33 @@ test('a deleted state file is rebuilt from the remote and the machines, and the 
   assertRanOnce(w);
 });
 
+test('a state deleted while production waits for its approval: no stage deploys again what it had, and the approval is asked again', async (t) => {
+  const w = world({ small: true });
+  t.after(w.cleanup);
+  // maya approves every commit but the last, which waits for her when the state is lost
+  const awaitingHead = () => w.mergesOnBranch().length === 2 && w.runsOf('production').some((r) => r.life.state === 'awaiting-approval' && r.commit === w.integrationHead());
+  await w.until(awaitingHead, {
+    each: async () => {
+      for (const run of w.runsOf('production').filter((r) => r.life.state === 'awaiting-approval' && !awaitingHead())) {
+        await w.ctl(['approve', '--project', 'atlas', '--stage', 'production', '--commit', run.commit], 'maya');
+      }
+    },
+  });
+  const head = w.integrationHead();
+  const before = w.deploys();
+  await w.restart({ deleteState: true });
+  await w.round();
+  for (const stage of ['development', 'staging', 'production']) {
+    assert.deepEqual(w.runsOf(stage).map((r) => r.seq), [1], `${stage} is rebuilt as one run, from its branch`);
+  }
+  await w.until(() => w.runsOf('production').some((r) => r.life.state === 'awaiting-approval'), { most: 10 });
+  assert.equal(w.runsOf('production').find((r) => r.life.state === 'awaiting-approval').commit, head, 'the approval of the same commit is asked again');
+  assert.deepEqual(w.deploys(), before, 'nothing was deployed again: development and staging keep the commit they passed');
+  await finish(w);
+  const deployed = (stage) => w.deploys().filter((d) => d.stage === stage && d.commit === head).length;
+  assert.deepEqual([deployed('development'), deployed('staging'), deployed('production')], [1, 1, 1]);
+});
+
 test('a red merge is undone, its attempt fails, and the item is tried again and merged', async (t) => {
   const w = world({ small: true, plan: { 'billing/1.1 work 1': { poison: true } } });
   t.after(w.cleanup);
@@ -219,6 +246,66 @@ test('an approval by a person the stage does not name, by an attempt, or of anot
   assert.match(log.out, /attempt atlas\/billing\/1\.2\/a1 approve .*: refused, an attempt never acts/);
   assert.match(log.out, /maya approve --project atlas --stage production --commit f{40}: refused, staging never passed/);
   await finish(w);
+});
+
+// ---------------------------------------------------------------- merges that take time
+
+/** A round that a tick waiting for a merge would never end: it fails instead of hanging. */
+async function roundWithin(w, ms = 20_000) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`a round took more than ${ms} ms: the tick waits for the merge`)), ms);
+  });
+  try {
+    await Promise.race([w.round(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const merging = (w) => w.state.list('merges', (m) => m.life.state === 'merging');
+
+test('a long merge suite holds no tick: attempts are placed and finished while it runs, then it lands once', async (t) => {
+  const w = world();
+  t.after(w.cleanup);
+  // the second merge is held: the first one opened billing 1.2, which must run meanwhile
+  await w.until(() => w.state.list('merges', (m) => m.life.state === 'merged').length === 1);
+  w.holdSuite(true);
+  for (let i = 0; !merging(w).length; i += 1) {
+    if (i > 60) throw new Error('no merge started');
+    await roundWithin(w);
+  }
+  const [held] = merging(w);
+  for (let i = 0; i < 12; i += 1) await roundWithin(w);
+  assert.deepEqual(merging(w).map((m) => m.attempt), [held.attempt], 'the merge is still running, the only one of the project');
+  const during = w.state.list('attempts', (a) => a.orderedAt >= held.life.startedAt && ['done', 'reviewed'].includes(a.life.state));
+  assert.ok(during.some((a) => a.kind === 'work'), `work was placed and finished during the merge: ${during.map((a) => a.id).join(', ')}`);
+  assert.ok(during.some((a) => a.item !== held.item), 'on other items');
+  w.holdSuite(false);
+  await w.until(released(w, ITEMS), { each: () => approveAll(w) });
+  assertMergedOnce(w, ITEMS);
+  assertRanOnce(w);
+  assert.deepEqual(w.violations, []);
+});
+
+test('the coordinator dies in the middle of a merge job: the next one runs that merge again, and it lands once', async (t) => {
+  const w = world({ small: true });
+  t.after(w.cleanup);
+  w.holdSuite(true);
+  for (let i = 0; !merging(w).length; i += 1) {
+    if (i > 60) throw new Error('no merge started');
+    await roundWithin(w);
+  }
+  const [held] = merging(w);
+  const tip = w.integrationHead();
+  await w.restart({ crash: true });
+  assert.deepEqual(merging(w).map((m) => m.attempt), [held.attempt], 'the state still says merging');
+  assert.equal(w.integrationHead(), tip, 'the dead job pushed nothing');
+  await roundWithin(w);
+  assert.deepEqual(merging(w).map((m) => m.attempt), [held.attempt], 'the new coordinator runs the same merge');
+  w.holdSuite(false);
+  await finish(w);
+  assert.equal(w.state.get('merges', held.attempt).life.state, 'merged');
 });
 
 // ---------------------------------------------------------------- the commands, for real

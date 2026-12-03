@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { git } from '../adapters/lib/run.js';
 import { FLEET_FILE, HOSTS_FILE, OLD_FORMAT, readFleet } from '../hosts/config.js';
 import { readCapped, unreadable } from '../hosts/read.js';
+import { releaseElsewhere } from './core/report.js';
 import { WORK_FILE, describeFleet, describePlan, describeProblems, describeWork, formatProblem, readWork } from './core/index.js';
 
 export const CHECK_HELP = `runline work check: read ${WORK_FILE} and ${FLEET_FILE}, start nothing.
@@ -53,7 +54,9 @@ export async function readBoth(root) {
     if (found.missing) return { value: null, defaults: [], problems: [absent(file, more)], found: false };
     if (found.problem) return { value: null, defaults: [], problems: [found.problem], found: true };
     const { work: w, fleet: f, defaults, problems } = read(found.text);
-    return { value: w ?? f ?? null, defaults, problems: problems.map(formatProblem), found: true };
+    const elsewhere = f && releaseElsewhere(f);
+    if (elsewhere) problems.push({ file, line: found.text.split('\n').findIndex((line) => /^release\s*:/.test(line)) + 1, key: 'release', message: elsewhere });
+    return { value: (elsewhere ? null : w ?? f) ?? null, defaults, problems: problems.map(formatProblem), found: true };
   };
   return {
     work: one(work, WORK_FILE, readWork),

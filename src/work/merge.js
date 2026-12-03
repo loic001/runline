@@ -1,14 +1,21 @@
 // The merger of one project (part D, task 5.1), a worker of the coordinator process: in the
 // coordinator's clone, merge the next finished attempt into the integration branch, run the full
 // suite and a review agent, push only when both pass; on red, undo, push nothing, fail the
-// attempt with the output. A step after a crash finds a half merge by its state row and the
-// clone, and undoes it before anything else.
+// attempt with the output.
+//
+// `step(now)` never waits for a merge: the merge, its suite and its review run as one job, one at
+// a time per project, while the coordinator goes on placing and syncing. The job writes no state;
+// a later step applies its result, once. The phase is the `merging` row: a merger that finds one
+// with no job of its own (a crash) records it merged if the remote has it, or runs it again.
 
 import { exec } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { git as realGit } from './git.js';
 import { redact } from '../redact.js';
 import { SECRET_SHAPES } from './core/secret.js';
 import { nextMerge, refusals } from './core/merge-order.js';
+import { unionOfTicks } from './core/tick-merge.js';
 import { parseAttemptId } from './core/types.js';
 
 /** The subject of the merge commit of one attempt. The rebuild of a lost state reads it back. */
@@ -28,7 +35,8 @@ export function parseMergeSubject(subject) {
  * @property {string} folder     the coordinator's clone of the project
  * @property {typeof import('./git.js').git} [git]
  * @property {(spec: import('./core/types.js').AttemptSpec, cwd: string) => Promise<{ findings: string[] }>} review  runs a review agent here (part C's runner, used locally)
- * @property {(command: string, cwd: string) => Promise<{ code: number, output: string }>} [shell]  runs the full suite; default: `sh -c`
+ * @property {(command: string, cwd: string, env: Record<string, string> | undefined, signal: AbortSignal) => Promise<{ code: number, output: string }>} [shell]  runs the full suite; default: `sh -c`
+ * @property {Record<string, string>} [env]  the suite's environment; default: this process's
  * @property {typeof import('./core/attempts.js').nextRun} [nextRun]   part C; default: the real one
  * @property {typeof import('./core/attempts.js').specOf} [specOf]     part C; default: the real one
  * @property {() => Promise<{ work: any, items: import('./core/types.js').Item[], project: any }>} [read]  the project at this tick: its work file value, its open items, its snapshot; default: readProject then buildQueue (part A)
@@ -39,13 +47,23 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'runline', GIT_AUTHOR_EMAIL: 'runline@localh
 const OUTPUT_KEEP = 4000;
 const SUITE_LIMIT_MS = 30 * 60_000;
 const LIVE = new Set(['ordered', 'running']);
+const TASKS_FILE = /^openspec\/changes\/[^/]+\/tasks\.md$/;
 
 /** The last words of an output, with nothing of a secret in it. */
 const shortOutput = (text) => redact(String(text).slice(-OUTPUT_KEEP));
 
-function runShell(command, cwd) {
+/** The id of the merge review of one attempt: never an attempt's (`a<n>`), the same each time it is asked. */
+export const mergeReviewId = (attempt) => {
+  const { item, n } = parseAttemptId(attempt);
+  return `${item}/m${n}`;
+};
+
+/** Thrown inside a job the merger was told to give up: nothing more is done or written. */
+class Halted extends Error {}
+
+function runShell(command, cwd, env, signal) {
   return new Promise((resolve) => {
-    exec(command, { cwd, timeout: SUITE_LIMIT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, out, err) => {
+    exec(command, { cwd, env, signal, timeout: SUITE_LIMIT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, out, err) => {
       resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, output: `${out}${err}` });
     });
   });
@@ -71,13 +89,19 @@ function numberOf(pattern, file) {
 
 /**
  * @param {MergerDeps} deps
- * @returns {{ step: (now: number) => Promise<void> }}
+ * @returns {{ step: (now: number) => Promise<void>, idle: () => Promise<void>, halt: () => Promise<void> }}
  */
 export function createMerger(deps) {
-  const { state, project, folder, clock } = deps;
+  const { state, project, folder } = deps;
   const run = deps.git ?? realGit;
   const shell = deps.shell ?? runShell;
-  const g = (...args) => run(folder, args, { env: IDENTITY });
+  /** The merge under way in this process: `{ attempt, done, result, stop }`, or null. */
+  let job = null;
+  let halted = false;
+  const g = async (...args) => {
+    if (job?.stop.signal.aborted) throw new Halted();
+    return run(folder, args, { env: IDENTITY });
+  };
   const must = async (...args) => {
     const got = await g(...args);
     if (got.code !== 0) throw new Error(`git ${args[0]} failed: ${got.err.trim() || got.out.trim()}`);
@@ -106,17 +130,20 @@ export function createMerger(deps) {
     return found ? found[0] : null;
   }
 
-  /** A merge left `merging` by a crash: pushed or not, told by the remote. */
-  async function recover(row, integration, now) {
+  /**
+   * A merge left `merging` with no job here (the process that ran it died): recorded merged when
+   * the remote has it; otherwise run again from the start when its attempt may still merge.
+   */
+  async function recover(row, context, now) {
+    const { integration } = context;
     const attempt = state.get('attempts', row.attempt);
     const head = attempt?.life.state === 'done' ? attempt.life.head : null;
     const commit = head ? await mergeCommitOf(integration, head) : null;
-    if (commit) {
-      state.put('merges', { ...row, life: { state: 'merged', at: now, commit } });
-    } else {
-      state.remove('merges', row.attempt);
-    }
     await clean(integration);
+    if (commit) return state.put('merges', { ...row, life: { state: 'merged', at: now, commit } });
+    const item = context.items.find((one) => one.id === row.item);
+    if (!item || !head || !(await has(head))) return state.remove('merges', row.attempt);
+    return start({ item, attempt, head }, context);
   }
 
   const touchedBy = async (integration, head) => lines((await g('diff', '--name-only', `origin/${integration}...${head}`)).out);
@@ -180,82 +207,154 @@ export function createMerger(deps) {
     });
   }
 
+  /** The refusals of a candidate, or else its `merging` row and its job. */
   async function merge(candidate, context, now) {
     const { work, integration } = context;
     const { item, attempt, head } = candidate;
     const row = { project, item: item.id, attempt: attempt.id };
-    const fresh = attemptsOf(item.id);
     // a review reads the attempt's head and makes no branch: only a newer work or fix supersedes it
-    const live = attempt.life.state === 'done' && !fresh.some((other) => other.n > attempt.n && other.kind !== 'review');
+    const live = attempt.life.state === 'done' && !attemptsOf(item.id).some((other) => other.n > attempt.n && other.kind !== 'review');
     const found = refusals({
       attempt, live, changed: await touchedBy(integration, head), protect: work.guard?.protect ?? [],
       numbers: await numbersIn(work, integration, head, item), secrets: await secretsIn(integration, head),
       pushedTo: await pushedTo(attempt, integration, head), integration,
     });
     if (found.length) return refuse(attempt, row, now, found);
-
     state.put('merges', { ...row, life: { state: 'merging', startedAt: now } });
+    return start(candidate, context);
+  }
+
+  function start(candidate, context) {
+    const stop = new AbortController();
+    job = { attempt: candidate.attempt.id, stop, result: null, done: null };
+    const mine = job;
+    mine.done = mergeJob(candidate, context, stop.signal).then(
+      (result) => { mine.result = result; },
+      (error) => { mine.result = error instanceof Halted ? { kind: 'halted' } : { kind: 'lost', why: error.message }; },
+    );
+  }
+
+  /**
+   * The merge itself, in the clone: merge, full suite, review, push. Gives what happened and
+   * writes no state: `merged` with its commit, `red` with the output, `raced` when the remote
+   * moved during the suite (nothing is lost: the merge is tried again on the new head).
+   */
+  async function mergeJob({ item, attempt, head }, context, signal) {
+    const { work, integration } = context;
     await clean(integration);
-    const merged = await g('merge', '--no-ff', '--no-edit', '-m', mergeSubject(item.id, attempt.id), head);
-    if (merged.code !== 0) {
+    const subject = mergeSubject(item.id, attempt.id);
+    const merged = await g('-c', 'merge.conflictStyle=diff3', 'merge', '--no-ff', '--no-edit', '-m', subject, head);
+    if (merged.code !== 0 && !(await ticksOnly(subject))) {
       await clean(integration);
-      return fail(attempt, row, clock.now(), `the branch does not merge into ${integration}:\n${merged.out}${merged.err}`);
+      return { kind: 'red', output: `the branch does not merge into ${integration}:\n${merged.out}${merged.err}` };
     }
-    const suite = await shell(work.tests.full, folder);
+    const suite = await shell(work.tests.full, folder, deps.env, signal);
+    if (signal.aborted) throw new Halted();
     if (suite.code !== 0) {
       await clean(integration);
-      return fail(attempt, row, clock.now(), `the full suite failed (exit ${suite.code}):\n${suite.output}`);
+      return { kind: 'red', output: `the full suite failed (exit ${suite.code}):\n${suite.output}` };
     }
     let findings;
     try {
       const specOf = deps.specOf ?? (await import('./core/attempts.js')).specOf;
-      const spec = specOf({ item, run: { run: 'review', n: Math.max(0, ...fresh.map((a) => a.n)) + 1, from: head }, project: context.project, numbers: [], account: null });
-      ({ findings } = await deps.review(spec, folder));
+      const spec = specOf({ item, run: { run: 'review', n: attempt.n, from: head }, project: context.project, numbers: [], account: null });
+      ({ findings } = await deps.review({ ...spec, id: mergeReviewId(attempt.id) }, folder));
     } catch (error) {
       findings = [`the merge review could not run: ${error.message}`];
     }
+    if (signal.aborted) throw new Halted();
     if (findings.length) {
       await clean(integration);
-      return fail(attempt, row, clock.now(), `the merge review has findings:\n${findings.join('\n')}`);
+      return { kind: 'red', output: `the merge review has findings:\n${findings.join('\n')}` };
     }
     const commit = await must('rev-parse', 'HEAD');
     const pushed = await g('push', 'origin', `${commit}:refs/heads/${integration}`);
     if (pushed.code !== 0) {
-      // The remote moved while we tested: nothing is lost, the next step merges onto the new head.
       await clean(integration);
-      state.remove('merges', attempt.id);
-      return undefined;
+      return { kind: 'raced' };
     }
-    state.put('merges', { ...row, life: { state: 'merged', at: clock.now(), commit } });
-    return undefined;
+    return { kind: 'merged', commit };
+  }
+
+  /**
+   * A merge stopped by conflicts that are only ticks in tasks.md files: each is written as the
+   * union of its ticks and the merge is committed. Any other conflict: false, nothing resolved.
+   */
+  async function ticksOnly(subject) {
+    const conflicted = lines((await g('diff', '--name-only', '--diff-filter=U')).out);
+    if (!conflicted.length || !conflicted.every((file) => TASKS_FILE.test(file))) return false;
+    const resolved = [];
+    for (const file of conflicted) {
+      const text = unionOfTicks(await readFile(join(folder, file), 'utf8'));
+      if (text === null) return false;
+      resolved.push([file, text]);
+    }
+    for (const [file, text] of resolved) await writeFile(join(folder, file), text);
+    await must('add', '--', ...conflicted);
+    return (await g('commit', '-q', '--no-verify', '-m', subject)).code === 0;
+  }
+
+  /** A finished job's result, written once, when its row still says merging. */
+  function apply(done, now) {
+    const row = state.get('merges', done.attempt);
+    if (row?.life.state !== 'merging') return;
+    const { result } = done;
+    const attempt = state.get('attempts', done.attempt);
+    if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', at: now, commit: result.commit } });
+    else if (result.kind === 'red' && attempt) fail(attempt, row, now, result.output);
+    else if (result.kind === 'raced' || result.kind === 'red') state.remove('merges', done.attempt);
+    // halted or lost: the row stays merging, and the next step finds it as after a crash
+  }
+
+  async function step(now) {
+    if (halted) return;
+    if (job?.result) {
+      const done = job;
+      job = null;
+      apply(done, now);
+      if (done.result.kind === 'lost') throw new Error(`the merge of ${done.attempt} stopped, it runs again: ${done.result.why}`);
+      return; // the next merge starts at the next step, on the branch as the remote has it then
+    }
+    if (job) return; // one merge at a time: the one under way goes on
+    const context = await (deps.read ?? (() => defaultRead(folder)))();
+    const integration = context.work.integration;
+    const fetched = await g('fetch', '--prune', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*');
+    if (fetched.code !== 0) return;
+    const full = { work: context.work, integration, project: context.project, items: context.items };
+    const left = mergeRows().find((m) => m.life.state === 'merging');
+    if (left) return recover(left, full, now);
+
+    const nextRun = deps.nextRun ?? (await import('./core/attempts.js')).nextRun;
+    const attempts = state.list('attempts');
+    const rows = mergeRows();
+    const had = new Set(rows.map((m) => m.attempt));
+    const ready = [];
+    for (const item of context.items) {
+      const mine = attempts.filter((a) => a.item === item.id);
+      const verdict = nextRun({ attempts: mine, control: state.get('controls', item.id), allowed: context.work.agents.attempts });
+      const attempt = verdict.kind === 'merge' ? mine.find((a) => a.id === verdict.attempt) : null;
+      if (!attempt || had.has(attempt.id) || attempt.life.state !== 'done') continue;
+      const head = attempt.life.head;
+      if (!(await has(head))) continue; // not on the remote yet: next step
+      ready.push({ item, attempt, head, touched: await touchedBy(integration, head) });
+    }
+    const running = context.items.filter((item) => attempts.some((a) => a.item === item.id && LIVE.has(a.life.state)));
+    const next = nextMerge({ project, merges: rows, ready, running });
+    if (!next) return undefined;
+    return merge({ ...ready.find((r) => r.attempt.id === next.attempt) }, full, now);
   }
 
   return {
-    async step(now) {
-      const context = await (deps.read ?? (() => defaultRead(folder)))();
-      const integration = context.work.integration;
-      const fetched = await g('fetch', '--prune', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*');
-      if (fetched.code !== 0) return;
-      for (const row of mergeRows().filter((m) => m.life.state === 'merging')) await recover(row, integration, now);
-
-      const nextRun = deps.nextRun ?? (await import('./core/attempts.js')).nextRun;
-      const attempts = state.list('attempts');
-      const rows = mergeRows();
-      const had = new Set(rows.map((m) => m.attempt));
-      const ready = [];
-      for (const item of context.items) {
-        const mine = attempts.filter((a) => a.item === item.id);
-        const verdict = nextRun({ attempts: mine, control: state.get('controls', item.id), allowed: context.work.agents.attempts });
-        const attempt = verdict.kind === 'merge' ? mine.find((a) => a.id === verdict.attempt) : null;
-        if (!attempt || had.has(attempt.id) || attempt.life.state !== 'done') continue;
-        const head = attempt.life.head;
-        if (!(await has(head))) continue; // not on the remote yet: next step
-        ready.push({ item, attempt, head, touched: await touchedBy(integration, head) });
-      }
-      const running = context.items.filter((item) => attempts.some((a) => a.item === item.id && LIVE.has(a.life.state)));
-      const next = nextMerge({ project, merges: rows, ready, running });
-      if (!next) return;
-      await merge({ ...ready.find((r) => r.attempt.id === next.attempt) }, { work: context.work, integration, project: context.project }, now);
+    step,
+    /** Resolves when the merge under way, if any, has ended (its result is applied by the next step). */
+    idle: async () => {
+      await job?.done;
+    },
+    /** Gives up the merge under way, as a process that dies would: it pushes and writes nothing more. A later merger runs it again. */
+    halt: async () => {
+      halted = true;
+      job?.stop.abort();
+      await job?.done;
     },
   };
 }

@@ -15,6 +15,7 @@ import { fakeRunner } from './fakes/runner.js';
 import { ORDERS } from './fakes/messages.js';
 import { takeLock } from '../../src/work/lock.js';
 import { LEASE_MS } from '../../src/work/core/types.js';
+import { highestPresent, numberedName, reserve } from '../../src/work/core/numbers.js';
 
 const slots = (by) => ({ ...FLEET, machines: FLEET.machines.map((m) => ({ ...m, slots: by[m.name] ?? 0 })) });
 const TWO_CHANGES = () => {
@@ -218,6 +219,48 @@ test('a deleted state gets back the merges of the integration branch, so the rel
   assert.ok(row.life.at < fleet.clock.now(), 'merged before the rebuild, on the coordinator\'s clock');
 });
 
+test('a deleted state holds again the numbers the adopted attempt\'s branch adds, and a new item gets the next one', async () => {
+  const repo = fakeRepo({ files: { 'db/migrations/0001_init.sql': '-- init\n' } });
+  repo.write({ 'db/migrations/0002_accounts.sql': '-- accounts\n' });
+  const a1 = repo.commit('1.1', 'run/billing/1.1/a1');
+  repo.git('push', '-q', 'origin', 'run/billing/1.1/a1');
+  repo.git('checkout', '-q', repo.integration);
+  repo.git('fetch', '-q', 'origin');
+  const numbered = { migrations: { folder: 'db/migrations', name: 'NNNN_*.sql' } };
+  const project = () => {
+    const snapshot = snapshotOf({ folder: repo.folder, remote: repo.remote, head: repo.head(`origin/${repo.integration}`) });
+    return { ...snapshot, numberedFiles: { migrations: ['0001_init.sql'] }, work: { ...snapshot.work, numbered } };
+  };
+  const item = (task, rank) => ({ id: `atlas/billing/${task}`, project: 'atlas', change: 'billing', task, group: task[0], title: task, folders: [], numbered: ['migrations'], rank, wait: null });
+  const buildQueue = () => ({ project: 'atlas', items: [item('1.1', 0), item('2.1', 1)], persons: [], refused: [] });
+  const fleet = fleetOf({ fleet: slots({ beta: 2 }), project, branches: null, parts: { buildQueue, reserve, highestPresent, numberedName } });
+  const beta = fleet.machines.beta.runner;
+  beta.started.add('atlas/billing/1.1/a1');
+  beta.finish('atlas/billing/1.1/a1', { state: 'running', startedAt: 3, head: a1 });
+  await fleet.round();
+  assert.deepEqual(fleet.state.list('reservations').map((r) => [r.item, r.number, r.state]), [['atlas/billing/1.1', 2, 'held'], ['atlas/billing/2.1', 3, 'held']]);
+  const numbersOf = (id) => ordersOf(fleet.state, 'beta').run.find((s) => s.id === id).numbers.map((n) => n.number);
+  assert.deepEqual([numbersOf('atlas/billing/1.1/a1'), numbersOf('atlas/billing/2.1/a1')], [[2], [3]]);
+});
+
+test('a deleted state gets back a run per stage, from its branch, checked again and not deployed again', async () => {
+  const repo = fakeRepo();
+  const first = repo.head();
+  repo.write({ 'b.txt': 'b\n' });
+  const second = repo.commit('second', repo.integration);
+  repo.git('push', '-q', 'origin', `${second}:refs/heads/env/development`, `${first}:refs/heads/env/production`, repo.integration);
+  repo.git('fetch', '-q', 'origin');
+  const stages = ['development', 'staging', 'production'].map((name) => ({ name, from: name === 'development' ? 'merges' : null, deploy: { kind: 'branch' }, check: 'true', approve: [], rollback: null, soakMs: 0 }));
+  const project = () => {
+    const snapshot = snapshotOf({ folder: repo.folder, remote: repo.remote, head: second });
+    return { ...snapshot, work: { ...snapshot.work, release: { stages } } };
+  };
+  const fleet = fleetOf({ fleet: slots({}), project, branches: null });
+  await fleet.round();
+  assert.deepEqual(fleet.state.list('stageRuns').map((r) => [r.id, r.commit, r.life.state]), [['atlas/development/1', second, 'checking'], ['atlas/production/1', first, 'checking']]);
+  assert.ok(fleet.state.list('events', (e) => e.stage === 'production' && e.state === 'checking').length === 1, 'the record says where the run came from');
+});
+
 test('a second coordinator exits naming the holder of the lock, and changes nothing', async () => {
   const root = mkdtempSync(join(tmpdir(), 'runline-second-'));
   mkdirSync(join(root, '.runline'));
@@ -229,6 +272,19 @@ test('a second coordinator exits naming the holder of the lock, and changes noth
   assert.match(said.join(''), new RegExp(`another coordinator holds the lock: alpha, pid ${process.ppid}, since 2026-01-05T09:00:00.000Z`));
   assert.equal(existsSync(join(root, STATE_FILE)), false);
   held.release();
+  rmSync(root, { recursive: true });
+});
+
+test('a fleet whose release machine is not the coordinator is refused at start, with what to change, and nothing is written', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'runline-release-'));
+  mkdirSync(join(root, '.runline'));
+  writeFileSync(join(root, '.runline/fleet.yaml'), 'version: 1\ncoordinator: alpha\nrelease: beta\naccounts:\n  main: subscription\nmachines:\n  alpha:\n    local: true\n    account: main\n    slots: 2\n  beta:\n    ssh: dev@10.0.0.12\n    root: /srv/work\n');
+  const said = [];
+  const code = await runCoordinator(['--root', root], { print: (t) => said.push(t), complain: (t) => said.push(t), cwd: root, hostname: 'alpha' });
+  assert.equal(code, 1);
+  assert.match(said.join(''), /release: is beta, not the coordinator alpha: the deploy and check commands run in the coordinator's process, and no other machine runs them yet\. Remove release, or name alpha/);
+  assert.equal(existsSync(join(root, STATE_FILE)), false);
+  assert.equal(existsSync(join(root, LOCK_FILE)), false);
   rmSync(root, { recursive: true });
 });
 

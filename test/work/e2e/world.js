@@ -77,6 +77,8 @@ const FILES = {
   'test.sh': [
     '# the suite of atlas: one folder (passed as $1), or the whole of it',
     'if [ -n "$1" ]; then echo "suite of $1: ok"; exit 0; fi',
+    '# a long suite, while the test holds it',
+    'while [ -n "$FAULTS" ] && [ -e "$FAULTS/suite-hold" ]; do sleep 0.05; done',
     "if find . -name POISON -not -path './.git/*' | grep -q .; then echo 'suite: POISON is refused'; exit 1; fi",
     "if [ -n \"$(ls db/migrations | cut -c1-4 | sort | uniq -d)\" ]; then echo 'suite: two migrations share a number'; exit 1; fi",
     "echo 'suite: ok'",
@@ -161,11 +163,12 @@ export function world({ small = false, plan = {}, faults = [] } = {}) {
   }
 
   const hanging = (id) => existsSync(join(dirs.agent, `${id.replaceAll('/', '_')}.hang`));
-  /** Waits, on real time, until every attempt started has ended or is hanging, and the stage commands too. */
+  const suiteHeld = () => existsSync(join(dirs.faults, 'suite-hold'));
+  /** Waits, on real time, until every attempt started has ended or is hanging, and the stage commands and merges too (not a held merge). */
   async function settle(names) {
     const end = Date.now() + 60_000;
     for (;;) {
-      await current.coordinator.idle();
+      await current.coordinator.idle({ merges: !suiteHeld() });
       const busy = names.flatMap((n) => machines[n].runner.running()).filter((id) => !hanging(id));
       if (!busy.length) break;
       if (Date.now() > end) throw new Error(`attempts never ended: ${busy.join(', ')}`);
@@ -195,8 +198,10 @@ export function world({ small = false, plan = {}, faults = [] } = {}) {
     }
   }
 
-  async function restart({ deleteState = false } = {}) {
-    await current.coordinator.idle();
+  async function restart({ deleteState = false, crash = false } = {}) {
+    // a crash: the process is gone, its merge job with it; a stop: the jobs end first
+    if (crash) await current.coordinator.halt();
+    else await current.coordinator.idle();
     try {
       current.state.close();
     } catch {}
@@ -254,6 +259,7 @@ export function world({ small = false, plan = {}, faults = [] } = {}) {
 
   /** Stops every hanging agent and every machine's attempts, so the test process can end. */
   function cleanup() {
+    rmSync(join(dirs.faults, 'suite-hold'), { force: true });
     for (const { runner } of Object.values(machines)) for (const id of runner.running()) runner.stop(id, 'drain');
     for (const name of readdirSync(dirs.agent)) {
       if (!name.endsWith('.hang')) continue;
@@ -285,6 +291,11 @@ export function world({ small = false, plan = {}, faults = [] } = {}) {
       current = startCoordinator();
     },
     kills: () => kills,
+    /** The full suite of a merge waits while held: a suite that takes as long as the test wants. */
+    holdSuite(on) {
+      if (on) writeFileSync(join(dirs.faults, 'suite-hold'), '');
+      else rmSync(join(dirs.faults, 'suite-hold'), { force: true });
+    },
     round, until, ctl, settle, remote, integrationHead, tasksOn, mergesOnBranch, deploys, runsOf, hanging, cleanup,
   };
 }

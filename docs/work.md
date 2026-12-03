@@ -178,7 +178,7 @@ machines:
 | --- | --- | --- |
 | `version` | `1`, and it comes first | refused |
 | `coordinator` | the name of the machine that holds the queue, one of `machines`; it may have no slots | no work is placed; the machines are shown |
-| `release` | the machine that runs the deploy and check commands of the stages, one of `machines` | the coordinator |
+| `release` | the machine that runs the deploy and check commands of the stages. Only the coordinator can be it today: the stages run in the coordinator's process, and `runline work check` and `runline work coordinator` refuse a fleet that names another machine | the coordinator |
 | `accounts` | by label, `subscription` or `api-key`; or `kind` with `monthlyCap`, what an api-key may spend in a month. A label, never a login | no machine can be given work |
 | `machines` | by name (a to z, digits, single dashes, 16 at most), 1 to 32 of them | refused |
 
@@ -391,13 +391,15 @@ One machine of the fleet is the coordinator. It holds the queue, the leases and 
 runline work coordinator --project /srv/atlas
 ```
 
-Each machine with slots runs `runline work machine` in the folder of its own `fleet.yaml`. Under its `root`, it keeps one clone per project, `<root>/<project>`, and one folder per attempt, `<root>/.runline/attempts/`. Every few seconds it sends one line to the coordinator over ssh and reads one line back: what to run, what to stop. It listens on no port.
+Each machine with slots runs `runline work machine` in the folder of its own `fleet.yaml`. Under its `root`, it keeps one clone per project, `<root>/<project>`, and one folder per attempt, `<root>/.runline/attempts/`. Every few seconds it sends one line to the coordinator over ssh and reads one line back: what to run, what to stop. It listens on no port. Each agent runs in a process group of its own, whose id is written in the attempt's folder before the agent starts; if the machine's process dies, the next start of `runline work machine` stops that group, the agent and everything it started, and reports the attempt lost.
 
 The machine's key on the coordinator forces the command and names the machine, so the key cannot speak for another machine nor run anything else:
 
 ```text
 command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... beta
 ```
+
+The coordinator merges one finished item at a time per project into the integration branch, runs the full suite and a review agent on the merge, and pushes only when both pass. A merge runs beside the coordinator's loop: while a long suite runs, machines are still synced and given work. Two items of one change often tick adjacent lines of the same `tasks.md`, which git calls a conflict; a conflict that is only ticks in `tasks.md` files is merged as the union of the ticks. Any other conflict fails the attempt, and the item is tried again from the new head.
 
 A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts.
 
@@ -418,4 +420,4 @@ numbers: migrations 0015 (0015_*.sql)
 
 ## Not built yet
 
-`runline work report` says so and ends with 1. `status.json` is not written, so the page does not show the work yet. A release machine other than the coordinator is read and runs nothing: the stages run in the coordinator process. `guard.blockHosts` is read and not enforced yet: an agent can reach those hosts.
+`runline work report` says so and ends with 1. `status.json` is not written, so the page does not show the work yet. `guard.blockHosts` is read and not enforced yet: an agent can reach those hosts.
