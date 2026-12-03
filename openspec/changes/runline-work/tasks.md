@@ -18,7 +18,7 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 
 ## 2. Queue
 
-- [ ] 2.1 Build items from the listed changes' `tasks.md` on the integration branch, test first with a fixture store, and verify one item per open task and none for ticked, archived or unlisted ones
+- [x] 2.1 Build items from the listed changes' `tasks.md` on the integration branch, test first with a fixture store, and verify one item per open task and none for ticked, archived or unlisted ones
 - [ ] 2.2 Leave out tasks that wait for a person (heading "(a person)", a person of `people` who acts, a project block), reusing the estimate's reader where it fits, test first, and verify each case is listed apart with its reason and comes back once answered
 - [ ] 2.3 Order items (task before, independent groups, cross-change deps), test first, and verify 2.3 waits for 2.2, two independent groups run together, and B 4.2 waits for A 2.4
 - [ ] 2.4 Apply folder ownership, test first, and verify two items owning `packages/db` never run together and a change with an unowned group is refused with the group named

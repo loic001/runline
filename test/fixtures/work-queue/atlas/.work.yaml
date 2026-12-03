@@ -1,0 +1,9 @@
+version: 1
+project: atlas
+integration: integ/main
+run:
+  - billing
+  - search
+  - reports
+tests:
+  full: npm test
