@@ -1,7 +1,33 @@
 // What one attempt is told and what it proved (part C, tasks 4.2 to 4.5). Pure.
 
+import { attemptBranch, attemptId } from './types.js';
+
 /** @typedef {import('./types.js').Attempt} Attempt */
 /** @typedef {import('./types.js').AttemptSpec} AttemptSpec */
+
+const TICK = (task) => `- [x] ${task}`;
+
+/** Whether a tasks.md ticks the task. */
+export const isTicked = (tasksMd, task) => new RegExp(`^\\s*- \\[x\\] ${task.replaceAll('.', '\\.')}(?:\\s|$)`, 'm').test(tasksMd ?? '');
+
+const globRe = (pattern) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\0').replace(/\*/g, '[^/]*').replaceAll('\0', '.*')}$`);
+
+/** The changed files that `protect` covers: a folder ending in /, a file, or a glob. */
+export function protectedFiles(files, protect) {
+  const covers = protect.map((p) => (p.endsWith('/') ? (f) => f.startsWith(p) : p.includes('*') ? (f) => globRe(p).test(f) : (f) => f === p || f.startsWith(`${p}/`)));
+  return files.filter((f) => covers.some((c) => c(f)));
+}
+
+/** The test commands of the owned folders, or the full suite when none of them has one. */
+export function ownedTests(spec) {
+  const owned = Object.entries(spec.tests.folders)
+    .filter(([folder]) => spec.folders.some((mine) => mine === folder || mine.startsWith(`${folder}/`)))
+    .map(([, command]) => command);
+  return owned.length ? [...new Set(owned)] : [spec.tests.full];
+}
+
+const numberWord = ({ resource, number, name }) => `${resource} ${name.match(/^\D*(\d+)/)?.[1] ?? number} (${name})`;
+const list = (lines) => lines.map((line) => `- ${line}`).join('\n');
 
 /**
  * The instructions file. It begins with these lines, which a scripted agent may read:
@@ -12,12 +38,69 @@
  *   folders: packages/db, apps/api/src/billing
  *   numbers: migrations 0015 (0015_*.sql)
  * then a blank line, the task, what counts as done, and the project's rules word for word. 4.2.
- * @param {AttemptSpec} spec
+ * @param {AttemptSpec & { base?: string | null, findings?: string[] }} spec
  * @returns {string}
  */
 export function instructions(spec) {
-  throw new Error('not built: 4.2');
+  const tasks = `openspec/changes/${spec.change}/tasks.md`;
+  const head = [
+    `project: ${spec.project}`, `change: ${spec.change}`, `task: ${spec.task}`, `kind: ${spec.kind}`,
+    `folders: ${spec.folders.join(', ')}`, `numbers: ${spec.numbers.map(numberWord).join(', ')}`,
+  ];
+  const task = `${spec.task} ${spec.title}`;
+  const body = spec.kind === 'review' ? reviewBody(spec, task, tasks) : workBody(spec, task, tasks);
+  const rules = spec.rules ? `The rules of the project, word for word:\n\n${spec.rules}` : 'The project gives no rules of its own.\n';
+  return `${head.join('\n')}\n\n${body}\n${rules}`;
 }
+
+function workBody(spec, task, tasks) {
+  const lines = [
+    `You are one fresh agent on one task of the project ${spec.project}. Work on this task only:`,
+    '',
+    `  ${task}    (change ${spec.change}, ${tasks})`,
+    '',
+    `Read the change's proposal, design and specs under openspec/changes/${spec.change}/ first.`,
+  ];
+  if (spec.kind === 'fix') lines.push('', `A review of commit ${spec.from} found these. Fix each one, keep the task ticked, and commit:`, list(spec.findings ?? []));
+  lines.push(
+    '',
+    'Done means all of these, checked by the runner after you end, not by your word:',
+    list([
+      `your work committed on the branch checked out here (${spec.branch});`,
+      `in that work, the line of task ${spec.task} in ${tasks} ticked: "${TICK(spec.task)} ...";`,
+      `the tests pass: ${ownedTests(spec).map((c) => `\`${c}\``).join(', ')};`,
+      `no protected file changed${spec.protect.length ? `: ${spec.protect.join(', ')}` : ''}.`,
+    ]),
+    '',
+    spec.folders.length ? `Touch only the folders this task owns: ${spec.folders.join(', ')}.` : 'This task owns no folder: keep to what the task names.',
+  );
+  if (spec.numbers.length) lines.push(`Use only the numbers reserved for you: ${spec.numbers.map(numberWord).join(', ')}.`);
+  lines.push(
+    'Your input is closed and nobody will answer a question: decide by the specs and say what you chose in the commit message.',
+    'Do not push and do not deploy: the runner pushes your branch.',
+  );
+  return `${lines.join('\n')}\n`;
+}
+
+function reviewBody(spec, task, tasks) {
+  const diff = spec.base ? `git diff ${spec.base} HEAD` : 'git show HEAD';
+  return `${[
+    `You are a fresh reviewer for one task of the project ${spec.project}:`,
+    '',
+    `  ${task}    (change ${spec.change}, ${tasks})`,
+    '',
+    `Read the work with \`${diff}\` and judge it against the task and the specs under openspec/changes/${spec.change}/.`,
+    'Look for what the task asks and the work does not do, a task ticked without its work, a test that proves nothing, and a broken rule of the project.',
+    'Change nothing and commit nothing.',
+    '',
+    'End your answer with one line per finding, each beginning "finding: ", or with the one line "review: clean".',
+  ].join('\n')}\n`;
+}
+
+const removed = (patterns) => {
+  const tests = patterns.map((p) => (p.endsWith('*') ? (name) => name.startsWith(p.slice(0, -1)) : (name) => name === p));
+  return (name) => tests.some((t) => t(name));
+};
 
 /**
  * A copy of the environment without the names removeEnv lists (`PAYMENT_*` takes all that begin
@@ -28,7 +111,8 @@ export function instructions(spec) {
  * @returns {Record<string, string>}
  */
 export function attemptEnv(env, removeEnv, attempt) {
-  throw new Error('not built: 4.2');
+  const gone = removed(removeEnv);
+  return { ...Object.fromEntries(Object.entries(env).filter(([name]) => !gone(name) && name !== 'RUNLINE_ATTEMPT')), RUNLINE_ATTEMPT: attempt };
 }
 
 /**
@@ -37,7 +121,18 @@ export function attemptEnv(env, removeEnv, attempt) {
  * @returns {{ state: 'done', head: string } | { state: 'failed', reason: import('./types.js').FailReason }}
  */
 export function verdict(facts) {
-  throw new Error('not built: 4.3');
+  const proofs = [
+    [!facts.timedOut, { kind: 'time-limit' }],
+    [facts.exitCode === 0, { kind: 'exit', code: facts.exitCode ?? -1 }],
+    [facts.newCommit, { kind: 'no-commit' }],
+    [facts.ticked, { kind: 'not-ticked' }],
+    [facts.testsRan, { kind: 'tests-not-run' }],
+    [facts.testsGreen, { kind: 'tests-red', output: facts.testsOutput }],
+    [facts.checksGreen, { kind: 'checks-red', output: facts.checksOutput }],
+    [facts.pushed && Boolean(facts.head), { kind: 'checks-red', output: 'the branch could not be pushed' }],
+  ];
+  const broken = proofs.find(([held]) => !held);
+  return broken ? { state: 'failed', reason: broken[1] } : { state: 'done', head: facts.head };
 }
 
 /**
@@ -52,16 +147,119 @@ export function verdict(facts) {
  *   | { kind: 'stopped', reason: string }}
  *   from null: the item's start commit, the integration head
  */
-export function nextRun(input) {
-  throw new Error('not built: 4.4');
+export function nextRun({ attempts, control, allowed }) {
+  const sorted = attempts.toSorted((a, b) => a.n - b.n);
+  const n = (sorted.at(-1)?.n ?? 0) + 1;
+  if (control?.kind === 'hold') return { kind: 'wait' };
+  if (control?.kind === 'stop') return { kind: 'stopped', reason: `stopped by ${control.by}: ${control.reason}` };
+  if (sorted.some((a) => a.life.state === 'ordered' || a.life.state === 'running')) return { kind: 'wait' };
+
+  // Fold the attempts in order into what the item wants next. A review of another head than the
+  // one wanted is stale and changes nothing.
+  const since = control?.kind === 'clear' ? control.afterAttempt : 0;
+  let failures = 0;
+  let last = null;
+  let want = { run: 'work', from: null, base: null };
+  const fail = (attempt, reason) => {
+    if (attempt.n > since) {
+      failures += 1;
+      last = reason;
+    }
+  };
+  for (const a of sorted) {
+    const { life } = a;
+    if (a.kind === 'review') {
+      if (want.run !== 'review' || a.from !== want.from) continue;
+      if (life.state === 'failed') fail(a, life.reason);
+      if (life.state !== 'reviewed') continue;
+      if (!life.findings.length) want = { merge: want.of };
+      else if (want.round === 1) want = { run: 'fix', from: want.from, base: want.base, findings: [...life.findings] };
+      else {
+        fail(a, { kind: 'findings-after-fix', findings: life.findings });
+        want = { run: 'work', from: null, base: null };
+      }
+    } else if (life.state === 'done') {
+      want = { run: 'review', from: life.head, base: a.kind === 'work' ? want.base ?? a.from : want.base, round: a.kind === 'fix' ? 2 : 1, of: a.id };
+    } else if (life.state === 'failed') {
+      fail(a, life.reason);
+      want = { run: 'work', from: null, base: null };
+    } else if (life.state === 'requeued' && a.kind === 'work') {
+      // A lost work resumes from its last pushed commit when the coordinator kept it.
+      want = { run: 'work', from: life.head ?? want.from, base: want.base ?? a.from };
+    }
+  }
+  if (failures >= allowed) return { kind: 'stopped', reason: `${failures} failure${failures === 1 ? '' : 's'}, the last: ${failWords(last)}` };
+  if (want.merge) return { kind: 'merge', attempt: want.merge };
+  if (want.run === 'work') return { kind: 'run', run: 'work', n, from: want.from };
+  if (want.run === 'review') return { kind: 'run', run: 'review', n, from: want.from, base: want.base };
+  return { kind: 'run', run: 'fix', n, from: want.from, base: want.base, findings: want.findings };
+}
+
+/** A failure's reason in words, for the status and the stopped item. */
+export function failWords(reason) {
+  switch (reason?.kind) {
+    case 'time-limit': return 'time limit';
+    case 'exit': return `the agent ended with code ${reason.code}`;
+    case 'no-commit': return 'no commit';
+    case 'not-ticked': return 'a commit without the task ticked';
+    case 'tests-not-run': return 'the tests did not run';
+    case 'tests-red': return 'the tests were red';
+    case 'checks-red': return `the checks were red: ${reason.output}`;
+    case 'findings-after-fix': return `findings after the fix: ${reason.findings.join('; ')}`;
+    case 'red-merge': return 'red after the merge';
+    default: return 'unknown';
+  }
+}
+
+const NO_VERDICT = 'the review ended without a verdict: no "finding: " line and no "review: clean" line';
+
+/**
+ * What a review said, from the lines of its output: the `result` text of a stream-json agent, or
+ * the plain lines of another. Each "finding: " line is a finding; "review: clean" alone is none;
+ * neither is a finding of its own, so a silent review never passes. 4.4.
+ * @param {string[]} lines
+ * @returns {string[]}
+ */
+export function findingsOf(lines) {
+  const said = [];
+  for (const line of lines) {
+    let value;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      value = undefined;
+    }
+    if (value && typeof value === 'object') {
+      if (value.type === 'result' && typeof value.result === 'string') said.push(...value.result.split('\n'));
+    } else said.push(line);
+  }
+  const findings = said.map((line) => line.match(/^\s*finding:\s*(.*?)\s*$/i)?.[1]).filter(Boolean);
+  if (findings.length) return findings;
+  return said.some((line) => /^\s*review:\s*clean\s*$/i.test(line)) ? [] : [NO_VERDICT];
 }
 
 /**
  * The spec the coordinator orders, from an item, the run nextRun asked for, the project and the
- * numbers reserved for the item. 4.2.
- * @param {{ item: import('./types.js').Item, run: { run: import('./types.js').AttemptKind, n: number, from: string }, project: import('../project.js').ProjectSnapshot, numbers: AttemptSpec['numbers'], account: string | null }} input
- * @returns {AttemptSpec}
+ * numbers reserved for the item. `run.from` null: the integration head. `base` and `findings`
+ * go beyond AttemptSpec: what a review compares against and what a fix must fix (asked of the
+ * integrator in docs/work-build/c.md). 4.2.
+ * @param {{ item: import('./types.js').Item, run: { run: import('./types.js').AttemptKind, n: number, from: string | null, base?: string | null, findings?: string[] }, project: import('../project.js').ProjectSnapshot, numbers: AttemptSpec['numbers'], account: string | null }} input
+ * @returns {AttemptSpec & { base: string | null, findings: string[] }}
  */
-export function specOf(input) {
-  throw new Error('not built: 4.2');
+export function specOf({ item, run, project, numbers, account }) {
+  const { work } = project;
+  const id = attemptId(item.id, run.n);
+  return {
+    id, kind: run.run, project: item.project, repo: project.remote, change: item.change, task: item.task, title: item.title,
+    branch: run.run === 'review' ? null : attemptBranch(id),
+    from: run.from ?? project.integrationHead,
+    folders: [...item.folders], numbers: numbers.map((n) => ({ ...n })),
+    rules: project.rules ?? '',
+    tests: { full: work.tests.full, folders: { ...work.tests.folders } },
+    command: work.agents.command ?? null,
+    timeLimitMs: work.agents.timeLimit.minutes * 60_000,
+    removeEnv: [...work.guard.removeEnv], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
+    account,
+    base: run.base ?? null, findings: [...(run.findings ?? [])],
+  };
 }

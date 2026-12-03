@@ -1,0 +1,287 @@
+// The attempt runner on a machine (part C, src/work/attempt.js), with the scripted agent on a real
+// repository. The contract (test/work/contracts/runner.test.js) holds the seam; these hold the rest.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { agentArgs, createRunner } from '../../src/work/attempt.js';
+import { clock } from '../../src/work/clock.js';
+import { ORDERS } from './fakes/messages.js';
+import { fakeRepo, tasksMd } from './fakes/repo.js';
+
+const AGENT = join(import.meta.dirname, 'fakes/agent.mjs');
+const temp = (name) => mkdtempSync(join(tmpdir(), `runline-${name}-`));
+
+/** A runner on a fresh machine folder whose scripted agent does `plan`. */
+const runnerFor = (plan, more = {}) => {
+  const folder = more.folder ?? temp('machine');
+  return { folder, runner: createRunner({ clock, folder, env: { PATH: process.env.PATH, FAKE_AGENT: JSON.stringify(plan), ...more.env } }) };
+};
+
+/** A spec on a fresh repository whose change billing has 2.2 open. */
+function specOn(repo, more = {}) {
+  repo.write({ 'openspec/changes/billing/tasks.md': tasksMd([['2. Store', ['2.1 Make the table', true], ['2.2 Fill the table', false]]]) });
+  const from = repo.commit('billing: tasks', repo.integration);
+  repo.git('push', '-q', 'origin', repo.integration);
+  return { ...ORDERS.run[0], repo: repo.remote, from, command: `node ${AGENT}`, tests: { full: 'true', folders: {} }, timeLimitMs: 60_000, base: null, findings: [], ...more };
+}
+
+const ended = async (runner, id, ms = 30_000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const got = runner.report().find((r) => r.id === id);
+    if (got && got.state !== 'running' && !runner.running().includes(id)) return got;
+    if (Date.now() > end) throw new Error(`${id} never ended: ${JSON.stringify(got)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+
+const logOf = (runner, id) => runner.logs().filter((c) => c.attempt === id).map((c) => c.text).join('');
+
+test('the agent command: the real agent by default, a project command split on spaces with its placeholders', () => {
+  const file = '/m/.runline/attempts/x/instructions.md';
+  assert.deepEqual(agentArgs(null, { file, text: 'do 2.2' }), ['claude', '-p', 'do 2.2', '--output-format', 'stream-json', '--verbose']);
+  assert.deepEqual(agentArgs('node agent.mjs --task {file}', { file, text: 't' }), ['node', 'agent.mjs', '--task', file]);
+  assert.deepEqual(agentArgs('  my-agent   --prompt={text} ', { file, text: 'a {file} b' }), ['my-agent', '--prompt=a {file} b']);
+  assert.deepEqual(agentArgs('node agent.mjs', { file, text: 't' }), ['node', 'agent.mjs', file]);
+});
+
+test('the agent works in its own checkout of the commit, and its instructions file stays out of the commit', async () => {
+  const seen = join(temp('seen'), 'seen.json');
+  const { runner, folder } = runnerFor({ report: seen, commit: true, tick: true });
+  const repo = fakeRepo();
+  const spec = specOn(repo);
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.equal(got.state, 'done', JSON.stringify(got));
+  const { env, args } = JSON.parse(readFileSync(seen, 'utf8'));
+  assert.ok(env.RUNLINE_INSTRUCTIONS.startsWith(folder));
+  assert.equal(args.at(-1), env.RUNLINE_INSTRUCTIONS);
+  assert.match(readFileSync(env.RUNLINE_INSTRUCTIONS, 'utf8'), /^project: atlas\nchange: billing\ntask: 2\.2\n/);
+  repo.git('fetch', '-q', 'origin');
+  const files = repo.git('diff', '--name-only', spec.from, `origin/${spec.branch}`).split('\n');
+  assert.deepEqual(files.sort(), ['openspec/changes/billing/tasks.md', 'packages/db/task-2.2.txt']);
+  assert.equal(repo.git('rev-parse', `origin/${spec.branch}^`), spec.from);
+});
+
+test('what the agent prints is the log, each line redacted before it leaves the machine', async () => {
+  const secret = 'sk-live-' + 'a1B2c3D4e5F6g7H8i9J0k1L2';
+  const { runner } = runnerFor({ stream: ['started', `the key is ${secret}`, { type: 'result', result: 'ok' }], commit: true, tick: true });
+  const spec = specOn(fakeRepo());
+  runner.start(spec);
+  await ended(runner, spec.id);
+  const log = logOf(runner, spec.id);
+  assert.match(log, /^started\n/);
+  assert.match(log, /\[hidden\]/);
+  assert.ok(!log.includes(secret));
+  assert.ok(runner.logs().every((c) => c.text.length <= 64 * 1024));
+});
+
+test('acked logs, usage and results are forgotten; a log is resent from where the ack stopped', async () => {
+  const { runner } = runnerFor({ stream: ['one', 'two'], commit: true, tick: true });
+  const spec = specOn(fakeRepo());
+  runner.start(spec);
+  await ended(runner, spec.id);
+  const whole = logOf(runner, spec.id);
+  runner.forget({ attempts: [], usage: 0, logs: [{ attempt: spec.id, upTo: 4 }] });
+  const [rest] = runner.logs();
+  assert.deepEqual([rest.offset, rest.text], [4, whole.slice(4)]);
+  runner.forget({ attempts: [spec.id], usage: Number.MAX_SAFE_INTEGER, logs: [{ attempt: spec.id, upTo: whole.length }] });
+  assert.deepEqual([runner.report(), runner.usage(), runner.logs()], [[], [], []]);
+});
+
+test('a runner started again on the same folder never runs an attempt twice, and resends what was not acked', async () => {
+  const { runner, folder } = runnerFor({ commit: true, tick: true });
+  const spec = specOn(fakeRepo());
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  const again = createRunner({ clock, folder, env: { PATH: process.env.PATH } });
+  assert.deepEqual(again.report(), [got]);
+  again.start(spec);
+  assert.deepEqual(again.running(), []);
+  again.forget({ attempts: [spec.id], usage: 0, logs: [] });
+  assert.deepEqual(createRunner({ clock, folder, env: {} }).report(), []);
+});
+
+test('an attempt the machine was running when it died is reported requeued, lost, and not run again', async () => {
+  const folder = temp('machine');
+  const id = 'atlas/billing/2.2/a1';
+  mkdirSync(join(folder, '.runline/attempts/atlas_billing_2.2_a1'), { recursive: true });
+  writeFileSync(join(folder, '.runline/attempts/atlas_billing_2.2_a1/state.json'), JSON.stringify({ id, report: { id, state: 'running', startedAt: 5, head: null }, forgotten: false }));
+  const runner = createRunner({ clock, folder, env: {} });
+  const [got] = runner.report();
+  assert.deepEqual([got.id, got.state, got.why], [id, 'requeued', 'lost']);
+  runner.start(specOn(fakeRepo()));
+  assert.deepEqual(runner.running(), []);
+});
+
+test('the worktree of an attempt cut short by a crash is removed when the runner starts again', async () => {
+  const repo = fakeRepo();
+  const spec = specOn(repo);
+  const { runner, folder } = runnerFor({ sleepMs: 20_000 });
+  runner.start(spec);
+  const tree = join(folder, '.runline/attempts/atlas_billing_2.2_a1/tree');
+  for (let i = 0; i < 100 && !existsSync(join(tree, 'README.md')); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  const state = join(folder, '.runline/attempts/atlas_billing_2.2_a1/state.json');
+  const kept = readFileSync(state, 'utf8');
+  runner.stop(spec.id, 'drain');
+  await ended(runner, spec.id);
+  repo.git('-C', join(folder, 'atlas'), 'worktree', 'add', '-q', '--detach', tree, spec.from);
+  writeFileSync(state, kept);
+  const again = createRunner({ clock, folder, env: {} });
+  assert.equal(again.report()[0].why, 'lost');
+  for (let i = 0; i < 100 && existsSync(tree); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(existsSync(tree), false);
+});
+
+test('an attempt whose repository cannot be cloned fails and says why in its log', async () => {
+  const { runner } = runnerFor({});
+  const spec = specOn(fakeRepo(), { repo: join(temp('nothing'), 'missing.git') });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.equal(got.state, 'failed');
+  assert.match(logOf(runner, spec.id), /clone/);
+});
+
+test('the agent of the default command is found on the path, and goes through the same runner', async () => {
+  const bin = temp('bin');
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\nexec node ${AGENT} "$@"\n`);
+  chmodSync(join(bin, 'claude'), 0o755);
+  const seen = join(temp('seen'), 'seen.json');
+  const { runner } = runnerFor({ report: seen, commit: true, tick: true }, { env: { PATH: `${bin}:${process.env.PATH}` } });
+  const spec = specOn(fakeRepo(), { command: null });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.equal(got.state, 'done', JSON.stringify(got));
+  const { args } = JSON.parse(readFileSync(seen, 'utf8'));
+  assert.deepEqual([args[0], args.slice(2)], ['-p', ['--output-format', 'stream-json', '--verbose']]);
+  assert.match(args[1], /^project: atlas\n/);
+  assert.ok(existsSync(bin));
+});
+
+test('the runner runs the tests of the owned folders itself: red tests fail the attempt with their output', async () => {
+  const { runner } = runnerFor({ commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { tests: { full: 'true', folders: { 'packages/db': 'node -e process.stdout.write("db-suite-red");process.exit(1)' } } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'tests-red']);
+  assert.match(got.reason.output, /db-suite-red/);
+});
+
+test('a ticked task whose tests could not run is a failure, tests-not-run', async () => {
+  const { runner } = runnerFor({ commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { tests: { full: 'runline-no-such-test-program', folders: {} } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'tests-not-run']);
+});
+
+test('a change to a protected file fails the checks, and the tests ran in the attempt with the removed names gone', async () => {
+  const seen = join(temp('seen'), 'tests.json');
+  const { runner } = runnerFor({ commit: true, tick: true }, { env: { PAYMENT_KEY: 'x' } });
+  const probe = `node -e require("fs").writeFileSync(${JSON.stringify(seen)},JSON.stringify(process.env))`;
+  const spec = specOn(fakeRepo(), { folders: ['.runline'], protect: ['.runline/'], removeEnv: ['PAYMENT_*'], tests: { full: probe, folders: {} } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'checks-red']);
+  assert.match(got.reason.output, /\.runline\/task-2\.2\.txt/);
+  const testEnv = JSON.parse(readFileSync(seen, 'utf8'));
+  assert.equal(testEnv.PAYMENT_KEY, undefined);
+  assert.equal(testEnv.RUNLINE_ATTEMPT, spec.id);
+});
+
+test('a review runs on the head it was given, pushes nothing, and reports its findings', async () => {
+  const repo = fakeRepo();
+  const work = specOn(repo);
+  const { runner } = runnerFor({ commit: true, tick: true });
+  runner.start(work);
+  const { head } = await ended(runner, work.id);
+  const review = { ...work, id: 'atlas/billing/2.2/a2', kind: 'review', branch: null, from: head, base: work.from };
+  const { runner: reviewer } = runnerFor({ stream: [{ type: 'result', result: 'finding: the table has no index' }] });
+  reviewer.start(review);
+  const got = await ended(reviewer, review.id);
+  assert.deepEqual([got.state, got.findings], ['reviewed', ['the table has no index']]);
+  assert.deepEqual(repo.git('ls-remote', repo.remote, 'refs/heads/run/*').split('\n').map((l) => l.split('\t')[1]), [`refs/heads/${work.branch}`]);
+  const { runner: clean } = runnerFor({ stream: ['review: clean'] });
+  clean.start({ ...review, id: 'atlas/billing/2.2/a4' });
+  assert.deepEqual(await ended(clean, 'atlas/billing/2.2/a4').then((r) => [r.state, r.findings]), ['reviewed', []]);
+});
+
+test('a fix starts from the reviewed head on its own branch and is told the findings', async () => {
+  const repo = fakeRepo();
+  const work = specOn(repo);
+  const { runner } = runnerFor({ commit: true, tick: true });
+  runner.start(work);
+  const { head } = await ended(runner, work.id);
+  const seen = join(temp('seen'), 'seen.json');
+  const fix = { ...work, id: 'atlas/billing/2.2/a3', kind: 'fix', branch: 'run/billing/2.2/a3', from: head, base: work.from, folders: ['packages/fix'], findings: ['the table has no index'] };
+  const { runner: fixer } = runnerFor({ report: seen, commit: true });
+  fixer.start(fix);
+  const got = await ended(fixer, fix.id);
+  assert.equal(got.state, 'done', JSON.stringify(got));
+  repo.git('fetch', '-q', 'origin');
+  assert.equal(repo.git('rev-parse', `origin/${fix.branch}`), got.head);
+  assert.equal(repo.git('rev-parse', `${got.head}^`), head);
+  assert.match(readFileSync(JSON.parse(readFileSync(seen, 'utf8')).env.RUNLINE_INSTRUCTIONS, 'utf8'), /- the table has no index/);
+});
+
+test('a failed attempt keeps its branch on the remote and its log on the machine', async () => {
+  const { runner, folder } = runnerFor({ stream: ['working on 2.2'], commit: true, tick: false });
+  const repo = fakeRepo();
+  const spec = specOn(repo);
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'not-ticked']);
+  assert.notEqual(repo.git('ls-remote', repo.remote, spec.branch), '');
+  const dir = join(folder, '.runline/attempts/atlas_billing_2.2_a1');
+  assert.match(readFileSync(join(dir, 'log'), 'utf8'), /working on 2\.2/);
+  assert.equal(existsSync(join(dir, 'tree')), false);
+});
+
+test('what the stream says of usage is kept per attempt, stamped with the declared account when it names none', async () => {
+  const stream = [{ type: 'system', subtype: 'init' }, { type: 'result', total_cost_usd: 0.25, usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }];
+  const { runner } = runnerFor({ stream, commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { account: 'main' });
+  runner.start(spec);
+  await ended(runner, spec.id);
+  const [sample, ...rest] = runner.usage();
+  assert.deepEqual(rest, []);
+  assert.deepEqual([sample.attempt, sample.account, sample.costUsd], [spec.id, 'main', 0.25]);
+  runner.forget({ attempts: [], usage: sample.at, logs: [] });
+  assert.deepEqual(runner.usage(), []);
+});
+
+test('an attempt that ends on a limit message is requeued for usage, not failed', async () => {
+  const resetAt = Math.floor(Date.now() / 1000) + 3600;
+  const { runner } = runnerFor({ stream: [{ type: 'result', is_error: true, result: `Claude AI usage limit reached|${resetAt}` }], exit: 1 });
+  const spec = specOn(fakeRepo());
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.why], ['requeued', 'usage']);
+  assert.deepEqual(runner.usage().map((s) => s.limit), [{ resetAt: resetAt * 1000 }]);
+});
+
+test('a project command and the default agent go through the same runner, limits and checks', async () => {
+  const bin = temp('bin');
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\nexec node ${AGENT} "$@"\n`);
+  chmodSync(join(bin, 'claude'), 0o755);
+  const commands = [['scripted', `node ${AGENT} --instructions {file}`], ['default', null]];
+  const cases = [
+    ['done', { commit: true, tick: true }, {}],
+    ['not ticked', { commit: true }, {}],
+    ['time limit', { sleepMs: 20_000 }, { timeLimitMs: 500 }],
+    ['red tests', { commit: true, tick: true }, { tests: { full: 'false', folders: {} } }],
+    ['protected', { commit: true, tick: true }, { folders: ['.runline'] }],
+  ];
+  const outcomes = await Promise.all(commands.flatMap(([label, command]) => cases.map(async ([name, plan, more]) => {
+    const { runner } = runnerFor(plan, { env: { PATH: `${bin}:${process.env.PATH}` } });
+    const spec = specOn(fakeRepo(), { command, ...more });
+    runner.start(spec);
+    const got = await ended(runner, spec.id);
+    return [label, name, got.state, got.reason?.kind ?? null];
+  })));
+  const of = (label) => outcomes.filter(([l]) => l === label).map(([, ...rest]) => rest);
+  assert.deepEqual(of('scripted'), [['done', 'done', null], ['not ticked', 'failed', 'not-ticked'], ['time limit', 'failed', 'time-limit'], ['red tests', 'failed', 'tests-red'], ['protected', 'failed', 'checks-red']]);
+  assert.deepEqual(of('default'), of('scripted'));
+});

@@ -4,6 +4,23 @@
 // log. When the agent ends, the runner itself runs the owned tests and the project's checks and
 // reads git: done only with a new commit, the task ticked in it, tests and checks green, the
 // branch pushed. What the agent says is never proof.
+//
+// On disk, under `<folder>/.runline/attempts/<id with _ for />/`: `state.json` (the last report,
+// whether the coordinator acked it, how much of the log it acked), `instructions.md`, `log`, and
+// `tree/`, the worktree, removed when the attempt ends. The clone each worktree comes from is
+// `<folder>/<project>`. An id with a folder here is never started again.
+import { spawn as nodeSpawn } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { git as nodeGit } from './git.js';
+import { attemptEnv, findingsOf, instructions, isTicked, ownedTests, protectedFiles, verdict } from './core/attempts.js';
+import { MAX_LOG_CHUNK } from './core/protocol.js';
+import { readStreamLine } from './core/usage.js';
+import { redact } from '../redact.js';
+
+const PUSH_EVERY_MS = 30_000;
+const KEEP_OUTPUT = 4_000; // characters of a red test's output kept in its reason
+const KILL_GRACE_MS = 5_000;
 
 /**
  * What the machine agent (part B) holds of the runner.
@@ -24,15 +41,304 @@
  * @property {Record<string, string>} env   this machine's environment; removeEnv is applied to a copy
  * @property {typeof import('node:child_process').spawn} [spawn]
  * @property {typeof import('./git.js').git} [git]
+ * @property {number} [pushEveryMs]  how often a running attempt's new commits are pushed
  */
 
 /**
  * @param {RunnerDeps} deps
  * @returns {Runner}
  */
-export function createRunner(deps) {
-  throw new Error('not built: 4.2');
+export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = nodeGit, pushEveryMs = PUSH_EVERY_MS }) {
+  const top = join(folder, '.runline', 'attempts');
+  const records = new Map();
+  const clones = new Map(); // project -> the tail of its chain of clone and worktree steps
+  let samples = [];
+
+  const paths = (id) => {
+    const dir = join(top, id.replaceAll('/', '_'));
+    return { dir, state: join(dir, 'state.json'), file: join(dir, 'instructions.md'), log: join(dir, 'log'), tree: join(dir, 'tree') };
+  };
+
+  const save = (rec, report = rec.report) => {
+    const { state } = paths(rec.id);
+    writeFileSync(`${state}.tmp`, JSON.stringify({ id: rec.id, report, forgotten: rec.forgotten, logAcked: rec.logAt }));
+    renameSync(`${state}.tmp`, state);
+  };
+
+  // What a crash left: each attempt folder is an id never run again; one that was running is lost.
+  for (const name of existsSync(top) ? readdirSync(top) : []) {
+    const { state, log } = paths(name.replaceAll('_', '/'));
+    if (!existsSync(state)) continue;
+    const kept = JSON.parse(readFileSync(state, 'utf8'));
+    const logAt = kept.logAcked ?? 0;
+    const rec = { id: kept.id, report: kept.report, forgotten: kept.forgotten, active: false, logAt, logText: existsSync(log) ? readFileSync(log, 'utf8').slice(logAt) : '' };
+    if (rec.report.state === 'running') {
+      rec.report = { id: rec.id, state: 'requeued', endedAt: clock.now(), why: 'lost' };
+      save(rec);
+      const { tree } = paths(rec.id);
+      if (existsSync(tree)) git(join(folder, rec.id.split('/')[0]), ['worktree', 'remove', '--force', tree]).catch(() => {});
+    }
+    records.set(rec.id, rec);
+  }
+
+  // ------------------------------------------------------------------ the log
+  const note = (rec, text) => {
+    const clean = redact(text);
+    rec.logText += clean;
+    appendFileSync(paths(rec.id).log, clean);
+  };
+  /** Whole lines go to the log redacted; `onLine` reads each stdout line before. */
+  const lines = (rec, stream, onLine = () => {}) => {
+    let partial = '';
+    stream.setEncoding('utf8');
+    stream.on('data', (text) => {
+      const parts = (partial + text).split('\n');
+      partial = parts.pop();
+      for (const line of parts) {
+        onLine(line);
+        note(rec, `${line}\n`);
+      }
+    });
+    return () => {
+      if (!partial) return;
+      onLine(partial);
+      note(rec, `${partial}\n`);
+      partial = '';
+    };
+  };
+
+  // ------------------------------------------------------------------ git
+  const must = async (cwd, args, what) => {
+    const got = await git(cwd, args);
+    if (got.code !== 0) throw new Error(`${what}: ${got.err.trim() || got.out.trim()}`);
+    return got.out.trim();
+  };
+  const inOrder = (project, work) => {
+    const next = (clones.get(project) ?? Promise.resolve()).then(work, work);
+    clones.set(project, next.catch(() => {}));
+    return next;
+  };
+
+  async function checkout(rec) {
+    const { spec } = rec;
+    const clone = join(folder, spec.project);
+    const { tree } = paths(rec.id);
+    await inOrder(spec.project, async () => {
+      if (!existsSync(join(clone, '.git'))) await must(folder, ['clone', '-q', '--no-checkout', spec.repo, clone], `git clone ${spec.repo}`);
+      if ((await git(clone, ['cat-file', '-e', `${spec.from}^{commit}`])).code !== 0) await must(clone, ['fetch', '-q', 'origin'], 'git fetch');
+      await must(clone, ['worktree', 'prune'], 'git worktree prune');
+      await must(clone, ['worktree', 'add', '-q', '--detach', tree, spec.from], `git worktree add ${spec.from}`);
+    });
+    if (spec.branch) await must(tree, ['checkout', '-q', '-B', spec.branch], `git checkout -B ${spec.branch}`);
+  }
+
+  const headOf = async (rec) => (await git(paths(rec.id).tree, ['rev-parse', 'HEAD'])).out.trim();
+
+  /** Pushes the attempt's branch when its head moved; gives whether the head is on the remote. */
+  async function push(rec) {
+    const head = await headOf(rec);
+    if (head === rec.spec.from || head === rec.pushed) return head === rec.pushed;
+    const got = await git(paths(rec.id).tree, ['push', '-q', 'origin', `+HEAD:refs/heads/${rec.spec.branch}`]);
+    if (got.code !== 0) {
+      note(rec, `runline: push of ${rec.spec.branch} failed: ${got.err.trim()}\n`);
+      return false;
+    }
+    rec.pushed = head;
+    if (rec.active) rec.report = { ...rec.report, head };
+    return true;
+  }
+
+  // ------------------------------------------------------------------ processes
+  const kill = (child, signal) => {
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      child.kill(signal);
+    }
+  };
+
+  /** Runs one program with stdin closed, until it ends or the deadline or a stop; never throws. */
+  async function runProgram(rec, args, { cwd, env: programEnv, deadline, onLine = () => {}, keep = false }) {
+    let output = '';
+    const kept = (line) => {
+      if (keep) output = `${output}${line}\n`.slice(-KEEP_OUTPUT);
+    };
+    let child;
+    try {
+      child = spawn(args[0], args.slice(1), { cwd, env: programEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    } catch (error) {
+      return { code: null, timedOut: false, error };
+    }
+    const flushOut = lines(rec, child.stdout, (line) => (onLine(line), kept(line)));
+    const flushErr = lines(rec, child.stderr, kept);
+    const ended = new Promise((resolve) => {
+      child.once('error', (error) => resolve({ code: null, error }));
+      child.once('close', (code, signal) => resolve({ code: code ?? (signal ? 128 : null) }));
+    });
+    const timer = new AbortController();
+    const late = clock.sleep(Math.max(0, deadline - clock.now()), timer.signal).then(() => 'late');
+    const first = await Promise.race([ended, late, rec.stopped]);
+    timer.abort();
+    let timedOut = false;
+    if (first === 'late' || first === 'stop') {
+      timedOut = first === 'late' && !rec.requeue;
+      kill(child, 'SIGTERM');
+      const grace = new AbortController();
+      if ((await Promise.race([ended, clock.sleep(KILL_GRACE_MS, grace.signal).then(() => 'grace')])) === 'grace') kill(child, 'SIGKILL');
+      grace.abort();
+    }
+    const got = await ended;
+    flushOut();
+    flushErr();
+    return { ...got, timedOut, output };
+  }
+
+  // ------------------------------------------------------------------ one attempt
+  const finish = async (rec, report) => {
+    const last = rec.requeue ? { id: rec.id, state: 'requeued', endedAt: clock.now(), why: rec.requeue } : { id: rec.id, endedAt: clock.now(), ...report };
+    save(rec, last); // on disk first: a crash during the cleanup still resends it
+    if (existsSync(paths(rec.id).tree)) await git(join(folder, rec.spec.project), ['worktree', 'remove', '--force', paths(rec.id).tree]);
+    rec.report = last;
+    rec.active = false;
+  };
+
+  async function attempt(rec) {
+    const { spec } = rec;
+    const deadline = clock.now() + spec.timeLimitMs;
+    const { file, tree } = paths(rec.id);
+    await checkout(rec);
+    if (rec.requeue) return finish(rec, {});
+    const text = instructions(spec);
+    writeFileSync(file, text);
+    const agentEnv = { ...attemptEnv(env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
+    const polling = spec.branch ? pollPushes(rec) : null;
+    const said = [];
+    const heard = (line) => {
+      if (spec.kind === 'review') said.push(line);
+      const sample = readStreamLine(line, { attempt: spec.id, at: clock.now() });
+      if (!sample) return;
+      samples.push({ ...sample, account: sample.account ?? spec.account });
+      rec.limited ||= Boolean(sample.limit);
+    };
+    const agent = await runProgram(rec, agentArgs(spec.command, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: heard });
+    rec.wake.abort();
+    await polling;
+    if (agent.error) note(rec, `runline: the agent did not start: ${agent.error.message}\n`);
+    if (rec.requeue) return finish(rec, {});
+    const result = spec.kind === 'review' ? reviewOf(agent, said) : verdict(await proof(rec, agent, deadline, agentEnv));
+    // A limit message ends the attempt through no fault of the task: it goes back to the queue.
+    if (rec.limited && result.state !== 'done') rec.requeue = 'usage';
+    return finish(rec, result);
+  }
+
+  function reviewOf(agent, said) {
+    if (agent.timedOut) return { state: 'failed', reason: { kind: 'time-limit' } };
+    if (agent.code !== 0) return { state: 'failed', reason: { kind: 'exit', code: agent.code ?? -1 } };
+    return { state: 'reviewed', findings: findingsOf(said) };
+  }
+
+  /** The facts of a work or fix attempt, read by the runner itself after the agent ended. */
+  async function proof(rec, agent, deadline, agentEnv) {
+    const { spec } = rec;
+    const { tree } = paths(rec.id);
+    const head = await headOf(rec);
+    const facts = {
+      timedOut: agent.timedOut, exitCode: agent.code, newCommit: Boolean(head) && head !== spec.from, head,
+      ticked: false, testsRan: false, testsGreen: false, testsOutput: '', checksGreen: false, checksOutput: '', pushed: false,
+    };
+    if (facts.newCommit) facts.pushed = await push(rec); // kept on the remote, done or not
+    if (agent.timedOut || agent.code !== 0 || !facts.newCommit) return facts;
+    facts.ticked = isTicked((await git(tree, ['show', `${head}:openspec/changes/${spec.change}/tasks.md`])).out, spec.task);
+    if (!facts.ticked) return facts;
+    facts.testsRan = true;
+    facts.testsGreen = true;
+    for (const command of ownedTests(spec)) {
+      note(rec, `runline: tests: ${command}\n`);
+      const run = await runProgram(rec, command.trim().split(/\s+/), { cwd: tree, env: agentEnv, deadline, keep: true });
+      if (run.error) note(rec, `runline: the tests did not start: ${run.error.message}\n`);
+      facts.timedOut ||= run.timedOut;
+      facts.testsRan &&= !run.error;
+      facts.testsGreen &&= run.code === 0;
+      if (run.code !== 0) facts.testsOutput += run.output;
+      if (run.error || run.timedOut || rec.requeue) return facts;
+    }
+    if (!facts.testsGreen) return facts;
+    const changed = (await must(tree, ['diff', '--name-only', spec.from, head], 'git diff')).split('\n').filter(Boolean);
+    const touched = protectedFiles(changed, spec.protect);
+    facts.checksGreen = touched.length === 0;
+    facts.checksOutput = touched.length ? `protected files changed: ${touched.join(', ')}` : '';
+    return facts;
+  }
+
+  /** While the agent runs, its new commits are pushed, so a lost attempt resumes from the last. */
+  async function pollPushes(rec) {
+    for (;;) {
+      await clock.sleep(pushEveryMs, rec.wake.signal);
+      if (rec.wake.signal.aborted) return;
+      await push(rec);
+    }
+  }
+
+  return {
+    start(spec) {
+      if (records.has(spec.id) || existsSync(paths(spec.id).dir)) return;
+      mkdirSync(paths(spec.id).dir, { recursive: true });
+      let stop;
+      const rec = {
+        id: spec.id, spec, active: true, forgotten: false, logAt: 0, logText: '', pushed: null, requeue: null,
+        report: { id: spec.id, state: 'running', startedAt: clock.now(), head: null },
+        stopped: new Promise((resolve) => { stop = resolve; }),
+      };
+      rec.stop = stop;
+      rec.wake = new AbortController();
+      rec.stopped.then(() => rec.wake.abort());
+      records.set(spec.id, rec);
+      save(rec);
+      attempt(rec).catch(async (error) => {
+        note(rec, `runline: ${error.message}\n`);
+        await finish(rec, { state: 'failed', reason: { kind: 'exit', code: -1 } }).catch(() => {});
+      });
+    },
+    stop(id, why) {
+      const rec = records.get(id);
+      if (!rec?.active || rec.requeue) return;
+      rec.requeue = why;
+      rec.stop('stop');
+    },
+    report: () => [...records.values()].filter((r) => !r.forgotten).map((r) => r.report),
+    usage: () => samples.map((s) => ({ ...s })),
+    logs() {
+      const out = [];
+      for (const rec of records.values()) {
+        for (let i = 0; i < rec.logText.length; i += MAX_LOG_CHUNK) out.push({ attempt: rec.id, offset: rec.logAt + i, text: rec.logText.slice(i, i + MAX_LOG_CHUNK) });
+      }
+      return out;
+    },
+    forget(ack) {
+      samples = samples.filter((s) => s.at > ack.usage);
+      const touched = new Set();
+      for (const { attempt: id, upTo } of ack.logs) {
+        const rec = records.get(id);
+        if (!rec || upTo <= rec.logAt) continue;
+        const cut = Math.min(upTo - rec.logAt, rec.logText.length);
+        rec.logText = rec.logText.slice(cut);
+        rec.logAt += cut;
+        touched.add(rec);
+      }
+      for (const id of ack.attempts) {
+        const rec = records.get(id);
+        if (rec && !rec.active) {
+          rec.forgotten = true;
+          touched.add(rec);
+        }
+      }
+      for (const rec of touched) if (!rec.active) save(rec);
+    },
+    running: () => [...records.values()].filter((r) => r.active).map((r) => r.id),
+  };
 }
+
+const DEFAULT_AGENT = 'claude -p {text} --output-format stream-json --verbose';
 
 /**
  * The agent's argument list for a spec. `spec.command` null: the real agent,
@@ -43,6 +349,9 @@ export function createRunner(deps) {
  * @param {{ file: string, text: string }} instructions
  * @returns {string[]}
  */
-export function agentArgs(command, instructions) {
-  throw new Error('not built: 5b.6');
+export function agentArgs(command, { file, text }) {
+  const words = (command ?? DEFAULT_AGENT).trim().split(/\s+/);
+  const placed = words.some((word) => /\{(?:file|text)\}/.test(word));
+  const args = words.map((word) => word.replace(/\{(file|text)\}/g, (_, name) => (name === 'file' ? file : text)));
+  return placed ? args : [...args, file];
 }
