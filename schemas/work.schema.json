@@ -41,7 +41,7 @@
                 "$ref": "#/$defs/change"
               },
               "waits": {
-                "description": "Tasks of this change that start after a task of another: { \"4.2\": billing 2.4 }.",
+                "description": "Tasks of this change that start after tasks of others: { \"4.2\": billing 2.4 }, or several, { \"4.2\": [billing 2.4, search 1.1] }.",
                 "type": "object",
                 "propertyNames": {
                   "description": "The number of a task of this change, as 4.2.",
@@ -53,13 +53,30 @@
                   "pattern": "^(?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){0,2}$"
                 },
                 "additionalProperties": {
-                  "description": "A change and a task, as billing 2.4.",
-                  "allOf": [
+                  "oneOf": [
                     {
-                      "$ref": "#/$defs/words"
+                      "description": "A change and a task, as billing 2.4.",
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/words"
+                        }
+                      ],
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,63} (?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){0,2}$"
+                    },
+                    {
+                      "description": "Several tasks of other changes, each a change and a task.",
+                      "type": "array",
+                      "items": {
+                        "description": "A change and a task, as billing 2.4.",
+                        "allOf": [
+                          {
+                            "$ref": "#/$defs/words"
+                          }
+                        ],
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,63} (?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){0,2}$"
+                      }
                     }
-                  ],
-                  "pattern": "^[a-z0-9][a-z0-9-]{0,63} (?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){0,2}$"
+                  ]
                 }
               }
             }
@@ -189,13 +206,13 @@
           "pattern": "^(?!.*(?:^|/)-)(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*$"
         },
         "timeLimit": {
-          "description": "How long one attempt may last: a time with its unit, as 90m or 2h (m for minutes, h for hours). By default 2h.",
+          "description": "How long one attempt may last: a time with its unit, as 30s, 90m or 2h (s for seconds, m for minutes, h for hours). By default 2h.",
           "allOf": [
             {
               "$ref": "#/$defs/words"
             }
           ],
-          "pattern": "^[1-9][0-9]{0,3}[mh]$"
+          "pattern": "^[1-9][0-9]{0,3}[smh]$"
         },
         "attempts": {
           "description": "How many attempts a task gets before it stops: 1 to 10, without a decimal point. By default 3.",
@@ -233,6 +250,18 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/glob"
+          }
+        },
+        "forbid": {
+          "description": "The ctl requests refused for this project, whoever asks: retry or hold, alone, or with words of a task title, as \"retry deploy\" (a retry of any task whose title holds the word deploy). By default none.",
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/words"
+              }
+            ],
+            "pattern": "^(?:retry|hold)(?: \\S(?:[^\\n\\r]{0,78}\\S)?)?$"
           }
         }
       }
@@ -548,13 +577,13 @@
           "description": "The command that ends 0 when the commit works in the stage. Required."
         },
         "soak": {
-          "description": "How long the check keeps passing before the commit counts as passed: a time with its unit, as 10m or 1h. By default none.",
+          "description": "How long the check keeps passing before the commit counts as passed: a time with its unit, as 30s, 10m or 1h. By default none.",
           "allOf": [
             {
               "$ref": "#/$defs/words"
             }
           ],
-          "pattern": "^[1-9][0-9]{0,3}[mh]$"
+          "pattern": "^[1-9][0-9]{0,3}[smh]$"
         },
         "approve": {
           "description": "People of people, one of whom approves each commit before it is deployed. By default nobody.",

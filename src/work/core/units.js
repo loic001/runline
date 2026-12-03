@@ -2,13 +2,14 @@
 // The same sources are in schemas/*.json.
 
 const number = (text) => Number.parseInt(text, 10);
+const SECOND_MS = { s: 1_000, m: 60_000, h: 3_600_000 };
 
 export const UNITS = {
   time: {
-    source: '^[1-9][0-9]{0,3}[mh]$',
+    source: '^[1-9][0-9]{0,3}[smh]$',
     takes: 'a time with its unit, as 90m or 2h',
-    units: 'm for minutes, h for hours',
-    read: (text) => ({ minutes: number(text) * (text.endsWith('h') ? 60 : 1), written: text }),
+    units: 's for seconds, m for minutes, h for hours',
+    read: (text) => ({ ms: number(text) * SECOND_MS[text.at(-1)], written: text }),
   },
   memory: {
     source: '^[1-9][0-9]{0,5}(?:MB|GB)$',

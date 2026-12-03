@@ -10,7 +10,7 @@ const workOf = (over = {}) => ({
   version: 1, project: 'atlas', integration: 'integ/main',
   run: [{ change: 'billing', waits: [] }], people: [], tests: { full: 'npm test', folders: {} },
   owners: {}, numbered: {},
-  agents: { rules: null, timeLimit: { minutes: 120, written: '2h' }, attempts: 3 },
+  agents: { rules: null, timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3 },
   guard: { removeEnv: [], blockHosts: [], protect: ['.runline/'] }, ...over,
 });
 const run = (...changes) => changes.map((change) => (typeof change === 'string' ? { change, waits: [] } : change));
@@ -165,6 +165,16 @@ test('cross-change dependency: search 4.2 waits for billing 2.4 until it is tick
   assert.deepEqual(waitOf(state(tasksMd([['2. B', ['2.4 Billing', false]]])), 'atlas/search/4.2'), { kind: 'depends', after: 'atlas/billing/2.4' });
   assert.equal(waitOf(state(tasksMd([['2. B', ['2.4 Billing', true]]])), 'atlas/search/4.2'), null);
   assert.equal(waitOf(state(null), 'atlas/search/4.2'), null, 'an archived change is done');
+});
+
+test('a task that waits for two tasks of other changes waits for each until both are ticked', () => {
+  const work = workOf({ run: [{ change: 'billing', waits: [] }, { change: 'search', waits: [] }, { change: 'web', waits: [{ task: '1.2', after: { change: 'billing', task: '2.4' } }, { task: '1.2', after: { change: 'search', task: '1.1' } }] }] });
+  const web = tasksMd([['1. W', ['1.2 Needs both', false]]]);
+  const state = (billingDone, searchDone) => buildQueue({ work, tasks: { billing: tasksMd([['2. B', ['2.4 Billing', billingDone]]]), search: tasksMd([['1. S', ['1.1 Search', searchDone]]]), web }, active: [] });
+  assert.deepEqual(waitOf(state(false, false), 'atlas/web/1.2'), { kind: 'depends', after: 'atlas/billing/2.4' });
+  assert.deepEqual(waitOf(state(true, false), 'atlas/web/1.2'), { kind: 'depends', after: 'atlas/search/1.1' });
+  assert.deepEqual(waitOf(state(false, true), 'atlas/web/1.2'), { kind: 'depends', after: 'atlas/billing/2.4' });
+  assert.equal(waitOf(state(true, true), 'atlas/web/1.2'), null);
 });
 
 test('a dependency on a task for a person waits for the person', () => {

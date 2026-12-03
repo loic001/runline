@@ -27,6 +27,7 @@ import { parseItemId } from './types.js';
  * @property {import('./types.js').Request[]} log
  * @property {import('./types.js').Attempt[]} [attempts]  to say where an item is; absent: not said
  * @property {import('./types.js').Merge[]} [merges]
+ * @property {Record<string, { state: string, cause: string | null }>} [itemStates]  the state the coordinator derived for each item at its last tick
  */
 
 /**
@@ -70,6 +71,8 @@ function stateOf(item, view) {
   const last = lastControl(view, item.id);
   if (last?.kind === 'hold') return `held by ${last.by}`;
   if (last?.kind === 'stop') return `stopped: ${last.reason}`;
+  const derived = view.itemStates?.[item.id];
+  if (derived?.state === 'stopped') return `stopped: ${derived.cause}`;
   const live = (view.attempts ?? []).filter((a) => a.item === item.id && LIVE.has(a.life.state)).at(-1);
   if (live) return `running on ${live.machine} (${live.id})`;
   const merge = (view.merges ?? []).find((m) => m.item === item.id && m.life.state === 'merging');
@@ -101,6 +104,13 @@ function liveByStage(view) {
   return [...where].toSorted(([a], [b]) => rank(a) - rank(b));
 }
 
+/** The runs that wait for a person's approval, with the people who may give it. */
+function awaiting(view) {
+  return view.projects.flatMap(({ project, stages }) => view.stageRuns
+    .filter((run) => run.project === project && run.life.state === 'awaiting-approval')
+    .map((run) => ({ project, stage: run.stage, commit: run.commit, by: stages.find((s) => s.name === run.stage)?.approve ?? [] })));
+}
+
 function status(request, view) {
   const states = view.items.map((item) => stateOf(item, view));
   const count = (start) => states.filter((state) => state.startsWith(start)).length;
@@ -110,6 +120,7 @@ function status(request, view) {
     `machines: ${machines.join('; ') || 'none'}`,
     `${plural(view.log.length, 'request')} logged`,
     ...liveByStage(view).map(([stage, ids]) => `live in ${stage}: ${ids.toSorted().join(', ')}`),
+    ...awaiting(view).map(({ project, stage, commit, by }) => `awaiting approval: ${project} ${stage} ${commit}, by ${by.join(', ')}`),
   ].join('\n');
   return { ok: true, effects: [], result };
 }

@@ -46,6 +46,7 @@ test('a good pair: what was read, the changes in order, the machines with slots,
              agent: claude -p {text} --output-format stream-json --verbose
   guard      removes PAYMENT_*, CLOUD_TOKEN from the environment of agents
              blocks api.payments.example
+             refuses in ctl: retry deploy
              protects .runline/, openspec/config.yaml
   release    production: the newest merge, approved by Ada, deployed by npm run deploy, checked by npm run check for 10m, back by npm run rollback
   defaults applied: none, every section is written
@@ -64,11 +65,13 @@ test('a good pair: what was read, the changes in order, the machines with slots,
     machines.viewer.runline  the runline command of that machine
     machines.viewer.slots    none: shown on the page, never given work
 
-What would be done:
-  queued     the open tasks of billing, then search, in that order
-  machines   alpha (16 slots) and laptop (3 slots) would take them, 19 agents at once at most; viewer is shown only
-  Which tasks are open, and which machine takes which, cannot be said yet: the queue and
-  the placement are not built (groups 2 and 3 of the plan).
+What would be done now:
+  start      nothing
+  missing    billing has no tasks.md in this folder
+             search has no tasks.md in this folder
+  machines   alpha (16 slots) and laptop (3 slots) take work, 19 agents at once at most; viewer is shown only
+  The tasks are read in this folder; the coordinator reads them on integ/main. Here a machine
+  takes work by its slots; when it runs, by its load and memory too.
 
 Both files are valid. Nothing was started.
 `);
@@ -81,10 +84,78 @@ test('the smallest pair: the defaults applied are named, and without a coordinat
   assert.match(got.out, /    agents\.timeLimit {2}2h\n    agents\.attempts {3}3\n/);
   assert.match(got.out, /    guard\.protect {5}\.runline\/\n/);
   assert.match(got.out, /\.runline\/fleet\.yaml: read\. 1 machine; no coordinator\.\n {2}laptop {5}shown only: no slots, never given work; this machine\n/);
-  assert.match(got.out, /  queued {5}the open tasks of billing, then search, in that order\n {2}machines {3}none would take them: no machine has slots, and no coordinator is named\n/);
+  assert.match(got.out, / {2}machines {3}none takes work: no machine has slots, and no coordinator is named\n/);
   assert.match(got.out, /Both files are valid\. Nothing was started\.\n$/);
   const idle = await check(place(t, { work: WORK['ok-nothing-to-run'], fleet: FLEET['ok-blocks'] }));
-  assert.match(idle.out, /  queued {5}nothing: run lists no change\n {2}machines {3}laptop \(256 slots\) would take them, 256 agents at once at most; alpha is shown only\n/);
+  assert.match(idle.out, /  queued {5}nothing: run lists no change\n {2}machines {3}laptop \(256 slots\) take work, 256 agents at once at most; alpha is shown only\n/);
+});
+
+test('with the tasks of the folder: what starts now and on which machine, what waits and why, and still nothing started (1.4b)', async (t) => {
+  const work = `version: 1
+project: atlas
+integration: integ/main
+run:
+  - billing
+  - change: search
+    waits: { "1.1": billing 1.2 }
+  - payments
+people: [maya]
+tests: { full: npm test }
+owners:
+  billing:
+    "1": [db]
+    "2": [web]
+    "3": [db/migrations]
+    "4": [docs]
+`;
+  const fleet = 'version: 1\ncoordinator: alpha\naccounts:\n  main: subscription\nmachines:\n  alpha: { ssh: dev@10.0.0.11, root: /srv/atlas, account: main, slots: 1 }\n  laptop: { local: true, account: main, slots: 1 }\n';
+  const root = place(t, { work, fleet });
+  const tasks = (change, text) => {
+    mkdirSync(join(root, 'openspec/changes', change), { recursive: true });
+    writeFileSync(join(root, 'openspec/changes', change, 'tasks.md'), text);
+  };
+  tasks('billing', '## 1. Store\n\n- [x] 1.0 Add the folder\n- [ ] 1.1 Add the accounts table\n- [ ] 1.2 Add the invoices table\n\n## 2. Page\n\n- [ ] 2.1 Show the invoices\n- [ ] 2.2 Ask maya for the wording\n\n## 3. Numbers\n\n- [ ] 3.1 Add a migration\n\n## 4. Docs\n\n- [ ] 4.1 Write the guide\n');
+  tasks('search', '## 1. Index\n\n- [ ] 1.1 Index the accounts\n- [ ] 1.2 Rank the results\n');
+  const before = everything(root);
+  const got = await check(root);
+  assert.deepEqual([got.code, got.err], [0, '']);
+  assert.match(got.out, new RegExp(`What would be done now:
+  start      billing 1\\.1 on alpha
+             billing 2\\.1 on laptop
+  waiting    billing 1\\.2: after billing 1\\.1, the task before it
+             billing 3\\.1: its folder db/migrations is taken by billing 1\\.1
+             billing 4\\.1: no slot is free
+             search 1\\.1: after billing 1\\.2, which it waits for
+             search 1\\.2: after search 1\\.1, the task before it
+  person     billing 2\\.2 waits for a person: names maya
+  missing    payments has no tasks\\.md in this folder
+  machines   alpha \\(1 slot\\) and laptop \\(1 slot\\) take work, 2 agents at once at most
+  The tasks are read in this folder; the coordinator reads them on integ/main\\. Here a machine
+  takes work by its slots; when it runs, by its load and memory too\\.
+`));
+  assert.deepEqual(everything(root), before, 'nothing was written');
+});
+
+test('two groups that can run together with touching task lines: a warning that names the lines, and still 0', async (t) => {
+  const work = 'version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing, search]\ntests: { full: npm test }\nowners:\n  billing:\n    "1": [db]\n    "2": [web]\n    "3": [db/migrations]\n';
+  const root = place(t, { work, fleet: FLEET['ok-whole'] });
+  for (const [change, text] of Object.entries({
+    // 1.2 and 2.1 touch, groups 1 and 2 run together; so do 2.1 and 3.1; 3.1 and 1.3 touch, but db/migrations is inside db: never together
+    billing: '# Tasks\n\n- [ ] 1.1 Add the accounts table\n- [ ] 1.2 Add the invoices table\n- [ ] 2.1 Show the invoices\n- [ ] 3.1 Add a migration\n- [ ] 1.3 Index the invoices\n',
+    // no owners: one line of work, task after task, so nothing runs together
+    search: '- [ ] 1.1 Index\n- [ ] 2.1 Rank\n',
+  })) {
+    mkdirSync(join(root, 'openspec/changes', change), { recursive: true });
+    writeFileSync(join(root, 'openspec/changes', change, 'tasks.md'), text);
+  }
+  const got = await check(root);
+  assert.deepEqual([got.code, got.err], [0, '']);
+  const warnings = got.out.split('\n').filter((line) => line.startsWith('Warning: '));
+  assert.deepEqual(warnings, [
+    'Warning: openspec/changes/billing/tasks.md:4 and :5, tasks 1.2 and 2.1 touch, and their groups can run together: two ticks merged at once conflict. Put a line between them (docs/work.md, "Writing tasks.md").',
+    'Warning: openspec/changes/billing/tasks.md:5 and :6, tasks 2.1 and 3.1 touch, and their groups can run together: two ticks merged at once conflict. Put a line between them (docs/work.md, "Writing tasks.md").',
+  ]);
+  assert.match(got.out, /Both files are valid\. Nothing was started\.\n$/);
 });
 
 test('every problem of both files is printed at once, with file, line, key and nearest key; it ends with 1', async (t) => {
@@ -92,7 +163,7 @@ test('every problem of both files is printed at once, with file, line, key and n
   const got = await check(root);
   assert.equal(got.code, 1);
   assert.equal(got.out, '');
-  assert.equal(got.err, `.runline/work.yaml:7  agents.timeLimit: takes a time with its unit, as 90m or 2h: a number alone has no unit (m for minutes, h for hours)
+  assert.equal(got.err, `.runline/work.yaml:7  agents.timeLimit: takes a time with its unit, as 90m or 2h: a number alone has no unit (s for seconds, m for minutes, h for hours)
 .runline/work.yaml:8  agents.attemps: runline does not know this key, did you mean attempts?
 .runline/work.yaml:10  guard.blockHost: runline does not know this key, did you mean blockHosts?
 .runline/work.yaml:11  guard.removeEnv[1]: this has the shape of a secret (a key, a token, a password): no secret goes in this file, name the environment variable or the file that holds it
@@ -216,7 +287,7 @@ test('a file longer than 256 KB is not read, and what is printed never holds a c
   fleet.coordinator = `alpha${bell}`;
   fleet.machines[0].name = `alpha${bell}`;
   fleet.machines[0].ssh = `dev@10.0.0.11${bell}`;
-  const said = [...describeWork(work, [{ key: `k${bell}`, value: `v${bell}` }], '.runline/work.yaml'), ...describeFleet(fleet, [], '.runline/fleet.yaml'), ...describePlan(work, fleet)].join('\n');
+  const said = [...describeWork(work, [{ key: `k${bell}`, value: `v${bell}` }], '.runline/work.yaml'), ...describeFleet(fleet, [], '.runline/fleet.yaml'), ...describePlan(work, fleet, {})].join('\n');
   assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/);
   assert.match(said, /Project atlas\?\[2J\?\?\?;/);
 });

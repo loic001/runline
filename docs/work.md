@@ -60,6 +60,7 @@ guard:                          # enforced by the runner and the merge, not only
   removeEnv: [PAYMENT_*, CLOUD_TOKEN]
   blockHosts: [api.payments.example]
   protect: [.runline/, openspec/config.yaml]
+  forbid: [retry deploy]        # ctl requests refused for this project, whoever asks
 
 release:                        # where merged work goes live, stage after stage
   stages:
@@ -77,13 +78,13 @@ release:                        # where merged work goes live, stage after stage
 | `version` | `1`, and it comes first | refused |
 | `project` | a name of lower case letters, digits and dashes, 24 at most | refused |
 | `integration` | the branch finished work is merged into: a name git takes, so not `HEAD`, no part that begins with a dot or a dash, no `.lock` at the end | refused |
-| `run` | a list of changes, each the name of its folder in `openspec/changes`, in the order to build them. An item is a name, or `change` with `waits`: tasks of that change that start after a task of another, `"4.2": billing 2.4`. The other change may be listed later. The number of a task has one spelling: `4.2`, never `04.2` or `4.02`. No task waits for itself, or in a circle, counting that a task comes after the ones before it in its change | refused. An empty list is read: nothing is queued |
+| `run` | a list of changes, each the name of its folder in `openspec/changes`, in the order to build them. An item is a name, or `change` with `waits`: tasks of that change that start after a task of another, `"4.2": billing 2.4`, or after several, `"4.2": [billing 2.4, search 1.1]`. The other change may be listed later. The number of a task has one spelling: `4.2`, never `04.2` or `4.02`. No task waits for itself, or in a circle, counting that a task comes after the ones before it in its change | refused. An empty list is read: nothing is queued |
 | `people` | a list of names. A task that names one of them waits for a person | nobody: no task waits for a person by name |
 | `tests` | `full`, the command of the whole suite, on one line; `folders`, the suite of one folder | `full` is required; without `folders` only the full suite is known |
 | `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, and a folder has one owner in the file: written once, in one group of one change. `Db` and `db` are two folders | no folder is owned |
 | `numbered` | by name, a `folder` and the `name` of its files, with `NN` where the number goes | nothing is numbered |
 | `agents` | `rules`, a file of the project given word for word to every agent; `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10; `command`, the agent an attempt runs (below) | no rules, `2h`, `3`, the default agent |
-| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change | nothing removed, no host blocked, `.runline/` protected. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
+| `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
 
 | `release` | `stages`, where merged work goes live, in order (below) | nothing is deployed: work is merged and stays there |
 
@@ -208,7 +209,7 @@ A bare number where a unit goes is refused, and the message names the units.
 
 | Where | Written | Units |
 | --- | --- | --- |
-| `agents.timeLimit` | `90m`, `2h` | `m` for minutes, `h` for hours |
+| `agents.timeLimit`, `soak` | `30s`, `90m`, `2h` | `s` for seconds, `m` for minutes, `h` for hours |
 | `limits.freeMemory` | `512MB`, `16GB` | `MB`, `GB` |
 | `limits.freeDisk` | `20%` | `%` of the whole, 1 to 99 |
 | `monthlyCap` | `400 USD` | `USD`, what the usage is counted in |
@@ -234,7 +235,7 @@ guard:
 ```
 
 ```text
-.runline/work.yaml:8  agents.timeLimit: takes a time with its unit, as 90m or 2h: a number alone has no unit (m for minutes, h for hours)
+.runline/work.yaml:8  agents.timeLimit: takes a time with its unit, as 90m or 2h: a number alone has no unit (s for seconds, m for minutes, h for hours)
 .runline/work.yaml:10  guard.blockHost: runline does not know this key, did you mean blockHosts?
 .runline/work.yaml:11  guard.removeEnv[1]: this has the shape of a secret (a key, a token, a password): no secret goes in this file, name the environment variable or the file that holds it
 ```
@@ -312,6 +313,29 @@ people: [Ada, yes]
 .runline/work.yaml:10  people: write true or false, or quote the word
 ```
 
+## Writing tasks.md
+
+runline reads the `tasks.md` of each change `run` lists, on the integration branch. Write it so that it is read as you mean and so that two agents' ticks merge without a conflict:
+
+```markdown
+## 1. Store
+
+- [ ] 1.1 Add the accounts table, and verify a duplicate email is refused
+  - Note: the table of the design, nothing more.
+- [ ] 1.2 Add the invoices table, and verify an invoice needs an account
+
+## 2. Page
+
+- [ ] 2.1 Show the invoices, and verify the list is paged
+- [ ] 2.2 Ask Ada for the wording of the empty page
+```
+
+- One task a line: `- [ ] <number> <title>`. The number before the first dot is the group; `owners` names groups (`"2"`) or a part of one (`"2.1"`). A task is done when its box is `[x]` on the integration branch.
+- The tasks of one group run one after the other, in the order of their numbers. Groups that `owners` lists run together when their folders do not overlap. A change that `owners` does not name runs as one line, task after task.
+- A task waits for a person when its group's heading ends with `(a person)`, when its title names a person of `people`, or when it says `[blocked: <why>]`. The tasks after it in its group wait until a person ticks it.
+- **Never put two task lines of groups that can run together next to each other.** Two branches that tick neighbouring lines conflict when they are merged. A heading and a blank line between groups is enough, as above; so is a note line under each task. `runline work check` warns when two such lines touch, naming the file and the lines. The merger also takes a conflict made only of ticks, but a file that never makes one is the cheaper guard.
+- An agent ticks only its own task, and never edits another task's line.
+
 ## `runline work check`
 
 Reads both files of the folder (or of `--root <folder>`), and starts no work: all it runs is `git`, asked whether the fleet file is tracked and whether the repository has a remote. With problems, it prints every one of both files and ends with 1. With two valid files it prints what was read, the defaults applied and what would be done, and ends with 0:
@@ -330,6 +354,7 @@ $ runline work check
              agent: claude -p {text} --output-format stream-json --verbose
   guard      removes PAYMENT_*, CLOUD_TOKEN from the environment of agents
              blocks api.payments.example
+             refuses in ctl: retry deploy
              protects .runline/, openspec/config.yaml
   release    production: the newest merge, approved by Ada, deployed by npm run deploy, checked by npm run check for 10m, back by npm run rollback
   defaults applied: none, every section is written
@@ -348,16 +373,18 @@ $ runline work check
     machines.viewer.runline  the runline command of that machine
     machines.viewer.slots    none: shown on the page, never given work
 
-What would be done:
-  queued     the open tasks of billing, then search, in that order
-  machines   alpha (16 slots) and laptop (3 slots) would take them, 19 agents at once at most; viewer is shown only
-  Which tasks are open, and which machine takes which, cannot be said yet: the queue and
-  the placement are not built (groups 2 and 3 of the plan).
+What would be done now:
+  start      nothing
+  missing    billing has no tasks.md in this folder
+             search has no tasks.md in this folder
+  machines   alpha (16 slots) and laptop (3 slots) take work, 19 agents at once at most; viewer is shown only
+  The tasks are read in this folder; the coordinator reads them on integ/main. Here a machine
+  takes work by its slots; when it runs, by its load and memory too.
 
 Both files are valid. Nothing was started.
 ```
 
-It does not yet list the items that would be queued, nor which machine would take which: that comes with the queue and the placement.
+With the `tasks.md` of the listed changes in the folder, it says what the coordinator would start now and on which machine, and why each other open task waits: the task before it, a task of another change it `waits` for, a folder another task takes, no free slot, or a person. Nothing runs during a check, so a machine takes work by its slots alone; the coordinator also weighs the load and memory each machine reports.
 
 ## `runline work init`
 
@@ -391,7 +418,7 @@ One machine of the fleet is the coordinator. It holds the queue, the leases and 
 runline work coordinator --project /srv/atlas
 ```
 
-Each machine with slots runs `runline work machine` in the folder of its own `fleet.yaml`. Under its `root`, it keeps one clone per project, `<root>/<project>`, and one folder per attempt, `<root>/.runline/attempts/`. Every few seconds it sends one line to the coordinator over ssh and reads one line back: what to run, what to stop. It listens on no port. Each agent runs in a process group of its own, whose id is written in the attempt's folder before the agent starts; if the machine's process dies, the next start of `runline work machine` stops that group, the agent and everything it started, and reports the attempt lost.
+It knows which machine of the fleet it is by its host name; when the fleet names it otherwise, `--machine alpha` says it, as for `runline work machine`. Each machine with slots runs `runline work machine` in the folder of its own `fleet.yaml`. Under its `root`, it keeps one clone per project, `<root>/<project>`, and one folder per attempt, `<root>/.runline/attempts/`. Every few seconds it sends one line to the coordinator over ssh and reads one line back: what to run, what to stop. It listens on no port. Each agent runs in a process group of its own, whose id is written in the attempt's folder before the agent starts; if the machine's process dies, the next start of `runline work machine` stops that group, the agent and everything it started, and reports the attempt lost.
 
 The machine's key on the coordinator forces the command and names the machine, so the key cannot speak for another machine nor run anything else:
 
@@ -401,11 +428,15 @@ command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,
 
 The coordinator merges one finished item at a time per project into the integration branch, runs the full suite and a review agent on the merge, and pushes only when both pass. A merge runs beside the coordinator's loop: while a long suite runs, machines are still synced and given work. Two items of one change often tick adjacent lines of the same `tasks.md`, which git calls a conflict; a conflict that is only ticks in `tasks.md` files is merged as the union of the ticks. Any other conflict fails the attempt, and the item is tried again from the new head.
 
-A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts.
+A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts. A request that `guard.forbid` names is refused and logged with the rule, whoever asks: with `forbid: [retry deploy]`, `runline work ctl retry --item atlas/billing/2.2` of a task titled "Deploy the worker" says `refused: the project forbids it: retry deploy`.
 
-### What an agent is given
+## The agent contract
 
-The instructions file begins with these lines, then a blank line, then the task and the rules of the project:
+This is all a project author needs to write an agent of their own, scripted or real. `agents.command` names it; by default it is `claude -p {text} --output-format stream-json --verbose`.
+
+**How it is started.** The command is one line split on spaces, with no shell. `{file}` becomes the path of the instructions file and `{text}` its text; with neither, the path is added last. Its input is closed: nobody answers a question. It runs in a checkout of the project made for this attempt: for `work` and `fix`, on the attempt's branch `run/<change>/<task>/a<n>`; for `review`, on the commit under review, with no branch.
+
+**The instructions file.** It begins with these lines, then a blank line, then the task, what counts as done and the rules of the project (`agents.rules`) word for word:
 
 ```text
 project: atlas
@@ -416,7 +447,27 @@ folders: packages/db, apps/api/src/billing
 numbers: migrations 0015 (0015_*.sql)
 ```
 
-`kind` is `work`, `fix` or `review`. The agent's environment holds `RUNLINE_INSTRUCTIONS`, the path of that file, and `RUNLINE_ATTEMPT`, the id of the attempt. A review ends its answer with one line per finding, each beginning `finding: `, or with the one line `review: clean`. A review that says neither counts as a finding.
+| Line | Holds |
+| --- | --- |
+| `project`, `change`, `task` | the item: `task` is the number of the line in `openspec/changes/<change>/tasks.md` |
+| `kind` | `work` (do the task), `fix` (fix what a review found, listed in the text) or `review` (judge the work, change nothing) |
+| `folders` | the folders the task owns, comma separated; empty when it owns none |
+| `numbers` | the numbers reserved for it, as `<resource> <number> (<file name>)`, comma separated; empty when none |
+
+**The environment.** The machine's environment, without every name `guard.removeEnv` lists, plus:
+
+| Variable | Holds |
+| --- | --- |
+| `RUNLINE_ATTEMPT` | the attempt id, `<project>/<change>/<task>/a<n>`; `n` counts every attempt of the item, reviews included |
+| `RUNLINE_INSTRUCTIONS` | the path of the instructions file |
+
+An agent that runs `runline work ctl` with `RUNLINE_ATTEMPT` set is always refused: an attempt never acts.
+
+**What `work` and `fix` must leave.** One commit or more on the branch, in which the task's line is ticked (`- [x] 2.2 ...`), the owned folders' tests pass (`tests.folders`, or `tests.full` when none is owned), and no file of `guard.protect` changed. The runner checks each of these itself after the agent ends; the agent's word counts for nothing. It pushes every new commit it sees while the agent runs, so the agent never pushes. Exit code 0 is required; any other code is a failure (`the agent ended with code N`) whatever was committed.
+
+**What `review` must print.** On its standard output, one line per finding, each beginning `finding: `, or the one line `review: clean`. Any other line is ignored; a review that prints neither counts as one finding. A stream-json agent says it in the `result` of its last line. Exit code 0 is required. A finding gives one `fix` attempt and a second review; findings after the fix count one failure.
+
+**Time and failures.** An attempt that outlives `agents.timeLimit` is stopped (SIGTERM, then SIGKILL) and fails. A task fails `agents.attempts` times at most before it stops for a person (`runline work ctl retry`). A machine that is lost, drained or paused for usage requeues the attempt without a failure, and the next one starts from the last pushed commit. The standard output and error are the attempt's log, kept on the coordinator 30 days.
 
 ## Not built yet
 

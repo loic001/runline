@@ -8,7 +8,7 @@ import { git } from '../adapters/lib/run.js';
 import { FLEET_FILE, HOSTS_FILE, OLD_FORMAT, readFleet } from '../hosts/config.js';
 import { readCapped, unreadable } from '../hosts/read.js';
 import { releaseElsewhere } from './core/report.js';
-import { WORK_FILE, describeFleet, describePlan, describeProblems, describeWork, formatProblem, readWork } from './core/index.js';
+import { WORK_FILE, describeFleet, describePlan, describeProblems, describeTouching, describeWork, formatProblem, readWork } from './core/index.js';
 
 export const CHECK_HELP = `runline work check: read ${WORK_FILE} and ${FLEET_FILE}, start nothing.
 
@@ -44,6 +44,12 @@ async function fleetGoesOut(root) {
   }
 }
 const GOES_OUT = `Note: ${FLEET_FILE} is tracked by git, and this repository has a remote: the addresses of your machines go wherever it is pushed.`;
+
+/** The tasks.md of each change run lists, from the folder: its text, or null when it is not there or not read. */
+async function tasksOf(root, work) {
+  const read = await Promise.all(work.run.map(({ change }) => textOf(root, join('openspec/changes', change, 'tasks.md'))));
+  return Object.fromEntries(work.run.map(({ change }, i) => [change, read[i].text ?? null]));
+}
 
 /** Reads both files of `root`. Gives, for each, `{ value, defaults, problems }`, the problems as lines. */
 export async function readBoth(root) {
@@ -86,7 +92,11 @@ export async function check(args, { print, complain, cwd }) {
     ...(fleet.value ? [describeFleet(fleet.value, fleet.defaults, FLEET_FILE)] : []),
   ];
   const problems = [...work.problems, ...fleet.problems];
-  if (!problems.length) said.push(describePlan(work.value, fleet.value), ...(note.length ? [note] : []), ['Both files are valid. Nothing was started.']);
+  if (!problems.length) {
+    const tasks = await tasksOf(root, work.value);
+    const touching = describeTouching(work.value, tasks);
+    said.push(describePlan(work.value, fleet.value, tasks), ...(touching.length ? [touching] : []), ...(note.length ? [note] : []), ['Both files are valid. Nothing was started.']);
+  }
   if (said.length) await print(`${said.map((lines) => lines.join('\n')).join('\n\n')}\n`);
   if (!problems.length) return 0;
   await complain(`${problems.join('\n')}\n\n${[...note, describeProblems(work.problems.length, fleet.problems.length, WORK_FILE, FLEET_FILE)].join('\n\n')}\n`);

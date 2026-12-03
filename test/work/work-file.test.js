@@ -24,8 +24,8 @@ test('the five-line file is accepted, and the defaults it takes are named', () =
     tests: { full: 'npm test', folders: {} },
     owners: {},
     numbered: {},
-    agents: { rules: null, timeLimit: { minutes: 120, written: '2h' }, attempts: 3, command: null },
-    guard: { removeEnv: [], blockHosts: [], protect: ['.runline/'] },
+    agents: { rules: null, timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3, command: null },
+    guard: { removeEnv: [], blockHosts: [], protect: ['.runline/'], forbid: [] },
     release: null,
   });
   assert.deepEqual(defaults, [
@@ -40,6 +40,7 @@ test('the five-line file is accepted, and the defaults it takes are named', () =
     { key: 'guard.removeEnv', value: 'nothing is removed from the environment of an agent' },
     { key: 'guard.blockHosts', value: 'no host is blocked' },
     { key: 'guard.protect', value: '.runline/' },
+    { key: 'guard.forbid', value: 'no ctl request is refused for the project' },
     { key: 'release', value: 'none: merged work is deployed nowhere' },
   ]);
 });
@@ -56,8 +57,8 @@ test('the whole file of the design is read, and takes no default', () => {
     tests: { full: 'npm test', folders: { 'packages/db': 'npm test -w db' } },
     owners: { billing: { 2: ['packages/db', 'apps/api/src/billing'] } },
     numbered: { migrations: { folder: 'packages/db/migrations', name: 'NNNN_*.sql' } },
-    agents: { rules: '.runline/rules.md', timeLimit: { minutes: 120, written: '2h' }, attempts: 3, command: 'claude -p {text} --output-format stream-json --verbose' },
-    guard: { removeEnv: ['PAYMENT_*', 'CLOUD_TOKEN'], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'] },
+    agents: { rules: '.runline/rules.md', timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3, command: 'claude -p {text} --output-format stream-json --verbose' },
+    guard: { removeEnv: ['PAYMENT_*', 'CLOUD_TOKEN'], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'], forbid: ['retry deploy'] },
     release: { stages: [{ name: 'production', from: 'merges', deploy: { kind: 'command', command: 'npm run deploy' }, check: 'npm run check', soakMs: 600_000, approve: ['Ada'], rollback: 'npm run rollback' }] },
   });
 });
@@ -65,13 +66,13 @@ test('the whole file of the design is read, and takes no default', () => {
 test('a section written empty is not a default, and a default is told only for what is not written', () => {
   const { work, defaults, problems } = read('ok-nothing-to-run');
   assert.deepEqual(problems, []);
-  assert.deepEqual(defaults.map((d) => d.key), ['agents.rules', 'agents.timeLimit', 'agents.attempts', 'agents.command', 'guard.removeEnv', 'guard.blockHosts', 'guard.protect', 'release']);
+  assert.deepEqual(defaults.map((d) => d.key), ['agents.rules', 'agents.timeLimit', 'agents.attempts', 'agents.command', 'guard.removeEnv', 'guard.blockHosts', 'guard.protect', 'guard.forbid', 'release']);
   assert.deepEqual([work.run, work.people, work.guard.protect], [[], [], ['.runline/']]);
   const blocks = read('ok-blocks');
   assert.deepEqual(blocks.problems, []);
   assert.deepEqual(blocks.work.run[1], { change: 'search', waits: [{ task: '4.2', after: { change: 'billing', task: '2.4' } }, { task: '1', after: { change: 'billing', task: '1.1' } }] });
-  assert.deepEqual([blocks.work.agents.timeLimit, blocks.work.guard.removeEnv, blocks.work.owners.billing], [{ minutes: 90, written: '90m' }, [], { 2: ['packages/db'], 2.1: ['apps/api/src/billing'] }]);
-  assert.deepEqual(blocks.defaults.map((d) => d.key), ['agents.rules', 'agents.attempts', 'agents.command', 'guard.protect', 'release']);
+  assert.deepEqual([blocks.work.agents.timeLimit, blocks.work.guard.removeEnv, blocks.work.owners.billing], [{ ms: 5_400_000, written: '90m' }, [], { 2: ['packages/db'], 2.1: ['apps/api/src/billing'] }]);
+  assert.deepEqual(blocks.defaults.map((d) => d.key), ['agents.rules', 'agents.attempts', 'agents.command', 'guard.protect', 'guard.forbid', 'release']);
 });
 
 test('a misspelled key is refused with its file, its line, its key and the nearest known key', () => {
@@ -86,7 +87,41 @@ test('a time limit written 2 is refused, naming the units it takes', () => {
   const [problem, ...more] = read('no-time-bare').problems;
   assert.deepEqual(more, []);
   assert.deepEqual([problem.line, problem.key], [7, 'agents.timeLimit']);
-  assert.equal(problem.message, 'takes a time with its unit, as 90m or 2h: a number alone has no unit (m for minutes, h for hours)');
+  assert.equal(problem.message, 'takes a time with its unit, as 90m or 2h: a number alone has no unit (s for seconds, m for minutes, h for hours)');
+});
+
+test('a time is written in seconds, minutes or hours, and read as milliseconds', () => {
+  const { work, problems } = read('ok-seconds');
+  assert.deepEqual(problems, []);
+  assert.deepEqual(work.agents.timeLimit, { ms: 45_000, written: '45s' });
+  assert.equal(work.release.stages[0].soakMs, 30_000);
+  assert.deepEqual(read('ok-blocks').work.agents.timeLimit, { ms: 5_400_000, written: '90m' });
+  assert.deepEqual(read('ok-smallest').work.agents.timeLimit, { ms: 7_200_000, written: '2h' });
+});
+
+test('guard.forbid names the ctl requests the project refuses: retry or hold, with the words of a task title (5.4)', () => {
+  const base = 'version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests: { full: npm test }\n';
+  const got = readWork(`${base}guard:\n  forbid: [retry deploy, hold]\n`);
+  assert.deepEqual(got.problems, []);
+  assert.deepEqual(got.work.guard.forbid, ['retry deploy', 'hold']);
+  assert.deepEqual(readWork(base).work.guard.forbid, [], 'nothing is forbidden by default');
+  assert.ok(readWork(base).defaults.some((d) => d.key === 'guard.forbid'));
+  const wrong = readWork(`${base}guard:\n  forbid: [deploy now]\n`);
+  assert.equal(wrong.work, null);
+  assert.deepEqual(wrong.problems.map((p) => [p.line, p.key]), [[7, 'guard.forbid[1]']]);
+  assert.match(wrong.problems[0].message, /retry or hold/);
+});
+
+test('a task may wait for several tasks of other changes, written as a list', () => {
+  const got = readWork('version: 1\nproject: atlas\nintegration: integ/main\nrun:\n  - billing\n  - search\n  - change: web\n    waits: { "1.2": [billing 2.4, search 1.1], "1.3": billing 2.5 }\ntests: { full: npm test }\n');
+  assert.deepEqual(got.problems, []);
+  assert.deepEqual(got.work.run[2].waits, [
+    { task: '1.2', after: { change: 'billing', task: '2.4' } },
+    { task: '1.2', after: { change: 'search', task: '1.1' } },
+    { task: '1.3', after: { change: 'billing', task: '2.5' } },
+  ]);
+  const unknown = readWork('version: 1\nproject: atlas\nintegration: integ/main\nrun:\n  - billing\n  - change: web\n    waits: { "1.2": [billing 2.4, search 1.1] }\ntests: { full: npm test }\n');
+  assert.deepEqual(unknown.problems.map((p) => [p.line, p.message]), [[7, 'waits for a change that run does not list']]);
 });
 
 test('a value with the shape of a secret is refused, and never printed', () => {

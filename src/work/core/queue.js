@@ -103,14 +103,15 @@ export function buildQueue({ work, tasks, active = [] }) {
       }
       const id = itemId(project, change, task.task);
       const folders = foldersOf(change, task.task);
-      const needs = waits.find((w) => w.task === task.task)?.after;
+      // of the tasks it waits for, the first still open
+      const needs = waits.filter((w) => w.task === task.task).map((w) => w.after).find((after) => isOpen.has(`${after.change} ${after.task}`));
       const other = busy.find((b) => b.id !== id && foldersOverlap(folders, b.folders));
       items.push({
         id, project, change, task: task.task, group: task.group, title: task.title, folders,
         numbered: Object.keys(work.numbered).filter((name) => folders.some((f) => holds(sameFolder(f), sameFolder(work.numbered[name].folder)))),
         rank: items.length,
         wait: before ? { kind: 'order', after: itemId(project, change, before.task) }
-          : needs && isOpen.has(`${needs.change} ${needs.task}`) ? { kind: 'depends', after: itemId(project, needs.change, needs.task) }
+          : needs ? { kind: 'depends', after: itemId(project, needs.change, needs.task) }
             : other ? { kind: 'owner', busy: other.id, folder: foldersOverlap(folders, other.folders) } : null,
       });
     }
@@ -129,6 +130,32 @@ function byNumber(a, b) {
 function ownerKey(owners, task) {
   const two = task.split('.').slice(0, 2).join('.');
   return Object.hasOwn(owners, two) ? two : Object.hasOwn(owners, task.split('.')[0]) ? task.split('.')[0] : null;
+}
+
+/**
+ * The task lines of a change that touch (no line between them) while their groups can run
+ * together: two owned groups whose folders do not overlap. Their ticks, merged from two
+ * branches, would conflict. Same input, same output.
+ * @param {{ work: object, tasks: Record<string, string | null> }} input
+ * @returns {{ change: string, line: number, task: string, next: string }[]} line: of the first, from 1
+ */
+export function touchingTicks({ work, tasks }) {
+  const out = [];
+  for (const { change } of work.run) {
+    const owners = work.owners[change];
+    if (!owners || tasks[change] == null) continue;
+    let before = null;
+    String(tasks[change]).split(/\r?\n/).forEach((line, i) => {
+      const [, , rest] = line.match(CHECKBOX) ?? [];
+      const [, task] = rest?.match(NUMBERED) ?? [];
+      const now = task && TASK.test(task) ? { task, key: ownerKey(owners, task), at: i + 1 } : null;
+      if (now && before && before.at === i && now.key !== null && before.key !== null && now.key !== before.key && foldersOverlap(owners[now.key], owners[before.key]) === null) {
+        out.push({ change, line: before.at, task: before.task, next: now.task });
+      }
+      before = now;
+    });
+  }
+  return out;
 }
 
 /**

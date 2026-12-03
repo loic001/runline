@@ -14,6 +14,7 @@ import { LOCK_FILE, STATE_FILE, reviewer, runCoordinator } from '../../src/work/
 import { fakeRunner } from './fakes/runner.js';
 import { ORDERS } from './fakes/messages.js';
 import { takeLock } from '../../src/work/lock.js';
+import { readFleet } from '../../src/hosts/config.js';
 import { LEASE_MS } from '../../src/work/core/types.js';
 import { highestPresent, numberedName, reserve } from '../../src/work/core/numbers.js';
 
@@ -62,6 +63,17 @@ test('an attempt runs, ends done with its pushed head, is acked, and the machine
   await fleet.machines.beta.agent.step();
   assert.deepEqual(fleet.machines.beta.runner.report(), []);
   assert.equal(fleet.state.list('events').findLast((e) => e.item === 'atlas/billing/1.1').state, 'merge-queued');
+});
+
+test('a fleet whose machines write limits, as fleet.yaml gives them, still places work within them', async () => {
+  const { fleet } = readFleet('version: 1\ncoordinator: alpha\naccounts:\n  main: subscription\nmachines:\n  alpha:\n    local: true\n    account: main\n    slots: 0\n  beta:\n    ssh: dev@10.0.0.12\n    root: /srv/atlas\n    account: main\n    slots: 2\n    limits: { load: 28, freeMemory: 16GB, freeDisk: 20% }\n');
+  const placed = fleetOf({ fleet });
+  await rounds(placed, 2);
+  assert.equal(attempt(placed.state, 'atlas/billing/1.1/a1')?.machine, 'beta', 'beta has room: 60 GB free over a 16 GB floor, load 1 of 28');
+  const full = fleetOf({ fleet });
+  full.machines.beta.metrics.ram = { total: 64 * GB, available: 16.5 * GB, pressure: 'normal' };
+  await rounds(full, 2);
+  assert.deepEqual(full.state.list('attempts'), [], 'under its 16GB floor plus one attempt, beta takes nothing');
 });
 
 test('a machine silent 3 minutes has its item resumed elsewhere from the last pushed commit, and is told to stop when it returns', async () => {
@@ -285,6 +297,26 @@ test('a fleet whose release machine is not the coordinator is refused at start, 
   assert.match(said.join(''), /release: is beta, not the coordinator alpha: the deploy and check commands run in the coordinator's process, and no other machine runs them yet\. Remove release, or name alpha/);
   assert.equal(existsSync(join(root, STATE_FILE)), false);
   assert.equal(existsSync(join(root, LOCK_FILE)), false);
+  rmSync(root, { recursive: true });
+});
+
+test('the coordinator is told its machine with --machine, as a machine is, when the host name is not the fleet\'s name', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'runline-named-'));
+  mkdirSync(join(root, '.runline'));
+  writeFileSync(join(root, '.runline/fleet.yaml'), 'version: 1\ncoordinator: alpha\naccounts:\n  main: subscription\nmachines:\n  alpha:\n    local: true\n    account: main\n    slots: 2\n');
+  // the lock is held, so a coordinator that knows it is alpha stops there, having started nothing
+  const held = takeLock(join(root, LOCK_FILE), { machine: 'alpha', pid: process.ppid, now: Date.UTC(2026, 0, 5, 9) });
+  const run = async (args) => {
+    const said = [];
+    return { code: await runCoordinator(['--root', root, ...args], { print: (t) => said.push(t), complain: (t) => said.push(t), cwd: root, hostname: 'workstation.local' }), said: said.join('') };
+  };
+  const unnamed = await run([]);
+  assert.match(unnamed.said, /the coordinator of this fleet is alpha, and this machine is workstation\. Run it there, or name it with --machine alpha/);
+  const named = await run(['--machine', 'alpha']);
+  assert.match(named.said, /another coordinator holds the lock: alpha/);
+  const other = await run(['--machine', 'beta']);
+  assert.match(other.said, /the coordinator of this fleet is alpha, and this machine is beta/);
+  held.release();
   rmSync(root, { recursive: true });
 });
 

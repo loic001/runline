@@ -33,6 +33,7 @@ export const WORK_SHAPES = {
   label: '^[a-z][A-Za-z0-9-]{0,31}$',
   numbered: '^(?!-)[A-MO-Za-z0-9._*-]*N{2,}[A-MO-Za-z0-9._*-]*$',
   env: '^[A-Za-z_][A-Za-z0-9_]{0,99}\\*?$',
+  forbid: '^(?:retry|hold)(?: \\S(?:[^\\n\\r]{0,78}\\S)?)?$',
   host: '^(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$',
 };
 const P = Object.fromEntries(Object.entries(WORK_SHAPES).map(([name, source]) => [name, new RegExp(source, 'u')]));
@@ -50,6 +51,7 @@ const TAKES = {
   glob: 'a file or a folder of the project, as openspec/config.yaml or .runline/',
   env: 'the name of an environment variable, as CLOUD_TOKEN or PAYMENT_*',
   host: 'the name of a host, as api.payments.example, without https:// or a path',
+  forbid: 'retry or hold, alone or with words of a task title, as retry deploy',
 };
 
 export const WORK_DEFAULTS = { timeLimit: '2h', attempts: 3, protect: ['.runline/'] };
@@ -155,8 +157,12 @@ export function readWork(text, { file = WORK_FILE } = {}) {
       const change = s.words(fields.get('change'), `${key}.change`, P.change, TAKES.change);
       const waits = [];
       for (const entry of s.free(fields.get('waits'), `${key}.waits`, P.task, 'the number of a task, as 4.2, written without zeros in front') ?? []) {
-        const after = s.words(entry.value, named(`${key}.waits`, entry.key), P.wait, 'a change and a task, as billing 2.4');
-        if (after) waits.push({ task: entry.key, after: { change: after.split(' ')[0], task: after.split(' ')[1] }, line: entry.line });
+        // one task it waits for, or a list of them
+        const where = named(`${key}.waits`, entry.key);
+        const afters = entry.value.kind === 'list'
+          ? (s.wordList(entry.value, where, 'a list of tasks of other changes, as [billing 2.4, search 1.1]', P.wait, 'a change and a task, as billing 2.4') ?? []).map((one) => one.value)
+          : [s.words(entry.value, where, P.wait, 'a change and a task, as billing 2.4')];
+        for (const after of afters) if (after) waits.push({ task: entry.key, after: { change: after.split(' ')[0], task: after.split(' ')[1] }, line: entry.line });
       }
       if (change) run.push({ change, waits, line: item.line, key });
     } else {
@@ -257,14 +263,14 @@ export function readWork(text, { file = WORK_FILE } = {}) {
   const told = (name) => Boolean(telling?.has(name));
   const agents = {
     rules: told('rules') ? s.words(telling.get('rules'), 'agents.rules', P.file, TAKES.file) : byDefault('agents.rules', 'no file: agents get no rules of the project', null),
-    timeLimit: told('timeLimit') ? s.unit(telling.get('timeLimit'), 'agents.timeLimit', 'time') : byDefault('agents.timeLimit', WORK_DEFAULTS.timeLimit, { minutes: 120, written: WORK_DEFAULTS.timeLimit }),
+    timeLimit: told('timeLimit') ? s.unit(telling.get('timeLimit'), 'agents.timeLimit', 'time') : byDefault('agents.timeLimit', WORK_DEFAULTS.timeLimit, { ms: 7_200_000, written: WORK_DEFAULTS.timeLimit }),
     attempts: told('attempts') ? s.number(telling.get('attempts'), 'agents.attempts', { least: 1, most: 10 }, 'a whole number from 1 to 10') : byDefault('agents.attempts', String(WORK_DEFAULTS.attempts), WORK_DEFAULTS.attempts),
     // null: the default agent, AGENT_COMMAND_DEFAULT
     command: told('command') ? s.words(telling.get('command'), 'agents.command', P.command, TAKES.command, { command: true }) : byDefault('agents.command', `the default agent, ${AGENT_COMMAND_DEFAULT}`, null),
   };
 
   // guard: enforced by the runner and the merge, not only said
-  const guarding = top.has('guard') ? s.map(top.get('guard'), 'guard', top.line('guard'), { known: ['removeEnv', 'blockHosts', 'protect'] }) : null;
+  const guarding = top.has('guard') ? s.map(top.get('guard'), 'guard', top.line('guard'), { known: ['removeEnv', 'blockHosts', 'protect', 'forbid'] }) : null;
   const guarded = (name, takes, pattern, each, value, given) => (guarding?.has(name)
     ? values(s.wordList(guarding.get(name), `guard.${name}`, takes, pattern, each) ?? [])
     : byDefault(`guard.${name}`, value, given));
@@ -272,6 +278,8 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     removeEnv: guarded('removeEnv', 'a list of names of environment variables', P.env, TAKES.env, 'nothing is removed from the environment of an agent', []),
     blockHosts: guarded('blockHosts', 'a list of names of hosts', P.host, TAKES.host, 'no host is blocked', []),
     protect: guarded('protect', 'a list of files and folders', P.glob, TAKES.glob, WORK_DEFAULTS.protect.join(', '), [...WORK_DEFAULTS.protect]),
+    // the ctl requests refused for this project, to anyone: `retry` or `hold`, alone or with words of the item's title (5.4)
+    forbid: guarded('forbid', 'a list of ctl requests', P.forbid, TAKES.forbid, 'no ctl request is refused for the project', []),
   };
 
   const release = top.has('release') ? readRelease(s, top, { people: top.has('people') ? people : [], byDefault }) : byDefault('release', 'none: merged work is deployed nowhere', null);
@@ -334,7 +342,7 @@ function readRelease(s, top, { people, byDefault }) {
     if (!stage.has('rollback')) byDefault(`${key}.rollback`, STAGE_DEFAULTS.rollback);
     return {
       key, fromLine: stage.line('from'), from,
-      stage: { name, from, deploy: deploy ? { kind: 'command', command: deploy } : { kind: 'branch' }, check, soakMs: (soak?.minutes ?? 0) * 60_000, approve: (approve ?? []).map((one) => one.value), rollback },
+      stage: { name, from, deploy: deploy ? { kind: 'command', command: deploy } : { kind: 'branch' }, check, soakMs: soak?.ms ?? 0, approve: (approve ?? []).map((one) => one.value), rollback },
     };
   });
   // Where each stage takes from: written, or the stage before. Judged only for stages read whole.

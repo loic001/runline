@@ -172,7 +172,9 @@ const judge = (verdict) => (request, view) => {
   const waiting = own.busy?.commit === args.commit && own.busy.life.state === 'awaiting-approval';
   if (own.ran.has(args.commit) && !waiting && !broken) return no(`${stage.name} already ran ${args.commit.slice(0, 12)}: a verdict is given before a run`);
   const approval = { project: project.project, stage: stage.name, commit: args.commit, verdict, by: caller.name, at: view.now, request: request.seq };
-  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} ${verdict === 'approve' ? 'approved' : 'refused'} ${args.commit.slice(0, 12)} for ${stage.name}` };
+  // a verdict may come before its run; said when the stage waits for another commit first
+  const first = own.busy?.life.state === 'awaiting-approval' && !waiting ? `; ${stage.name} awaits ${own.busy.commit.slice(0, 12)} first` : '';
+  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} ${verdict === 'approve' ? 'approved' : 'refused'} ${args.commit.slice(0, 12)} for ${stage.name}${first}` };
 };
 
 /**

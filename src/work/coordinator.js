@@ -18,7 +18,7 @@ import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
 import { REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId, stageBranch } from './core/types.js';
 import { encode, parseReport } from './core/protocol.js';
 import { releaseElsewhere } from './core/report.js';
-import { adoptable, attemptAfter, isLive, itemState, ordersFor, place, sameOrders } from './core/placement.js';
+import { adoptable, attemptAfter, fleetLimits, isLive, itemState, ordersFor, place, sameOrders } from './core/placement.js';
 import { buildQueue } from './core/queue.js';
 import { highestPresent, numberedName, reserve } from './core/numbers.js';
 import { nextRun, specOf } from './core/attempts.js';
@@ -210,7 +210,7 @@ export function createCoordinator(deps) {
     const decisions = place({
       now, startedAt, coordinator: me, live, runs,
       machines: machines.map(({ m, row }) => ({
-        row: { ...row, drained: row.drained ?? drainOf(wrong, m.name, now) }, slots: m.slots ?? 0, limits: m.limits ?? null, account: m.account ?? null,
+        row: { ...row, drained: row.drained ?? drainOf(wrong, m.name, now) }, slots: m.slots ?? 0, limits: fleetLimits(m.limits), account: m.account ?? null,
         pace: paces.get(m.account) ?? { kind: 'none', percent: 100, window: 'no account', resetAt: null },
       })),
     });
@@ -382,7 +382,7 @@ function writeEvents(state, queues, states, now) {
 function ctlView(state, queues, now) {
   return {
     now,
-    projects: queues.map(({ snapshot: { work } }) => ({ project: work.project, people: work.people ?? [], stages: work.release?.stages ?? [], forbids: [] })),
+    projects: queues.map(({ snapshot: { work } }) => ({ project: work.project, people: work.people ?? [], stages: work.release?.stages ?? [], forbids: work.guard.forbid })),
     items: queues.flatMap(({ queue }) => queue.items),
     controls: state.list('controls'),
     machines: state.list('machines'),
@@ -540,7 +540,7 @@ function option(args, name) {
   return values;
 }
 
-/** `runline work coordinator [--root <folder>] [--project <folder>]...`. Gives the exit code. */
+/** `runline work coordinator [--root <folder>] [--project <folder>]... [--machine <name>]`. Gives the exit code. */
 export async function runCoordinator(args, io) {
   const { print, complain, cwd = process.cwd(), hostname = osHostname() } = io;
   const root = resolve(cwd, option(args, '--root').at(-1) ?? '.');
@@ -553,13 +553,14 @@ export async function runCoordinator(args, io) {
     await complain(`${error.message}\n`);
     return 1;
   }
-  const me = nameOf(hostname);
+  // the fleet names its machines freely: --machine says which one this is, as for runline work machine
+  const me = option(args, '--machine').at(-1) ?? nameOf(hostname);
   if (!fleet.coordinator) {
     await complain(`${join(root, FLEET_FILE)} names no coordinator: no work is placed until one machine is named.\n`);
     return 1;
   }
   if (fleet.coordinator !== me) {
-    await complain(`the coordinator of this fleet is ${fleet.coordinator}, and this machine is ${me}. Run it there.\n`);
+    await complain(`the coordinator of this fleet is ${fleet.coordinator}, and this machine is ${me}. Run it there, or name it with --machine ${fleet.coordinator}.\n`);
     return 1;
   }
   const elsewhere = releaseElsewhere(fleet);

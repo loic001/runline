@@ -35,7 +35,7 @@ export const SEARCH = tasksMd([
 export const ITEMS = ['billing/1.1', 'billing/1.2', 'billing/2.1', 'billing/2.2', 'search/1.1', 'search/1.2', 'search/1.3', 'search/2.1'].map((t) => `atlas/${t}`);
 export const ORDER = [['billing/1.1', 'billing/1.2'], ['billing/2.1', 'billing/2.2'], ['search/1.1', 'search/1.2'], ['search/1.2', 'search/1.3'], ['search/1.3', 'search/2.1'], ['billing/2.1', 'search/1.2']].map((pair) => pair.map((t) => `atlas/${t}`));
 
-const workYaml = (small) => `version: 1
+const workYaml = (small, forbid = []) => `version: 1
 project: atlas
 integration: integ/main
 run:
@@ -56,7 +56,7 @@ agents:
   timeLimit: 30m
   attempts: 3
   command: node ${AGENT} {file}
-release:
+${forbid.length ? `guard:\n  forbid: [${forbid.join(', ')}]\n` : ''}release:
   stages:
     - name: development
       deploy: sh deploy.sh
@@ -109,11 +109,12 @@ machines:
 `;
 
 /**
- * @param {{ small?: boolean, plan?: Record<string, object>, faults?: string[] }} [options]
- *   small: billing group 1 alone (two tasks); plan: the agent's faults (agent.mjs); faults: stages whose check is red
+ * @param {{ small?: boolean, plan?: Record<string, object>, faults?: string[], forbid?: string[] }} [options]
+ *   small: billing group 1 alone (two tasks); plan: the agent's faults (agent.mjs); faults: stages whose check is red;
+ *   forbid: the work file's guard.forbid
  */
-export function world({ small = false, plan = {}, faults = [] } = {}) {
-  const repo = fakeRepo({ files: { ...FILES, '.runline/work.yaml': workYaml(small), 'openspec/changes/billing/tasks.md': small ? tasksMd([['1. Store', ['1.1 Add the accounts table', false], ['1.2 Add the invoices table', false]]]) : BILLING, ...(small ? {} : { 'openspec/changes/search/tasks.md': SEARCH }) } });
+export function world({ small = false, plan = {}, faults = [], forbid = [] } = {}) {
+  const repo = fakeRepo({ files: { ...FILES, '.runline/work.yaml': workYaml(small, forbid), 'openspec/changes/billing/tasks.md': small ? tasksMd([['1. Store', ['1.1 Add the accounts table', false], ['1.2 Add the invoices table', false]]]) : BILLING, ...(small ? {} : { 'openspec/changes/search/tasks.md': SEARCH }) } });
   const top = join(repo.folder, '..');
   // the person's checkout is the coordinator's folder: fleet.yaml and the state sit beside the project
   const root = repo.folder;
