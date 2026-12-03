@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
 import { REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId } from './core/types.js';
 import { encode, parseReport } from './core/protocol.js';
-import { adoptable, attemptAfter, isLive, itemState, ordersFor, place, sameOrders } from './core/placement.js';
+import { adoptable, attemptAfter, fleetLimits, isLive, itemState, ordersFor, place, sameOrders } from './core/placement.js';
 import { buildQueue } from './core/queue.js';
 import { highestPresent, numberedName, reserve } from './core/numbers.js';
 import { nextRun, specOf } from './core/attempts.js';
@@ -200,7 +200,7 @@ export function createCoordinator(deps) {
     const decisions = place({
       now, startedAt, coordinator: me, live, runs,
       machines: machines.map(({ m, row }) => ({
-        row: { ...row, drained: row.drained ?? drainOf(wrong, m.name, now) }, slots: m.slots ?? 0, limits: m.limits ?? null, account: m.account ?? null,
+        row: { ...row, drained: row.drained ?? drainOf(wrong, m.name, now) }, slots: m.slots ?? 0, limits: fleetLimits(m.limits), account: m.account ?? null,
         pace: paces.get(m.account) ?? { kind: 'none', percent: 100, window: 'no account', resetAt: null },
       })),
     });

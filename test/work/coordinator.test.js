@@ -14,6 +14,7 @@ import { LOCK_FILE, STATE_FILE, reviewer, runCoordinator } from '../../src/work/
 import { fakeRunner } from './fakes/runner.js';
 import { ORDERS } from './fakes/messages.js';
 import { takeLock } from '../../src/work/lock.js';
+import { readFleet } from '../../src/hosts/config.js';
 import { LEASE_MS } from '../../src/work/core/types.js';
 
 const slots = (by) => ({ ...FLEET, machines: FLEET.machines.map((m) => ({ ...m, slots: by[m.name] ?? 0 })) });
@@ -61,6 +62,17 @@ test('an attempt runs, ends done with its pushed head, is acked, and the machine
   await fleet.machines.beta.agent.step();
   assert.deepEqual(fleet.machines.beta.runner.report(), []);
   assert.equal(fleet.state.list('events').findLast((e) => e.item === 'atlas/billing/1.1').state, 'merge-queued');
+});
+
+test('a fleet whose machines write limits, as fleet.yaml gives them, still places work within them', async () => {
+  const { fleet } = readFleet('version: 1\ncoordinator: alpha\naccounts:\n  main: subscription\nmachines:\n  alpha:\n    local: true\n    account: main\n    slots: 0\n  beta:\n    ssh: dev@10.0.0.12\n    root: /srv/atlas\n    account: main\n    slots: 2\n    limits: { load: 28, freeMemory: 16GB, freeDisk: 20% }\n');
+  const placed = fleetOf({ fleet });
+  await rounds(placed, 2);
+  assert.equal(attempt(placed.state, 'atlas/billing/1.1/a1')?.machine, 'beta', 'beta has room: 60 GB free over a 16 GB floor, load 1 of 28');
+  const full = fleetOf({ fleet });
+  full.machines.beta.metrics.ram = { total: 64 * GB, available: 16.5 * GB, pressure: 'normal' };
+  await rounds(full, 2);
+  assert.deepEqual(full.state.list('attempts'), [], 'under its 16GB floor plus one attempt, beta takes nothing');
 });
 
 test('a machine silent 3 minutes has its item resumed elsewhere from the last pushed commit, and is told to stop when it returns', async () => {

@@ -59,6 +59,18 @@ export function roomShare(metrics) {
 
 const PACED_SLOTS = { free: (slots) => slots, unread: (slots) => slots, half: (slots) => Math.floor(slots / 2), none: () => 0, paused: () => 0 };
 
+/**
+ * A machine's limits as fleet.yaml's reader gives them (`16GB`, `20%`), in the units headroom
+ * reads: bytes of memory, a share of the disk from 0 to 1. Null where none is written.
+ * @param {{ load: number | null, freeMemory: { megabytes: number } | null, freeDisk: { percent: number } | null } | null | undefined} limits
+ * @returns {{ load: number | null, freeMemory: number | null, freeDisk: number | null } | null}
+ */
+export const fleetLimits = (limits) => (limits ? {
+  load: limits.load ?? null,
+  freeMemory: limits.freeMemory ? limits.freeMemory.megabytes * 1024 * 1024 : null,
+  freeDisk: limits.freeDisk ? limits.freeDisk.percent / 100 : null,
+} : null);
+
 /** The free memory under which a machine takes nothing and stops its youngest attempt. */
 const memoryFloor = (metrics, limits) => limits?.freeMemory ?? metrics.ram.total * LIMITS.saturated.ramFree;
 
