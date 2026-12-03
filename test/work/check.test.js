@@ -136,6 +136,28 @@ owners:
   assert.deepEqual(everything(root), before, 'nothing was written');
 });
 
+test('two groups that can run together with touching task lines: a warning that names the lines, and still 0', async (t) => {
+  const work = 'version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing, search]\ntests: { full: npm test }\nowners:\n  billing:\n    "1": [db]\n    "2": [web]\n    "3": [db/migrations]\n';
+  const root = place(t, { work, fleet: FLEET['ok-whole'] });
+  for (const [change, text] of Object.entries({
+    // 1.2 and 2.1 touch, groups 1 and 2 run together; so do 2.1 and 3.1; 3.1 and 1.3 touch, but db/migrations is inside db: never together
+    billing: '# Tasks\n\n- [ ] 1.1 Add the accounts table\n- [ ] 1.2 Add the invoices table\n- [ ] 2.1 Show the invoices\n- [ ] 3.1 Add a migration\n- [ ] 1.3 Index the invoices\n',
+    // no owners: one line of work, task after task, so nothing runs together
+    search: '- [ ] 1.1 Index\n- [ ] 2.1 Rank\n',
+  })) {
+    mkdirSync(join(root, 'openspec/changes', change), { recursive: true });
+    writeFileSync(join(root, 'openspec/changes', change, 'tasks.md'), text);
+  }
+  const got = await check(root);
+  assert.deepEqual([got.code, got.err], [0, '']);
+  const warnings = got.out.split('\n').filter((line) => line.startsWith('Warning: '));
+  assert.deepEqual(warnings, [
+    'Warning: openspec/changes/billing/tasks.md:4 and :5, tasks 1.2 and 2.1 touch, and their groups can run together: two ticks merged at once conflict. Put a line between them (docs/work.md, "Writing tasks.md").',
+    'Warning: openspec/changes/billing/tasks.md:5 and :6, tasks 2.1 and 3.1 touch, and their groups can run together: two ticks merged at once conflict. Put a line between them (docs/work.md, "Writing tasks.md").',
+  ]);
+  assert.match(got.out, /Both files are valid\. Nothing was started\.\n$/);
+});
+
 test('every problem of both files is printed at once, with file, line, key and nearest key; it ends with 1', async (t) => {
   const root = place(t, { work: WORK['no-many-at-once'], fleet: FLEET['no-many-at-once'] });
   const got = await check(root);

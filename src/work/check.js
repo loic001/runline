@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { git } from '../adapters/lib/run.js';
 import { FLEET_FILE, HOSTS_FILE, OLD_FORMAT, readFleet } from '../hosts/config.js';
 import { readCapped, unreadable } from '../hosts/read.js';
-import { WORK_FILE, describeFleet, describePlan, describeProblems, describeWork, formatProblem, readWork } from './core/index.js';
+import { WORK_FILE, describeFleet, describePlan, describeProblems, describeTouching, describeWork, formatProblem, readWork } from './core/index.js';
 
 export const CHECK_HELP = `runline work check: read ${WORK_FILE} and ${FLEET_FILE}, start nothing.
 
@@ -89,7 +89,11 @@ export async function check(args, { print, complain, cwd }) {
     ...(fleet.value ? [describeFleet(fleet.value, fleet.defaults, FLEET_FILE)] : []),
   ];
   const problems = [...work.problems, ...fleet.problems];
-  if (!problems.length) said.push(describePlan(work.value, fleet.value, await tasksOf(root, work.value)), ...(note.length ? [note] : []), ['Both files are valid. Nothing was started.']);
+  if (!problems.length) {
+    const tasks = await tasksOf(root, work.value);
+    const touching = describeTouching(work.value, tasks);
+    said.push(describePlan(work.value, fleet.value, tasks), ...(touching.length ? [touching] : []), ...(note.length ? [note] : []), ['Both files are valid. Nothing was started.']);
+  }
   if (said.length) await print(`${said.map((lines) => lines.join('\n')).join('\n\n')}\n`);
   if (!problems.length) return 0;
   await complain(`${problems.join('\n')}\n\n${[...note, describeProblems(work.problems.length, fleet.problems.length, WORK_FILE, FLEET_FILE)].join('\n\n')}\n`);

@@ -3,7 +3,7 @@
 import { printable } from './secret.js';
 import { parseItemId, stageBranch } from './types.js';
 import { byRoom } from './placement.js';
-import { buildQueue, foldersOverlap } from './queue.js';
+import { buildQueue, foldersOverlap, touchingTicks } from './queue.js';
 import { sameFolder } from './work-file.js';
 
 const LABEL = 11;
@@ -138,6 +138,11 @@ export function describePlan(work, fleet, tasks) {
     `  The tasks are read in this folder; the coordinator reads them on ${work.integration}. Here a machine`,
     '  takes work by its slots; when it runs, by its load and memory too.',
   ]);
+}
+
+/** One warning a pair of task lines that touch while their groups can run together (touchingTicks). */
+export function describeTouching(work, tasks) {
+  return clean(touchingTicks({ work, tasks }).map(({ change, line, task, next }) => `Warning: openspec/changes/${change}/tasks.md:${line} and :${line + 1}, tasks ${task} and ${next} touch, and their groups can run together: two ticks merged at once conflict. Put a line between them (docs/work.md, "Writing tasks.md").`));
 }
 
 /** The last line of a check with problems: how many, where, and what stops. */

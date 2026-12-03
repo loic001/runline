@@ -6,7 +6,7 @@ export { MAX_FILE, parseYaml, toPlain } from './yaml.js';
 export { UNITS } from './units.js';
 export { MAX_WORDS, MAX_KEY, formatProblem, named, open } from './shape.js';
 export { WORK_FILE, WORK_SHAPES, WORK_DEFAULTS, AGENT_COMMAND_DEFAULT, readWork, sameFolder } from './work-file.js';
-export { describeWork, describeFleet, describePlan, describeProblems } from './report.js';
+export { describeWork, describeFleet, describePlan, describeProblems, describeTouching } from './report.js';
 export { projectName, yamlWord, workYaml, fleetYaml } from './init.js';
 // The shapes and the pure parts of the work (docs/work-architecture.md). Each line names its part.
 export { LEASE_MS, STATUS_EVERY_MS, STATUS_STALE_MS, LOG_KEEP_MS, REQUEST_KEEP_MS, ATTEMPT_KINDS, FAIL_KINDS, REQUEUE_WHYS, ATTEMPT_MOVES, STAGE_MOVES, TABLES, isSha, itemId, parseItemId, attemptId, parseAttemptId, attemptBranch, stageBranch, canMove } from './types.js';

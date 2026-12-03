@@ -313,6 +313,29 @@ people: [Ada, yes]
 .runline/work.yaml:10  people: write true or false, or quote the word
 ```
 
+## Writing tasks.md
+
+runline reads the `tasks.md` of each change `run` lists, on the integration branch. Write it so that it is read as you mean and so that two agents' ticks merge without a conflict:
+
+```markdown
+## 1. Store
+
+- [ ] 1.1 Add the accounts table, and verify a duplicate email is refused
+  - Note: the table of the design, nothing more.
+- [ ] 1.2 Add the invoices table, and verify an invoice needs an account
+
+## 2. Page
+
+- [ ] 2.1 Show the invoices, and verify the list is paged
+- [ ] 2.2 Ask Ada for the wording of the empty page
+```
+
+- One task a line: `- [ ] <number> <title>`. The number before the first dot is the group; `owners` names groups (`"2"`) or a part of one (`"2.1"`). A task is done when its box is `[x]` on the integration branch.
+- The tasks of one group run one after the other, in the order of their numbers. Groups that `owners` lists run together when their folders do not overlap. A change that `owners` does not name runs as one line, task after task.
+- A task waits for a person when its group's heading ends with `(a person)`, when its title names a person of `people`, or when it says `[blocked: <why>]`. The tasks after it in its group wait until a person ticks it.
+- **Never put two task lines of groups that can run together next to each other.** Two branches that tick neighbouring lines conflict when they are merged. A heading and a blank line between groups is enough, as above; so is a note line under each task. `runline work check` warns when two such lines touch, naming the file and the lines. The merger also takes a conflict made only of ticks, but a file that never makes one is the cheaper guard.
+- An agent ticks only its own task, and never edits another task's line.
+
 ## `runline work check`
 
 Reads both files of the folder (or of `--root <folder>`), and starts no work: all it runs is `git`, asked whether the fleet file is tracked and whether the repository has a remote. With problems, it prints every one of both files and ends with 1. With two valid files it prints what was read, the defaults applied and what would be done, and ends with 0:

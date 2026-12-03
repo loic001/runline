@@ -132,6 +132,32 @@ function ownerKey(owners, task) {
 }
 
 /**
+ * The task lines of a change that touch (no line between them) while their groups can run
+ * together: two owned groups whose folders do not overlap. Their ticks, merged from two
+ * branches, would conflict. Same input, same output.
+ * @param {{ work: object, tasks: Record<string, string | null> }} input
+ * @returns {{ change: string, line: number, task: string, next: string }[]} line: of the first, from 1
+ */
+export function touchingTicks({ work, tasks }) {
+  const out = [];
+  for (const { change } of work.run) {
+    const owners = work.owners[change];
+    if (!owners || tasks[change] == null) continue;
+    let before = null;
+    String(tasks[change]).split(/\r?\n/).forEach((line, i) => {
+      const [, , rest] = line.match(CHECKBOX) ?? [];
+      const [, task] = rest?.match(NUMBERED) ?? [];
+      const now = task && TASK.test(task) ? { task, key: ownerKey(owners, task), at: i + 1 } : null;
+      if (now && before && before.at === i && now.key !== null && before.key !== null && now.key !== before.key && foldersOverlap(owners[now.key], owners[before.key]) === null) {
+        out.push({ change, line: before.at, task: before.task, next: now.task });
+      }
+      before = now;
+    });
+  }
+  return out;
+}
+
+/**
  * The first folder two lists of owned folders share, or null. A folder holds what is below it:
  * `packages/db` and `packages/db/migrations` overlap. Used by placement within one tick. 2.4.
  * @param {string[]} a
