@@ -59,9 +59,9 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     return { dir, state: join(dir, 'state.json'), file: join(dir, 'instructions.md'), log: join(dir, 'log'), tree: join(dir, 'tree') };
   };
 
-  const save = (rec) => {
+  const save = (rec, report = rec.report) => {
     const { state } = paths(rec.id);
-    writeFileSync(`${state}.tmp`, JSON.stringify({ id: rec.id, report: rec.report, forgotten: rec.forgotten, logAcked: rec.logAt }));
+    writeFileSync(`${state}.tmp`, JSON.stringify({ id: rec.id, report, forgotten: rec.forgotten, logAcked: rec.logAt }));
     renameSync(`${state}.tmp`, state);
   };
 
@@ -75,6 +75,8 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (rec.report.state === 'running') {
       rec.report = { id: rec.id, state: 'requeued', endedAt: clock.now(), why: 'lost' };
       save(rec);
+      const { tree } = paths(rec.id);
+      if (existsSync(tree)) git(join(folder, rec.id.split('/')[0]), ['worktree', 'remove', '--force', tree]).catch(() => {});
     }
     records.set(rec.id, rec);
   }
@@ -173,7 +175,6 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       child.once('error', (error) => resolve({ code: null, error }));
       child.once('close', (code, signal) => resolve({ code: code ?? (signal ? 128 : null) }));
     });
-    rec.child = child;
     const timer = new AbortController();
     const late = clock.sleep(Math.max(0, deadline - clock.now()), timer.signal).then(() => 'late');
     const first = await Promise.race([ended, late, rec.stopped]);
@@ -187,7 +188,6 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       grace.abort();
     }
     const got = await ended;
-    rec.child = null;
     flushOut();
     flushErr();
     return { ...got, timedOut, output };
@@ -195,10 +195,11 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
 
   // ------------------------------------------------------------------ one attempt
   const finish = async (rec, report) => {
-    rec.report = rec.requeue ? { id: rec.id, state: 'requeued', endedAt: clock.now(), why: rec.requeue } : { id: rec.id, endedAt: clock.now(), ...report };
-    rec.active = false;
-    save(rec);
+    const last = rec.requeue ? { id: rec.id, state: 'requeued', endedAt: clock.now(), why: rec.requeue } : { id: rec.id, endedAt: clock.now(), ...report };
+    save(rec, last); // on disk first: a crash during the cleanup still resends it
     if (existsSync(paths(rec.id).tree)) await git(join(folder, rec.spec.project), ['worktree', 'remove', '--force', paths(rec.id).tree]);
+    rec.report = last;
+    rec.active = false;
   };
 
   async function attempt(rec) {
@@ -284,7 +285,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       mkdirSync(paths(spec.id).dir, { recursive: true });
       let stop;
       const rec = {
-        id: spec.id, spec, active: true, forgotten: false, logAt: 0, logText: '', pushed: null, requeue: null, child: null,
+        id: spec.id, spec, active: true, forgotten: false, logAt: 0, logText: '', pushed: null, requeue: null,
         report: { id: spec.id, state: 'running', startedAt: clock.now(), head: null },
         stopped: new Promise((resolve) => { stop = resolve; }),
       };

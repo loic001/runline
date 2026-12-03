@@ -116,6 +116,25 @@ test('an attempt the machine was running when it died is reported requeued, lost
   assert.deepEqual(runner.running(), []);
 });
 
+test('the worktree of an attempt cut short by a crash is removed when the runner starts again', async () => {
+  const repo = fakeRepo();
+  const spec = specOn(repo);
+  const { runner, folder } = runnerFor({ sleepMs: 20_000 });
+  runner.start(spec);
+  const tree = join(folder, '.runline/attempts/atlas_billing_2.2_a1/tree');
+  for (let i = 0; i < 100 && !existsSync(join(tree, 'README.md')); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  const state = join(folder, '.runline/attempts/atlas_billing_2.2_a1/state.json');
+  const kept = readFileSync(state, 'utf8');
+  runner.stop(spec.id, 'drain');
+  await ended(runner, spec.id);
+  repo.git('-C', join(folder, 'atlas'), 'worktree', 'add', '-q', '--detach', tree, spec.from);
+  writeFileSync(state, kept);
+  const again = createRunner({ clock, folder, env: {} });
+  assert.equal(again.report()[0].why, 'lost');
+  for (let i = 0; i < 100 && existsSync(tree); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(existsSync(tree), false);
+});
+
 test('an attempt whose repository cannot be cloned fails and says why in its log', async () => {
   const { runner } = runnerFor({});
   const spec = specOn(fakeRepo(), { repo: join(temp('nothing'), 'missing.git') });
