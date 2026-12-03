@@ -50,7 +50,8 @@ function world({ files = {} } = {}) {
     const branch = `run/billing/${task}/a${n}`;
     const from = repo.head(`origin/${repo.integration}`);
     repo.git('checkout', '-q', '-B', branch, from);
-    repo.write(files);
+    if (typeof files === 'function') files(repo);
+    else repo.write(files);
     const head = repo.commit(`task ${task}`);
     repo.git('push', '-q', 'origin', branch);
     for (const extra of push) repo.git('push', '-q', 'origin', `${head}:refs/heads/${extra}`);
@@ -253,6 +254,26 @@ test('a protected file refuses the merge with the file named, and the item stops
   assert.equal(w.suites.length, 0);
   await w.step();
   assert.equal(w.state.list('merges').length, 1);
+});
+
+test('a protected file renamed away or deleted refuses the merge: the old name is a change', async () => {
+  const w = world({ files: { '.runline/work.yaml': 'version: 1\n', '.runline/rules.md': 'rules\n' } });
+  const before = w.remoteTip();
+  w.finish('2.1', (repo) => repo.git('mv', '.runline/work.yaml', 'notes.yaml'));
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule, row(w, '2.1').life.file], ['refused', 'protected-file', '.runline/work.yaml']);
+  w.finish('2.2', (repo) => repo.git('rm', '-q', '.runline/rules.md'));
+  await w.step();
+  assert.deepEqual([row(w, '2.2').life.rule, row(w, '2.2').life.file], ['protected-file', '.runline/rules.md']);
+});
+
+test('a numbered file renamed into a number another item holds is refused as an added file', async () => {
+  const w = world();
+  w.state.put('reservations', { id: 'atlas/migrations/2', project: 'atlas', resource: 'migrations', number: 2, item: 'atlas/billing/1.4', state: 'held', at: 1 });
+  w.finish('2.1', (repo) => repo.git('mv', 'packages/db/migrations/0001_init.sql', 'packages/db/migrations/0002_init.sql'));
+  await w.step();
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule], ['refused', 'number-used']);
 });
 
 test('a number held for another item is refused, and so is one already on the integration branch; a free one merges', async () => {

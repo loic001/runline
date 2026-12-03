@@ -279,7 +279,8 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       if (run.error || run.timedOut || rec.requeue) return facts;
     }
     if (!facts.testsGreen) return facts;
-    const changed = (await must(tree, ['diff', '--name-only', spec.from, head], 'git diff')).split('\n').filter(Boolean);
+    // a rename as its two names: a protected file moved away is changed
+    const changed = (await must(tree, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', spec.from, head], 'git diff')).split('\n').filter(Boolean);
     const touched = protectedFiles(changed, spec.protect);
     facts.checksGreen = touched.length === 0;
     facts.checksOutput = touched.length ? `protected files changed: ${touched.join(', ')}` : '';

@@ -205,6 +205,22 @@ test('a change to a protected file fails the checks, and the tests ran in the at
   assert.equal(testEnv.RUNLINE_ATTEMPT, spec.id);
 });
 
+test('a protected file renamed away fails the checks under its old name', async () => {
+  const script = join(temp('agent'), 'move.sh');
+  writeFileSync(script, [
+    'git mv .runline/work.yaml notes.yaml',
+    "sed 's/- \\[ \\] 2.2 /- [x] 2.2 /' openspec/changes/billing/tasks.md > t && mv t openspec/changes/billing/tasks.md",
+    'git add -A && git -c user.name=agent -c user.email=agent@atlas.example -c commit.gpgsign=false commit -qm move',
+    '',
+  ].join('\n'));
+  const { runner } = runnerFor({});
+  const spec = specOn(fakeRepo({ files: { '.runline/work.yaml': 'version: 1\n' } }), { command: `sh ${script}`, protect: ['.runline/'] });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'checks-red']);
+  assert.match(got.reason.output, /\.runline\/work\.yaml/);
+});
+
 test('a review runs on the head it was given, pushes nothing, and reports its findings', async () => {
   const repo = fakeRepo();
   const work = specOn(repo);

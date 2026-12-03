@@ -146,7 +146,8 @@ export function createMerger(deps) {
     return start({ item, attempt, head }, context);
   }
 
-  const touchedBy = async (integration, head) => lines((await g('diff', '--name-only', `origin/${integration}...${head}`)).out);
+  /** Every file the branch changes, a rename as its two names: a protected file moved away is changed. */
+  const touchedBy = async (integration, head) => lines((await g('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', `origin/${integration}...${head}`)).out);
 
   /**
    * The files whose added lines have the shape of a secret. A file's header runs from its
@@ -170,7 +171,7 @@ export function createMerger(deps) {
   /** For each numbered file the branch adds: who else holds its number. */
   async function numbersIn(work, integration, head, item) {
     const out = [];
-    const added = lines((await g('diff', '--name-only', '--diff-filter=A', `origin/${integration}...${head}`)).out);
+    const added = lines((await g('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=A', `origin/${integration}...${head}`)).out);
     for (const [resource, { folder: where, name }] of Object.entries(work.numbered ?? {})) {
       const prefix = `${where.replace(/\/+$/, '')}/`;
       for (const file of added.filter((f) => f.startsWith(prefix) && !f.slice(prefix.length).includes('/'))) {

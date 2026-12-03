@@ -446,7 +446,7 @@ async function branchNumbersOf(snapshot, branches, git = realGit) {
   const { newestBranches } = await import('./state.js');
   const out = [];
   for (const [item, { head }] of Object.entries(newestBranches(branches))) {
-    const got = await git(snapshot.folder, ['diff', '--name-only', '--diff-filter=A', `refs/remotes/origin/${snapshot.work.integration}...${head}`]);
+    const got = await git(snapshot.folder, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=A', `refs/remotes/origin/${snapshot.work.integration}...${head}`]);
     if (got.code !== 0) throw new Error(`${snapshot.folder}: the files of ${head.slice(0, 12)} cannot be read: ${got.err.trim()}`);
     const added = got.out.split('\n').filter(Boolean);
     for (const [resource, { folder, name }] of numbered) {
