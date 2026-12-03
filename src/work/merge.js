@@ -9,10 +9,13 @@
 // with no job of its own (a crash) records it merged if the remote has it, or runs it again.
 
 import { exec } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { git as realGit } from './git.js';
 import { redact } from '../redact.js';
 import { SECRET_SHAPES } from './core/secret.js';
 import { nextMerge, refusals } from './core/merge-order.js';
+import { unionOfTicks } from './core/tick-merge.js';
 import { parseAttemptId } from './core/types.js';
 
 /** The subject of the merge commit of one attempt. The rebuild of a lost state reads it back. */
@@ -44,6 +47,7 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'runline', GIT_AUTHOR_EMAIL: 'runline@localh
 const OUTPUT_KEEP = 4000;
 const SUITE_LIMIT_MS = 30 * 60_000;
 const LIVE = new Set(['ordered', 'running']);
+const TASKS_FILE = /^openspec\/changes\/[^/]+\/tasks\.md$/;
 
 /** The last words of an output, with nothing of a secret in it. */
 const shortOutput = (text) => redact(String(text).slice(-OUTPUT_KEEP));
@@ -238,8 +242,9 @@ export function createMerger(deps) {
   async function mergeJob({ item, attempt, head }, context, signal) {
     const { work, integration } = context;
     await clean(integration);
-    const merged = await g('merge', '--no-ff', '--no-edit', '-m', mergeSubject(item.id, attempt.id), head);
-    if (merged.code !== 0) {
+    const subject = mergeSubject(item.id, attempt.id);
+    const merged = await g('-c', 'merge.conflictStyle=diff3', 'merge', '--no-ff', '--no-edit', '-m', subject, head);
+    if (merged.code !== 0 && !(await ticksOnly(subject))) {
       await clean(integration);
       return { kind: 'red', output: `the branch does not merge into ${integration}:\n${merged.out}${merged.err}` };
     }
@@ -269,6 +274,24 @@ export function createMerger(deps) {
       return { kind: 'raced' };
     }
     return { kind: 'merged', commit };
+  }
+
+  /**
+   * A merge stopped by conflicts that are only ticks in tasks.md files: each is written as the
+   * union of its ticks and the merge is committed. Any other conflict: false, nothing resolved.
+   */
+  async function ticksOnly(subject) {
+    const conflicted = lines((await g('diff', '--name-only', '--diff-filter=U')).out);
+    if (!conflicted.length || !conflicted.every((file) => TASKS_FILE.test(file))) return false;
+    const resolved = [];
+    for (const file of conflicted) {
+      const text = unionOfTicks(await readFile(join(folder, file), 'utf8'));
+      if (text === null) return false;
+      resolved.push([file, text]);
+    }
+    for (const [file, text] of resolved) await writeFile(join(folder, file), text);
+    await must('add', '--', ...conflicted);
+    return (await g('commit', '-q', '--no-verify', '-m', subject)).code === 0;
   }
 
   /** A finished job's result, written once, when its row still says merging. */

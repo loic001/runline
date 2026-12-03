@@ -399,6 +399,8 @@ The machine's key on the coordinator forces the command and names the machine, s
 command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... beta
 ```
 
+The coordinator merges one finished item at a time per project into the integration branch, runs the full suite and a review agent on the merge, and pushes only when both pass. A merge runs beside the coordinator's loop: while a long suite runs, machines are still synced and given work. Two items of one change often tick adjacent lines of the same `tasks.md`, which git calls a conflict; a conflict that is only ticks in `tasks.md` files is merged as the union of the ticks. Any other conflict fails the attempt, and the item is tried again from the new head.
+
 A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts.
 
 ### What an agent is given

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createMerger } from '../../src/work/merge.js';
 import { openFakeState } from './fakes/state.js';
 import { fakeClock } from './fakes/clock.js';
-import { fakeRepo, gitSync } from './fakes/repo.js';
+import { fakeRepo, gitSync, tasksMd } from './fakes/repo.js';
 import { SECRETS } from './fixtures.js';
 
 const WORK = { integration: 'integ/main', tests: { full: 'npm test', folders: {} }, agents: { attempts: 3 }, guard: { protect: ['.runline/'] }, numbered: { migrations: { folder: 'packages/db/migrations', name: 'NNNN_*.sql' } } };
@@ -352,4 +352,41 @@ test('the merge review has an id of its own, never an attempt\'s: m and the numb
   w.finish('2.1', { 'a.txt': 'a\n' }, { n: 3 });
   await w.step();
   assert.deepEqual(w.reviews.map((r) => r.spec.id), ['atlas/billing/2.1/m3']);
+});
+
+const TASKS = 'openspec/changes/billing/tasks.md';
+const tasksWith = (ticked, more = {}) => tasksMd([['2. Store', ...['2.1 Make the table', '2.2 Fill the table', '2.3 Index it'].map((title) => [more[title] ?? title, ticked.includes(title.slice(0, 3))])]]);
+
+test('two attempts that tick adjacent lines of one tasks.md: the second merges with both ticks, and the suite runs on it', async () => {
+  const w = world({ files: { [TASKS]: tasksWith([]) } });
+  w.finish('2.1', { [TASKS]: tasksWith(['2.1']), 'a.txt': 'a\n' });
+  w.finish('2.2', { [TASKS]: tasksWith(['2.2']), 'b.txt': 'b\n' });
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  await w.step();
+  assert.equal(row(w, '2.2').life.state, 'merged', JSON.stringify(row(w, '2.2').life));
+  assert.equal(w.remoteFile(TASKS), tasksWith(['2.1', '2.2']).trim());
+  assert.equal(w.remoteFile('b.txt'), 'b');
+  assert.equal(w.suites.length, 2);
+  assert.equal(gitSync(w.repo.remote, 'log', '-1', '--format=%s', w.remoteTip()), 'Merge atlas/billing/2.2 (atlas/billing/2.2/a1)');
+  assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
+});
+
+test('a conflict in tasks.md that is not only ticks, or a conflict in another file too, stays red', async () => {
+  const w = world({ files: { [TASKS]: tasksWith([]) } });
+  w.finish('2.1', { [TASKS]: tasksWith(['2.1']) });
+  w.finish('2.2', { [TASKS]: tasksWith(['2.2'], { '2.1 Make the table': '2.1 Make the big table' }) });
+  await w.step();
+  await w.step();
+  assert.equal(row(w, '2.2').life.state, 'red');
+  assert.match(w.state.get('attempts', 'atlas/billing/2.2/a1').life.reason.output, /does not merge/);
+  assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
+
+  const v = world({ files: { [TASKS]: tasksWith([]), 'shared.txt': 'one\n' } });
+  v.finish('2.1', { [TASKS]: tasksWith(['2.1']), 'shared.txt': 'two\n' });
+  v.finish('2.2', { [TASKS]: tasksWith(['2.2']), 'shared.txt': 'three\n' });
+  await v.step();
+  await v.step();
+  assert.equal(row(v, '2.2').life.state, 'red');
+  assert.equal(v.remoteFile(TASKS), tasksWith(['2.1']).trim(), 'nothing of 2.2 reached the branch');
 });
