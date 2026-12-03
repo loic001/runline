@@ -130,6 +130,16 @@ test('an attempt the machine was running when it died is reported requeued, lost
   assert.deepEqual(runner.running(), []);
 });
 
+test('an attempt whose folder was made but whose state was not written when the machine died is reported requeued, lost, and never run', async () => {
+  const { folder } = runnerFor({});
+  const spec = specOn(fakeRepo());
+  mkdirSync(join(folder, '.runline', 'attempts', spec.id.replaceAll('/', '_')), { recursive: true });
+  const { runner } = runnerFor({ commit: true, tick: true }, { folder });
+  runner.start(spec);
+  assert.deepEqual(runner.report().map((r) => [r.id, r.state, r.why]), [[spec.id, 'requeued', 'lost']]);
+  assert.deepEqual(runner.running(), []);
+});
+
 test('the worktree of an attempt cut short by a crash is removed when the runner starts again', async () => {
   const repo = fakeRepo();
   const spec = specOn(repo);

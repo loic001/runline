@@ -77,8 +77,15 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
 
   // What a crash left: each attempt folder is an id never run again; one that was running is lost.
   for (const name of existsSync(top) ? readdirSync(top) : []) {
-    const { state, log } = paths(name.replaceAll('_', '/'));
-    if (!existsSync(state)) continue;
+    const id = name.replaceAll('_', '/');
+    const { state, log } = paths(id);
+    if (!existsSync(state)) {
+      // made, then the process died before its state was written: a start cut short, never run again, said lost
+      const rec = { id, report: { id, state: 'requeued', endedAt: clock.now(), why: 'lost' }, forgotten: false, active: false, logAt: 0, logText: '' };
+      save(rec);
+      records.set(id, rec);
+      continue;
+    }
     const kept = JSON.parse(readFileSync(state, 'utf8'));
     const logAt = kept.logAcked ?? 0;
     const rec = { id: kept.id, report: kept.report, forgotten: kept.forgotten, active: false, logAt, logText: existsSync(log) ? readFileSync(log, 'utf8').slice(logAt) : '' };
