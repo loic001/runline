@@ -428,6 +428,8 @@ command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,
 
 The coordinator merges one finished item at a time per project into the integration branch, runs the full suite and a review agent on the merge, and pushes only when both pass. A merge runs beside the coordinator's loop: while a long suite runs, machines are still synced and given work. Two items of one change often tick adjacent lines of the same `tasks.md`, which git calls a conflict; a conflict that is only ticks in `tasks.md` files is merged as the union of the ticks. Any other conflict fails the attempt, and the item is tried again from the new head.
 
+Before merging, the merger reads the branch itself and refuses it, stopping the item for a person, when: the attempt is not the live one; a file of `guard.protect` is changed, renamed away or deleted; a numbered file takes a number another item holds; an added line has the shape of a secret; the branch was pushed to `main`, `dev` or the integration branch; the item's own task is not ticked; or a `tasks.md` of any change is changed in any other way than that one line going from `[ ]` to `[x]`. The runner holds a work or fix attempt to the same rule on task lists, so a done attempt is one the merger takes.
+
 A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log`, `approve`, `refuse`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts. A request that `guard.forbid` names is refused and logged with the rule, whoever asks: with `forbid: [retry deploy]`, `runline work ctl retry --item atlas/billing/2.2` of a task titled "Deploy the worker" says `refused: the project forbids it: retry deploy`.
 
 ## The agent contract
@@ -463,7 +465,7 @@ numbers: migrations 0015 (0015_*.sql)
 
 An agent that runs `runline work ctl` with `RUNLINE_ATTEMPT` set is always refused: an attempt never acts.
 
-**What `work` and `fix` must leave.** One commit or more on the branch, in which the task's line is ticked (`- [x] 2.2 ...`), the owned folders' tests pass (`tests.folders`, or `tests.full` when none is owned), and no file of `guard.protect` changed. The runner checks each of these itself after the agent ends; the agent's word counts for nothing. It pushes every new commit it sees while the agent runs, so the agent never pushes. Exit code 0 is required; any other code is a failure (`the agent ended with code N`) whatever was committed.
+**What `work` and `fix` must leave.** One commit or more on the branch, in which the task's line is ticked (`- [x] 2.2 ...`) and no other line of any `tasks.md` changed, the owned folders' tests pass (`tests.folders`, or `tests.full` when none is owned), and no file of `guard.protect` changed. The runner checks each of these itself after the agent ends; the agent's word counts for nothing. It pushes every new commit it sees while the agent runs, so the agent never pushes. Exit code 0 is required; any other code is a failure (`the agent ended with code N`) whatever was committed.
 
 **What `review` must print.** On its standard output, one line per finding, each beginning `finding: `, or the one line `review: clean`. Any other line is ignored; a review that prints neither counts as one finding. A stream-json agent says it in the `result` of its last line. Exit code 0 is required. A finding gives one `fix` attempt and a second review; findings after the fix count one failure.
 

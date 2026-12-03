@@ -229,6 +229,22 @@ test('a protected file renamed away fails the checks under its old name', async 
   assert.match(got.reason.output, /\.runline\/work\.yaml/);
 });
 
+test('an attempt that changes a tasks.md beyond its own tick fails the checks, as the merger would refuse it', async () => {
+  const script = join(temp('agent'), 'more.sh');
+  writeFileSync(script, [
+    "sed 's/- \\[ \\] 2.2 /- [x] 2.2 /' openspec/changes/billing/tasks.md > t && mv t openspec/changes/billing/tasks.md",
+    "echo '- [ ] 2.3 A task the agent added' >> openspec/changes/billing/tasks.md",
+    'echo x > work.txt && git add -A && git -c user.name=agent -c user.email=agent@atlas.example -c commit.gpgsign=false commit -qm more',
+    '',
+  ].join('\n'));
+  const { runner } = runnerFor({});
+  const spec = specOn(fakeRepo(), { command: `sh ${script}` });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason?.kind], ['failed', 'checks-red']);
+  assert.match(got.reason.output, /openspec\/changes\/billing\/tasks\.md/);
+});
+
 test('a review runs on the head it was given, pushes nothing, and reports its findings', async () => {
   const repo = fakeRepo();
   const work = specOn(repo);

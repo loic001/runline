@@ -10,6 +10,42 @@ const TICK = (task) => `- [x] ${task}`;
 /** Whether a tasks.md ticks the task. */
 export const isTicked = (tasksMd, task) => new RegExp(`^\\s*- \\[x\\] ${task.replaceAll('.', '\\.')}(?:\\s|$)`, 'm').test(tasksMd ?? '');
 
+/** Whether a path is the task list of a change, `openspec/changes/<change>/tasks.md`. */
+export const isTasksFile = (path) => /^openspec\/changes\/[^/]+\/tasks\.md$/.test(path);
+
+const OPEN_TASK = /^(\s*- )\[ \]( .*)$/;
+
+/** Whether `after` is `before` with one line changed: the open line of the task, ticked. */
+function onlyItsTick(before, after, task) {
+  const was = before.split('\n');
+  const now = after.split('\n');
+  if (was.length !== now.length) return false;
+  const changed = was.flatMap((line, i) => (line === now[i] ? [] : [i]));
+  if (changed.length !== 1) return false;
+  const open = OPEN_TASK.exec(was[changed[0]]);
+  return Boolean(open) && now[changed[0]] === `${open[1]}[x]${open[2]}` && isTicked(now[changed[0]], task);
+}
+
+/**
+ * What a branch did to the task lists, against the one rule the runner and the merger share:
+ * the only change a branch may make to any `openspec/changes/<change>/tasks.md` is its own
+ * task's line going from `[ ]` to `[x]`. `files` are the task lists the branch changed, each
+ * before and after (null when absent). `ticks`: its own line was ticked and nothing else of
+ * that file changed; `others`: every task list changed in any other way.
+ * @param {{ change: string, task: string, files: { path: string, before: string | null, after: string | null }[] }} input
+ * @returns {{ file: string, ticks: boolean, others: string[] }}
+ */
+export function tasksChanges({ change, task, files }) {
+  const file = `openspec/changes/${change}/tasks.md`;
+  let ticks = false;
+  const others = [];
+  for (const { path, before, after } of files) {
+    if (path === file && before !== null && after !== null && onlyItsTick(before, after, task)) ticks = true;
+    else others.push(path);
+  }
+  return { file, ticks, others };
+}
+
 const globRe = (pattern) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\0').replace(/\*/g, '[^/]*').replaceAll('\0', '.*')}$`);
 
 /** The changed files that `protect` covers: a folder ending in /, a file, or a glob. */

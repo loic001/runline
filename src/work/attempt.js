@@ -17,7 +17,7 @@ import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileS
 import { uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { git as nodeGit } from './git.js';
-import { attemptEnv, findingsOf, instructions, isTicked, ownedTests, protectedFiles, verdict } from './core/attempts.js';
+import { attemptEnv, findingsOf, instructions, isTasksFile, isTicked, ownedTests, protectedFiles, tasksChanges, verdict } from './core/attempts.js';
 import { AGENT_COMMAND_DEFAULT } from './core/work-file.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
 import { readStreamLine } from './core/usage.js';
@@ -284,8 +284,19 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     // a rename as its two names: a protected file moved away is changed
     const changed = (await must(tree, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', spec.from, head], 'git diff')).split('\n').filter(Boolean);
     const touched = protectedFiles(changed, spec.protect);
-    facts.checksGreen = touched.length === 0;
-    facts.checksOutput = touched.length ? `protected files changed: ${touched.join(', ')}` : '';
+    // the merger's rule on task lists, so a done attempt is one the merger takes
+    const fileAt = async (commit, path) => {
+      const got = await git(tree, ['show', `${commit}:${path}`]);
+      return got.code === 0 ? got.out : null;
+    };
+    const files = [];
+    for (const path of changed.filter(isTasksFile)) files.push({ path, before: await fileAt(spec.from, path), after: await fileAt(head, path) });
+    const { others } = tasksChanges({ change: spec.change, task: spec.task, files });
+    facts.checksGreen = touched.length === 0 && others.length === 0;
+    facts.checksOutput = [
+      touched.length ? `protected files changed: ${touched.join(', ')}` : '',
+      others.length ? `task lists changed beyond the tick of ${spec.task}: ${others.join(', ')}` : '',
+    ].filter(Boolean).join('; ');
     return facts;
   }
 

@@ -5,17 +5,20 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createMerger } from '../../src/work/merge.js';
+import { nextRun as realNextRun } from '../../src/work/core/attempts.js';
 import { openFakeState } from './fakes/state.js';
 import { fakeClock } from './fakes/clock.js';
 import { fakeRepo, gitSync, tasksMd } from './fakes/repo.js';
 import { SECRETS } from './fixtures.js';
 
 const WORK = { integration: 'integ/main', tests: { full: 'npm test', folders: {} }, agents: { attempts: 3 }, guard: { protect: ['.runline/'] }, numbered: { migrations: { folder: 'packages/db/migrations', name: 'NNNN_*.sql' } } };
+const TASKS = 'openspec/changes/billing/tasks.md';
+const tasksWith = (ticked, more = {}) => tasksMd([['2. Store', ...['2.1 Make the table', '2.2 Fill the table', '2.3 Index it'].map((title) => [more[title] ?? title, ticked.includes(title.slice(0, 3))])]]);
 const itemOf = (task, rank, folders = []) => ({ id: `atlas/billing/${task}`, project: 'atlas', change: 'billing', task, group: task.split('.')[0], title: `Task ${task}`, folders, numbered: [], rank, wait: null });
 
 /** A coordinator clone of the remote, as the merger sees it, and a way to push an attempt branch the way a machine does. */
 function world({ files = {} } = {}) {
-  const repo = fakeRepo({ files: { 'packages/db/migrations/0001_init.sql': 'create table a;\n', ...files } });
+  const repo = fakeRepo({ files: { 'packages/db/migrations/0001_init.sql': 'create table a;\n', [TASKS]: tasksWith([]), ...files } });
   repo.git('push', '-q', 'origin', repo.integration);
   const folder = `${repo.folder}-coordinator`;
   gitSync(repo.folder, 'clone', '-q', repo.remote, folder);
@@ -43,8 +46,8 @@ function world({ files = {} } = {}) {
   const read = async () => ({ work: WORK, items: [...items], project: {} });
   const merger = createMerger({ clock, state, project: 'atlas', folder, review, shell, nextRun, specOf, read });
 
-  /** Pushes `run/billing/<task>/a<n>` from the base of the integration branch, as a machine does. */
-  const finish = (task, files, { n = 1, rank = Number(task.split('.')[1]), folders = [], push = [] } = {}) => {
+  /** Pushes `run/billing/<task>/a<n>` from the base of the integration branch, as a machine does: its task ticked, unless `tick: false` or the files write tasks.md themselves. */
+  const finish = (task, files, { n = 1, rank = Number(task.split('.')[1]), folders = [], push = [], tick = true } = {}) => {
     const id = `atlas/billing/${task}`;
     if (!items.some((i) => i.id === id)) items.push(itemOf(task, rank, folders));
     const branch = `run/billing/${task}/a${n}`;
@@ -52,6 +55,7 @@ function world({ files = {} } = {}) {
     repo.git('checkout', '-q', '-B', branch, from);
     if (typeof files === 'function') files(repo);
     else repo.write(files);
+    if (tick && !(TASKS in files) && existsSync(join(repo.folder, TASKS))) repo.write({ [TASKS]: readFileSync(join(repo.folder, TASKS), 'utf8').replace(`- [ ] ${task} `, `- [x] ${task} `) });
     const head = repo.commit(`task ${task}`);
     repo.git('push', '-q', 'origin', branch);
     for (const extra of push) repo.git('push', '-q', 'origin', `${head}:refs/heads/${extra}`);
@@ -276,6 +280,34 @@ test('a numbered file renamed into a number another item holds is refused as an 
   assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule], ['refused', 'number-used']);
 });
 
+test('an attempt that ticks tasks it did not do, or writes anything else in a tasks.md, is refused with the file', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  w.finish('2.1', { [TASKS]: tasksWith(['2.1', '2.2', '2.3']), 'a.txt': 'a\n' });
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule, row(w, '2.1').life.file], ['refused', 'tasks-file', TASKS]);
+  const v = world({ files: { 'openspec/changes/search/tasks.md': tasksMd([['1. Index', ['1.1 Index it', false]]]) } });
+  v.finish('2.1', { 'openspec/changes/search/tasks.md': tasksMd([['1. Index', ['1.1 Index it', true]]]) });
+  await v.step();
+  assert.deepEqual([row(v, '2.1').life.rule, row(v, '2.1').life.file], ['tasks-file', 'openspec/changes/search/tasks.md']);
+  const u = world();
+  u.finish('2.1', { [TASKS]: `${tasksWith(['2.1'])}\n- [ ] 2.4 A task the agent added\n` });
+  await u.step();
+  assert.deepEqual([row(u, '2.1').life.rule, row(u, '2.1').life.file], ['tasks-file', TASKS]);
+});
+
+test('a done head without its own tick is refused, and the item stops for a person instead of asking to merge forever', async () => {
+  const w = world();
+  const before = w.remoteTip();
+  w.finish('2.1', { 'a.txt': 'a\n' }, { tick: false });
+  await w.step();
+  assert.equal(w.remoteTip(), before);
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.rule, row(w, '2.1').life.file], ['refused', 'not-ticked', TASKS]);
+  const verdict = realNextRun({ attempts: w.state.list('attempts'), control: w.state.get('controls', 'atlas/billing/2.1'), allowed: 3 });
+  assert.equal(verdict.kind, 'stopped');
+});
+
 test('a number held for another item is refused, and so is one already on the integration branch; a free one merges', async () => {
   const w = world();
   w.state.put('reservations', { id: 'atlas/migrations/2', project: 'atlas', resource: 'migrations', number: 2, item: 'atlas/billing/1.4', state: 'held', at: 1 });
@@ -384,8 +416,6 @@ test('the merge review has an id of its own, never an attempt\'s: m and the numb
   assert.deepEqual(w.reviews.map((r) => r.spec.id), ['atlas/billing/2.1/m3']);
 });
 
-const TASKS = 'openspec/changes/billing/tasks.md';
-const tasksWith = (ticked, more = {}) => tasksMd([['2. Store', ...['2.1 Make the table', '2.2 Fill the table', '2.3 Index it'].map((title) => [more[title] ?? title, ticked.includes(title.slice(0, 3))])]]);
 
 test('two attempts that tick adjacent lines of one tasks.md: the second merges with both ticks, and the suite runs on it', async () => {
   const w = world({ files: { [TASKS]: tasksWith([]) } });
@@ -402,14 +432,14 @@ test('two attempts that tick adjacent lines of one tasks.md: the second merges w
   assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
 });
 
-test('a conflict in tasks.md that is not only ticks, or a conflict in another file too, stays red', async () => {
+test('a tasks.md changed beyond a tick is refused before any merge; a conflict in another file beside the ticks stays red', async () => {
   const w = world({ files: { [TASKS]: tasksWith([]) } });
   w.finish('2.1', { [TASKS]: tasksWith(['2.1']) });
   w.finish('2.2', { [TASKS]: tasksWith(['2.2'], { '2.1 Make the table': '2.1 Make the big table' }) });
   await w.step();
   await w.step();
-  assert.equal(row(w, '2.2').life.state, 'red');
-  assert.match(w.state.get('attempts', 'atlas/billing/2.2/a1').life.reason.output, /does not merge/);
+  assert.deepEqual([row(w, '2.2').life.state, row(w, '2.2').life.rule], ['refused', 'tasks-file']);
+  assert.equal(w.remoteFile(TASKS), tasksWith(['2.1']).trim(), 'nothing of 2.2 reached the branch');
   assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
 
   const v = world({ files: { [TASKS]: tasksWith([]), 'shared.txt': 'one\n' } });

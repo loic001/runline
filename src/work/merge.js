@@ -17,6 +17,7 @@ import { SECRET_SHAPES } from './core/secret.js';
 import { nextMerge, refusals } from './core/merge-order.js';
 import { unionOfTicks } from './core/tick-merge.js';
 import { parseAttemptId } from './core/types.js';
+import { isTasksFile, tasksChanges } from './core/attempts.js';
 
 /** The subject of the merge commit of one attempt. The rebuild of a lost state reads it back. */
 export const mergeSubject = (item, attempt) => `Merge ${item} (${attempt})`;
@@ -47,7 +48,6 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'runline', GIT_AUTHOR_EMAIL: 'runline@localh
 const OUTPUT_KEEP = 4000;
 const SUITE_LIMIT_MS = 30 * 60_000;
 const LIVE = new Set(['ordered', 'running']);
-const TASKS_FILE = /^openspec\/changes\/[^/]+\/tasks\.md$/;
 
 /** The last words of an output, with nothing of a secret in it. */
 const shortOutput = (text) => redact(String(text).slice(-OUTPUT_KEEP));
@@ -168,6 +168,20 @@ export function createMerger(deps) {
     return [...found];
   }
 
+  /** A file as a commit holds it, or null. */
+  const fileAt = async (commit, path) => {
+    const got = await g('show', `${commit}:${path}`);
+    return got.code === 0 ? got.out : null;
+  };
+
+  /** What the branch did to the task lists since it left the integration branch (`tasksChanges`). */
+  async function tasksIn(integration, head, item, changed) {
+    const base = await must('merge-base', `origin/${integration}`, head);
+    const files = [];
+    for (const path of changed.filter(isTasksFile)) files.push({ path, before: await fileAt(base, path), after: await fileAt(head, path) });
+    return tasksChanges({ change: item.change, task: item.task, files });
+  }
+
   /** For each numbered file the branch adds: who else holds its number. */
   async function numbersIn(work, integration, head, item) {
     const out = [];
@@ -223,9 +237,11 @@ export function createMerger(deps) {
     const row = { project, item: item.id, attempt: attempt.id };
     // a review reads the attempt's head and makes no branch: only a newer work or fix supersedes it
     const live = attempt.life.state === 'done' && !attemptsOf(item.id).some((other) => other.n > attempt.n && other.kind !== 'review');
+    const changed = await touchedBy(integration, head);
     const found = refusals({
-      attempt, live, changed: await touchedBy(integration, head), protect: work.guard?.protect ?? [],
+      attempt, live, changed, protect: work.guard?.protect ?? [],
       numbers: await numbersIn(work, integration, head, item), secrets: await secretsIn(integration, head),
+      tasks: await tasksIn(integration, head, item, changed),
       pushedTo: await pushedTo(attempt, integration, head), integration,
     });
     if (found.length) return refuse(attempt, row, now, found);
@@ -292,7 +308,7 @@ export function createMerger(deps) {
    */
   async function ticksOnly(subject) {
     const conflicted = lines((await g('diff', '--name-only', '--diff-filter=U')).out);
-    if (!conflicted.length || !conflicted.every((file) => TASKS_FILE.test(file))) return false;
+    if (!conflicted.length || !conflicted.every(isTasksFile)) return false;
     const resolved = [];
     for (const file of conflicted) {
       const text = unionOfTicks(await readFile(join(folder, file), 'utf8'));
