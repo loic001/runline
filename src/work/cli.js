@@ -19,15 +19,16 @@ export const COMMANDS = {
   machine: { about: 'take work from the coordinator on this machine', run: later('./machine.js', 'runMachine') },
   sync: { about: 'what a machine says to the coordinator, over ssh', run: later('./sync.js', 'runSync') },
   ctl: { about: 'status, items, pause, resume, drain, retry, hold, log, approve, refuse', run: later('./ctl.js', 'runCtl') },
-  report: { about: 'what a run did, and what held it back', group: '6b', run: later('./proof.js', 'runReport') },
+  report: { about: 'what a run did, and what held it back; --compare <state A> <state B>', run: later('./proof.js', 'runReport') },
 };
 
 const built = () => Object.entries(COMMANDS).filter(([, command]) => command.group === undefined);
+const unbuilt = () => Object.entries(COMMANDS).filter(([, command]) => command.group !== undefined);
 const line = ([name, { about }]) => `  runline work ${name.padEnd(12)}${about}\n`;
 
 export const help = () => `runline work: run the tasks of a project on your machines.
 
-${built().map(line).join('')}${built().length ? '\nNot built yet:\n' : 'None is built yet:\n'}${Object.entries(COMMANDS).filter(([, command]) => command.group !== undefined).map(line).join('')}
+${built().map(line).join('')}${unbuilt().length ? `\nNot built yet:\n${unbuilt().map(line).join('')}` : ''}
     --root <folder>    read this folder instead of the current one
     --help
 

@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
 import { REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId } from './core/types.js';
 import { encode, parseReport } from './core/protocol.js';
-import { adoptable, attemptAfter, isLive, itemState, ordersFor, place, sameOrders } from './core/placement.js';
+import { adoptable, attemptAfter, isLive, itemState, ordersFor, place, sameOrders, whyNotStarted } from './core/placement.js';
 import { buildQueue } from './core/queue.js';
 import { highestPresent, numberedName, reserve } from './core/numbers.js';
 import { nextRun, specOf } from './core/attempts.js';
@@ -179,7 +179,9 @@ export function createCoordinator(deps) {
         if (liveRow && !liveRow.spec) adopted.push({ item, row: liveRow });
         const next = item.wait ? { kind: 'wait' } : parts.nextRun({ attempts: rows, control, allowed: work.agents?.attempts ?? 3 });
         const newest = rows.at(-1);
-        states.set(item.id, itemState({ item, control, next, live: liveRow, merge: newest ? state.get('merges', newest.id) : null }));
+        const derived = itemState({ item, control, next, live: liveRow, merge: newest ? state.get('merges', newest.id) : null });
+        // a ready item keeps, as its cause, why it was not started: a person paused it, or what placement says below
+        states.set(item.id, derived.state === 'ready' ? { ...derived, cause: paused ? 'person' : 'head' } : derived);
         if (next.kind === 'run' && !item.wait && !paused && !liveRow) wanted.push({ item, next, rows });
       }
       // numbers for every item about to run, in queue order, before any spec names them
@@ -205,13 +207,16 @@ export function createCoordinator(deps) {
       }
     }
 
-    const decisions = place({
+    const view = {
       now, startedAt, coordinator: me, live, runs,
       machines: machines.map(({ m, row }) => ({
         row: { ...row, drained: row.drained ?? drainOf(wrong, m.name, now) }, slots: m.slots ?? 0, limits: m.limits ?? null, account: m.account ?? null,
         pace: paces.get(m.account) ?? { kind: 'none', percent: 100, window: 'no account', resetAt: null },
       })),
-    });
+    };
+    const decisions = place(view);
+    for (const [item, cause] of whyNotStarted(view, decisions)) states.set(item, { ...states.get(item), cause });
+    const slots = Object.fromEntries(fleet.machines.map((m) => [m.name, { slots: m.work === false ? 0 : m.slots ?? 0, account: m.account ?? null }]));
 
     state.transaction(() => {
       for (const r of reserved) state.put('reservations', { ...r, id: `${r.project}/${r.resource}/${r.number}` });
@@ -236,6 +241,7 @@ export function createCoordinator(deps) {
       }
       writeOrders(state, fleet, now);
       writeEvents(state, queues, states, now);
+      writeFleet(state, slots, now);
     });
   }
 
@@ -375,6 +381,16 @@ function writeEvents(state, queues, states, now) {
     delete after[item];
   }
   state.put('meta', { name: 'items', items: after });
+}
+
+/**
+ * Step 5: the slots and account of each machine, kept with the time they changed, so the record
+ * of a run says how many slots it had (the report's idle slot time).
+ */
+function writeFleet(state, machines, now) {
+  const history = state.get('meta', 'fleet')?.history ?? [];
+  if (JSON.stringify(history.at(-1)?.machines) === JSON.stringify(machines)) return;
+  state.put('meta', { name: 'fleet', history: [...history, { at: now, machines }] });
 }
 
 function ctlView(state, queues, now) {

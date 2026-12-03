@@ -2,7 +2,7 @@
 // Pure: a view in, decisions out. The page's next machine reads the same headroom.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { headroom, leaseOf, place } from '../../src/work/core/placement.js';
+import { headroom, leaseOf, place, whyNotStarted } from '../../src/work/core/placement.js';
 import { nextMachine, readMetrics } from '../../src/core/machines.js';
 import { LEASE_MS } from '../../src/work/core/types.js';
 import { ORDERS } from './fakes/messages.js';
@@ -152,4 +152,42 @@ test('an ordered attempt counts against the slots, and an item with a live attem
   assert.deepEqual(place(view({ machines: [one], live: [live('atlas/billing/1.1/a1', 'alpha', NOW, 'ordered')], runs: [run('1.2')] })), []);
   const two = machine('alpha', { slots: 2 });
   assert.deepEqual(place(view({ machines: [two], live: [live('atlas/billing/1.1/a1', 'alpha', NOW, 'ordered')], runs: [run('1.1')] })), []);
+});
+
+// ---------------------------------------------------------------- why a ready run was not started (6b.2)
+
+const notStarted = (v, parts) => Object.fromEntries(whyNotStarted(v, place(v, parts), parts));
+
+test('a ready run not started is said to wait for a slot when every slot is taken', () => {
+  const v = view({ machines: [machine('alpha', { slots: 1 })], runs: [run('1.1'), run('1.2')] });
+  assert.deepEqual(notStarted(v), { 'atlas/billing/1.2': 'slots' });
+  const full = view({ machines: [machine('alpha', { slots: 1 })], live: [live('atlas/search/1.1/a1', 'alpha', NOW - 60_000)], runs: [run('1.1')] });
+  assert.deepEqual(notStarted(full), { 'atlas/billing/1.1': 'slots' });
+});
+
+test('it waits for the usage of its account when the pace took the slots that were free', () => {
+  const half = { kind: 'half', percent: 85, window: 'week' };
+  const v = view({ machines: [machine('alpha', { slots: 2, pace: half })], live: [live('atlas/search/1.1/a1', 'alpha', NOW - 60_000)], runs: [run('1.1')] });
+  assert.deepEqual(notStarted(v), { 'atlas/billing/1.1': 'usage' });
+  assert.deepEqual(notStarted(view({ machines: [machine('alpha', { pace: { kind: 'paused', resetAt: null } })], runs: [run('1.1')] })), { 'atlas/billing/1.1': 'usage' });
+});
+
+test('it waits for a machine when slots are free but no machine can take work: lost, drained, away or saturated', () => {
+  for (const one of [
+    machine('alpha', { row: { lastSyncAt: NOW - LEASE_MS - 1 } }),
+    machine('alpha', { row: { drained: { by: 'maya', why: 'disk', at: NOW } } }),
+    machine('alpha', { row: { away: 'on battery' } }),
+    machine('alpha', { m: { cores: 4, load: 7 } }),
+  ]) assert.deepEqual(notStarted(view({ machines: [one], runs: [run('1.1')] })), { 'atlas/billing/1.1': 'machine' });
+});
+
+test('it waits for a folder when a run started in the same tick owns one of its folders', () => {
+  const overlap = (a, b) => a.find((x) => b.includes(x)) ?? null;
+  const v = view({ machines: [machine('alpha', { slots: 4 })], runs: [run('1.1', ['db']), run('1.2', ['db']), run('1.3', ['web'])] });
+  assert.deepEqual(notStarted(v, { overlap }), { 'atlas/billing/1.2': 'owner' });
+});
+
+test('a run that started is not named, and a tick with no run names nothing', () => {
+  assert.deepEqual(notStarted(view({ machines: [machine('alpha')], runs: [run('1.1')] })), {});
+  assert.deepEqual(notStarted(view({ machines: [machine('alpha')] })), {});
 });

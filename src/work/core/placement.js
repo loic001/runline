@@ -131,35 +131,10 @@ const age = (attempt) => attempt.life.startedAt ?? attempt.orderedAt ?? 0;
  * @returns {Placement[]}
  */
 export function place(view, { overlap = foldersOverlap } = {}) {
-  const { now, startedAt, coordinator, machines, live, runs } = view;
-  const out = [];
-  const stopped = new Set();
-  const stop = (attempt, why) => {
-    if (stopped.has(attempt.id)) return;
-    stopped.add(attempt.id);
-    out.push({ kind: 'stop', attempt: attempt.id, why });
-  };
-  const known = new Set(machines.map((m) => m.row.name));
-  for (const attempt of live) if (!known.has(attempt.machine)) stop(attempt, 'lost');
-
-  const rooms = [];
-  for (const { row, slots, limits, pace } of machines) {
-    const mine = live.filter((a) => a.machine === row.name);
-    if (now > renewedAt(row, startedAt) + LEASE_MS) {
-      for (const attempt of mine) stop(attempt, 'lost');
-      continue;
-    }
-    if (pace.kind === 'paused') for (const attempt of mine) stop(attempt, 'usage');
-    else if (ramFree(row.metrics) !== null && row.metrics.ram.available < memoryFloor(row.metrics, limits)) {
-      const keep = (row.running ?? mine.length) - 1;
-      const youngest = mine.toSorted((a, b) => age(b) - age(a));
-      youngest.slice(0, Math.max(0, mine.length - keep)).forEach((attempt) => stop(attempt, 'drain'));
-    }
-    const running = mine.filter((a) => !stopped.has(a.id)).length;
-    const room = headroom({ slots, running, limits, metrics: row.metrics, measured: row.measured, pace, drained: Boolean(row.drained), away: Boolean(row.away), reachable: true });
-    rooms.push({ name: row.name, busy: isBusy(row.metrics), room });
-  }
-
+  const { coordinator, live, runs } = view;
+  const { stops, rooms } = machineRooms(view);
+  const out = stops.map(({ attempt, why }) => ({ kind: 'stop', attempt, why }));
+  const stopped = new Set(stops.map((s) => s.attempt));
   const busyItems = new Set(live.filter((a) => !stopped.has(a.id)).map((a) => a.item));
   const startedFolders = [];
   for (const { spec, folders } of runs) {
@@ -172,6 +147,73 @@ export function place(view, { overlap = foldersOverlap } = {}) {
     best.room -= 1;
     busyItems.add(item);
     if (folders.length) startedFolders.push(folders);
+  }
+  return out;
+}
+
+/**
+ * The stops of a tick and the room of each machine after them, as `place` reads them: a lost
+ * lease stops every attempt of its machine, a paused account every attempt of its machines, a
+ * machine under its memory floor its youngest attempt. A lost machine has no room.
+ * @param {Parameters<typeof place>[0]} view
+ * @returns {{ stops: { attempt: string, why: import('./types.js').RequeueWhy }[], rooms: { name: string, busy: boolean, room: number, running: number, slots: number }[] }}
+ */
+function machineRooms({ now, startedAt, machines, live }) {
+  const stops = [];
+  const stopped = new Set();
+  const stop = (attempt, why) => {
+    if (stopped.has(attempt.id)) return;
+    stopped.add(attempt.id);
+    stops.push({ attempt: attempt.id, why });
+  };
+  const known = new Set(machines.map((m) => m.row.name));
+  for (const attempt of live) if (!known.has(attempt.machine)) stop(attempt, 'lost');
+
+  const rooms = [];
+  for (const { row, slots, limits, pace } of machines) {
+    const mine = live.filter((a) => a.machine === row.name);
+    if (now > renewedAt(row, startedAt) + LEASE_MS) {
+      for (const attempt of mine) stop(attempt, 'lost');
+      rooms.push({ name: row.name, busy: true, room: 0, running: 0, slots });
+      continue;
+    }
+    if (pace.kind === 'paused') for (const attempt of mine) stop(attempt, 'usage');
+    else if (ramFree(row.metrics) !== null && row.metrics.ram.available < memoryFloor(row.metrics, limits)) {
+      const keep = (row.running ?? mine.length) - 1;
+      const youngest = mine.toSorted((a, b) => age(b) - age(a));
+      youngest.slice(0, Math.max(0, mine.length - keep)).forEach((attempt) => stop(attempt, 'drain'));
+    }
+    const running = mine.filter((a) => !stopped.has(a.id)).length;
+    const room = headroom({ slots, running, limits, metrics: row.metrics, measured: row.measured, pace, drained: Boolean(row.drained), away: Boolean(row.away), reachable: true });
+    rooms.push({ name: row.name, busy: isBusy(row.metrics), room, running, slots });
+  }
+  return { stops, rooms };
+}
+
+/**
+ * Why each run of a tick that `place` did not start waits, for the record of the run (6b.2):
+ * `owner` when a run started in the same tick owns one of its folders; else no machine had room
+ * left, and the cause is what took the room: `usage` when the accounts' pace withheld room the
+ * machines had, `machine` when slots were free but no machine could take work (lost, drained,
+ * away, saturated), `slots` when every slot was taken.
+ * @param {Parameters<typeof place>[0]} view  the view `place` was given
+ * @param {Placement[]} placements  what `place` decided on it
+ * @param {{ overlap?: (a: string[], b: string[]) => string | null }} [parts]
+ * @returns {Map<string, 'slots' | 'machine' | 'usage' | 'owner'>}  item to cause, for each run not started
+ */
+export function whyNotStarted(view, placements, { overlap = foldersOverlap } = {}) {
+  const started = new Set(placements.filter((p) => p.kind === 'start').map((p) => parseAttemptId(p.spec.id).item));
+  const startedFolders = view.runs.filter((r) => started.has(parseAttemptId(r.spec.id).item) && r.folders.length).map((r) => r.folders);
+  const total = (rooms) => rooms.reduce((sum, r) => sum + r.room, 0);
+  const paced = total(machineRooms(view).rooms);
+  const unpaced = total(machineRooms({ ...view, machines: view.machines.map((m) => ({ ...m, pace: { kind: 'free' } })) }).rooms);
+  const freeSlots = machineRooms(view).rooms.reduce((sum, r) => sum + Math.max(0, r.slots - r.running), 0);
+  const roomless = unpaced > Math.max(paced, started.size) ? 'usage' : freeSlots > started.size ? 'machine' : 'slots';
+  const out = new Map();
+  for (const { spec, folders } of view.runs) {
+    const item = parseAttemptId(spec.id)?.item;
+    if (!item || started.has(item)) continue;
+    out.set(item, folders.length && startedFolders.some((other) => overlap(folders, other) !== null) ? 'owner' : roomless);
   }
   return out;
 }

@@ -163,10 +163,10 @@ export function createMerger(deps) {
     return out;
   }
 
-  function fail(attempt, row, now, output) {
+  function fail(attempt, row, startedAt, now, output) {
     const text = shortOutput(output);
     state.transaction(() => {
-      state.put('merges', { ...row, life: { state: 'red', at: now, output: text } });
+      state.put('merges', { ...row, life: { state: 'red', startedAt, at: now, output: text } });
       state.put('attempts', { ...attempt, life: { state: 'failed', endedAt: now, reason: { kind: 'red-merge', output: text } } });
     });
   }
@@ -199,12 +199,12 @@ export function createMerger(deps) {
     const merged = await g('merge', '--no-ff', '--no-edit', '-m', mergeSubject(item.id, attempt.id), head);
     if (merged.code !== 0) {
       await clean(integration);
-      return fail(attempt, row, clock.now(), `the branch does not merge into ${integration}:\n${merged.out}${merged.err}`);
+      return fail(attempt, row, now, clock.now(), `the branch does not merge into ${integration}:\n${merged.out}${merged.err}`);
     }
     const suite = await shell(work.tests.full, folder);
     if (suite.code !== 0) {
       await clean(integration);
-      return fail(attempt, row, clock.now(), `the full suite failed (exit ${suite.code}):\n${suite.output}`);
+      return fail(attempt, row, now, clock.now(), `the full suite failed (exit ${suite.code}):\n${suite.output}`);
     }
     let findings;
     try {
@@ -216,7 +216,7 @@ export function createMerger(deps) {
     }
     if (findings.length) {
       await clean(integration);
-      return fail(attempt, row, clock.now(), `the merge review has findings:\n${findings.join('\n')}`);
+      return fail(attempt, row, now, clock.now(), `the merge review has findings:\n${findings.join('\n')}`);
     }
     const commit = await must('rev-parse', 'HEAD');
     const pushed = await g('push', 'origin', `${commit}:refs/heads/${integration}`);
@@ -226,7 +226,7 @@ export function createMerger(deps) {
       state.remove('merges', attempt.id);
       return undefined;
     }
-    state.put('merges', { ...row, life: { state: 'merged', at: clock.now(), commit } });
+    state.put('merges', { ...row, life: { state: 'merged', startedAt: now, at: clock.now(), commit } });
     return undefined;
   }
 

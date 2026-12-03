@@ -295,3 +295,15 @@ test('a secret the suite prints never reaches the failed attempt', async () => {
   assert.doesNotMatch(JSON.stringify(w.state.get('attempts', 'atlas/billing/2.1/a1')), /4f9a8b7c/);
   assert.equal(readFileSync(join(w.folder, '.git/HEAD'), 'utf8').startsWith('ref:'), true);
 });
+
+test('a merge keeps when it started, merged or red, so the record tells the suite and review from the queue before them', async () => {
+  const w = world();
+  const startedAt = w.clock.now();
+  w.config.during = () => w.clock.advance(90_000);
+  w.finish('2.1', { 'apps/api/billing.js': 'export const a = 1;\n' });
+  await w.step();
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.1').life.startedAt, row(w, '2.1').life.at], ['merged', startedAt, startedAt + 90_000]);
+  w.finish('2.2', { RED: 'x\n' });
+  await w.step();
+  assert.deepEqual([row(w, '2.2').life.state, row(w, '2.2').life.startedAt, row(w, '2.2').life.at], ['red', startedAt + 90_000, startedAt + 180_000]);
+});

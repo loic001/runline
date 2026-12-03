@@ -1,0 +1,1625 @@
+{
+ "events": [
+  {
+   "at": 1767603605000,
+   "item": "atlas/billing/1.1",
+   "state": "running",
+   "cause": "work",
+   "machine": "alpha",
+   "attempt": "atlas/billing/1.1/a1",
+   "stage": null,
+   "seq": 1
+  },
+  {
+   "at": 1767603605000,
+   "item": "atlas/billing/1.2",
+   "state": "waiting",
+   "cause": "order",
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 2
+  },
+  {
+   "at": 1767603605000,
+   "item": "atlas/billing/2.1",
+   "state": "running",
+   "cause": "work",
+   "machine": "beta",
+   "attempt": "atlas/billing/2.1/a1",
+   "stage": null,
+   "seq": 3
+  },
+  {
+   "at": 1767603605000,
+   "item": "atlas/billing/2.2",
+   "state": "waiting",
+   "cause": "order",
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 4
+  },
+  {
+   "at": 1767603605000,
+   "item": "atlas/search/1.1",
+   "state": "running",
+   "cause": "work",
+   "machine": "alpha",
+   "attempt": "atlas/search/1.1/a1",
+   "stage": null,
+   "seq": 5
+  },
+  {
+   "at": 1767603605000,
+   "item": "atlas/search/1.2",
+   "state": "waiting",
+   "cause": "order",
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 6
+  },
+  {
+   "at": 1767603605000,
+   "item": "atlas/search/1.3",
+   "state": "waiting",
+   "cause": "order",
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 7
+  },
+  {
+   "at": 1767603605000,
+   "item": "atlas/search/2.1",
+   "state": "waiting",
+   "cause": "order",
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 8
+  },
+  {
+   "at": 1767603610000,
+   "item": "atlas/billing/1.1",
+   "state": "running",
+   "cause": "review",
+   "machine": "alpha",
+   "attempt": "atlas/billing/1.1/a2",
+   "stage": null,
+   "seq": 9
+  },
+  {
+   "at": 1767603610000,
+   "item": "atlas/billing/2.1",
+   "state": "running",
+   "cause": "review",
+   "machine": "beta",
+   "attempt": "atlas/billing/2.1/a2",
+   "stage": null,
+   "seq": 10
+  },
+  {
+   "at": 1767603610000,
+   "item": "atlas/search/1.1",
+   "state": "running",
+   "cause": "review",
+   "machine": "alpha",
+   "attempt": "atlas/search/1.1/a2",
+   "stage": null,
+   "seq": 11
+  },
+  {
+   "at": 1767603615000,
+   "item": "atlas/billing/1.1",
+   "state": "merge-queued",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 12
+  },
+  {
+   "at": 1767603615000,
+   "item": "atlas/billing/2.1",
+   "state": "merge-queued",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 13
+  },
+  {
+   "at": 1767603615000,
+   "item": "atlas/search/1.1",
+   "state": "running",
+   "cause": "fix",
+   "machine": "alpha",
+   "attempt": "atlas/search/1.1/a3",
+   "stage": null,
+   "seq": 14
+  },
+  {
+   "at": 1767603620000,
+   "item": "atlas/billing/1.1",
+   "state": "running",
+   "cause": "work",
+   "machine": "alpha",
+   "attempt": "atlas/billing/1.1/a3",
+   "stage": null,
+   "seq": 15
+  },
+  {
+   "at": 1767603620000,
+   "item": "atlas/search/1.1",
+   "state": "running",
+   "cause": "review",
+   "machine": "beta",
+   "attempt": "atlas/search/1.1/a4",
+   "stage": null,
+   "seq": 16
+  },
+  {
+   "at": 1767603620000,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "deploying",
+   "cause": null,
+   "seq": 17
+  },
+  {
+   "at": 1767603625000,
+   "item": "atlas/billing/1.1",
+   "state": "running",
+   "cause": "review",
+   "machine": "alpha",
+   "attempt": "atlas/billing/1.1/a4",
+   "stage": null,
+   "seq": 18
+  },
+  {
+   "at": 1767603625000,
+   "item": "atlas/billing/2.2",
+   "state": "running",
+   "cause": "work",
+   "machine": "beta",
+   "attempt": "atlas/billing/2.2/a1",
+   "stage": null,
+   "seq": 19
+  },
+  {
+   "at": 1767603625000,
+   "item": "atlas/search/1.1",
+   "state": "merge-queued",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 20
+  },
+  {
+   "at": 1767603625000,
+   "item": "atlas/billing/2.1",
+   "state": "gone",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 21
+  },
+  {
+   "at": 1767603625000,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "checking",
+   "cause": null,
+   "seq": 22
+  },
+  {
+   "at": 1767603630000,
+   "item": "atlas/billing/1.1",
+   "state": "merge-queued",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 23
+  },
+  {
+   "at": 1767603630000,
+   "item": "atlas/billing/2.2",
+   "state": "running",
+   "cause": "review",
+   "machine": "alpha",
+   "attempt": "atlas/billing/2.2/a2",
+   "stage": null,
+   "seq": 24
+  },
+  {
+   "at": 1767603630000,
+   "item": "atlas/search/1.2",
+   "state": "running",
+   "cause": "work",
+   "machine": "beta",
+   "attempt": "atlas/search/1.2/a1",
+   "stage": null,
+   "seq": 25
+  },
+  {
+   "at": 1767603630000,
+   "item": "atlas/search/1.1",
+   "state": "gone",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 26
+  },
+  {
+   "at": 1767603630000,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "passed",
+   "cause": null,
+   "seq": 27
+  },
+  {
+   "at": 1767603630000,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "deploying",
+   "cause": null,
+   "seq": 28
+  },
+  {
+   "at": 1767603630000,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "deploying",
+   "cause": null,
+   "seq": 29
+  },
+  {
+   "at": 1767603635000,
+   "item": "atlas/billing/1.2",
+   "state": "running",
+   "cause": "work",
+   "machine": "alpha",
+   "attempt": "atlas/billing/1.2/a1",
+   "stage": null,
+   "seq": 30
+  },
+  {
+   "at": 1767603635000,
+   "item": "atlas/billing/2.2",
+   "state": "merge-queued",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 31
+  },
+  {
+   "at": 1767603635000,
+   "item": "atlas/search/1.2",
+   "state": "running",
+   "cause": "review",
+   "machine": "beta",
+   "attempt": "atlas/search/1.2/a2",
+   "stage": null,
+   "seq": 32
+  },
+  {
+   "at": 1767603635000,
+   "item": "atlas/billing/1.1",
+   "state": "gone",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 33
+  },
+  {
+   "at": 1767603635000,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "checking",
+   "cause": null,
+   "seq": 34
+  },
+  {
+   "at": 1767603635000,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "checking",
+   "cause": null,
+   "seq": 35
+  },
+  {
+   "at": 1767603640000,
+   "item": "atlas/billing/1.2",
+   "state": "running",
+   "cause": "review",
+   "machine": "alpha",
+   "attempt": "atlas/billing/1.2/a2",
+   "stage": null,
+   "seq": 36
+  },
+  {
+   "at": 1767603640000,
+   "item": "atlas/search/1.2",
+   "state": "merge-queued",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 37
+  },
+  {
+   "at": 1767603640000,
+   "item": "atlas/billing/2.2",
+   "state": "gone",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 38
+  },
+  {
+   "at": 1767603640000,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "passed",
+   "cause": null,
+   "seq": 39
+  },
+  {
+   "at": 1767603640000,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "passed",
+   "cause": null,
+   "seq": 40
+  },
+  {
+   "at": 1767603640000,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b",
+   "state": "deploying",
+   "cause": null,
+   "seq": 41
+  },
+  {
+   "at": 1767603640000,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "deploying",
+   "cause": null,
+   "seq": 42
+  },
+  {
+   "at": 1767603640000,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "awaiting-approval",
+   "cause": null,
+   "seq": 43
+  },
+  {
+   "at": 1767603640000,
+   "item": "atlas/search/1.3",
+   "state": "running",
+   "cause": "work",
+   "machine": "beta",
+   "attempt": "atlas/search/1.3/a1",
+   "stage": null,
+   "seq": 44
+  },
+  {
+   "at": 1767603640000,
+   "item": "atlas/search/1.2",
+   "state": "gone",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 45
+  },
+  {
+   "at": 1767603640000,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b",
+   "state": "checking",
+   "cause": null,
+   "seq": 46
+  },
+  {
+   "at": 1767603640000,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "checking",
+   "cause": null,
+   "seq": 47
+  },
+  {
+   "at": 1767603640000,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "deploying",
+   "cause": null,
+   "by": "maya",
+   "seq": 48
+  },
+  {
+   "at": 1767603645250,
+   "item": "atlas/billing/1.2",
+   "state": "merge-queued",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 49
+  },
+  {
+   "at": 1767603645250,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b",
+   "state": "passed",
+   "cause": null,
+   "seq": 50
+  },
+  {
+   "at": 1767603645250,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "passed",
+   "cause": null,
+   "seq": 51
+  },
+  {
+   "at": 1767603645250,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "checking",
+   "cause": null,
+   "seq": 52
+  },
+  {
+   "at": 1767603645250,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "deploying",
+   "cause": null,
+   "seq": 53
+  },
+  {
+   "at": 1767603645250,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b",
+   "state": "deploying",
+   "cause": null,
+   "seq": 54
+  },
+  {
+   "at": 1767603650250,
+   "item": "atlas/search/1.3",
+   "state": "running",
+   "cause": "review",
+   "machine": "alpha",
+   "attempt": "atlas/search/1.3/a2",
+   "stage": null,
+   "seq": 55
+  },
+  {
+   "at": 1767603650250,
+   "item": "atlas/billing/1.2",
+   "state": "gone",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 56
+  },
+  {
+   "at": 1767603650250,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "state": "passed",
+   "cause": null,
+   "seq": 57
+  },
+  {
+   "at": 1767603650250,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "checking",
+   "cause": null,
+   "seq": 58
+  },
+  {
+   "at": 1767603650250,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b",
+   "state": "checking",
+   "cause": null,
+   "seq": 59
+  },
+  {
+   "at": 1767603650250,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "awaiting-approval",
+   "cause": null,
+   "seq": 60
+  },
+  {
+   "at": 1767603650250,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "passed",
+   "cause": null,
+   "seq": 61
+  },
+  {
+   "at": 1767603650250,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b",
+   "state": "passed",
+   "cause": null,
+   "seq": 62
+  },
+  {
+   "at": 1767603650250,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "deploying",
+   "cause": null,
+   "seq": 63
+  },
+  {
+   "at": 1767603650250,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "deploying",
+   "cause": null,
+   "by": "maya",
+   "seq": 64
+  },
+  {
+   "at": 1767603655500,
+   "item": "atlas/search/1.3",
+   "state": "merge-queued",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 65
+  },
+  {
+   "at": 1767603655500,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "checking",
+   "cause": null,
+   "seq": 66
+  },
+  {
+   "at": 1767603655500,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "checking",
+   "cause": null,
+   "seq": 67
+  },
+  {
+   "at": 1767603655500,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "deploying",
+   "cause": null,
+   "seq": 68
+  },
+  {
+   "at": 1767603660500,
+   "item": "atlas/search/2.1",
+   "state": "running",
+   "cause": "work",
+   "machine": "alpha",
+   "attempt": "atlas/search/2.1/a1",
+   "stage": null,
+   "seq": 69
+  },
+  {
+   "at": 1767603660500,
+   "item": "atlas/search/1.3",
+   "state": "gone",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 70
+  },
+  {
+   "at": 1767603660500,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "passed",
+   "cause": null,
+   "seq": 71
+  },
+  {
+   "at": 1767603660500,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "state": "passed",
+   "cause": null,
+   "seq": 72
+  },
+  {
+   "at": 1767603660500,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "checking",
+   "cause": null,
+   "seq": 73
+  },
+  {
+   "at": 1767603660500,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "awaiting-approval",
+   "cause": null,
+   "seq": 74
+  },
+  {
+   "at": 1767603660500,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "passed",
+   "cause": null,
+   "seq": 75
+  },
+  {
+   "at": 1767603660500,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "deploying",
+   "cause": null,
+   "seq": 76
+  },
+  {
+   "at": 1767603660500,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "deploying",
+   "cause": null,
+   "by": "maya",
+   "seq": 77
+  },
+  {
+   "at": 1767603665750,
+   "item": "atlas/search/2.1",
+   "state": "running",
+   "cause": "review",
+   "machine": "alpha",
+   "attempt": "atlas/search/2.1/a2",
+   "stage": null,
+   "seq": 78
+  },
+  {
+   "at": 1767603665750,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "checking",
+   "cause": null,
+   "seq": 79
+  },
+  {
+   "at": 1767603665750,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "checking",
+   "cause": null,
+   "seq": 80
+  },
+  {
+   "at": 1767603670750,
+   "item": "atlas/search/2.1",
+   "state": "merge-queued",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 81
+  },
+  {
+   "at": 1767603670750,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "passed",
+   "cause": null,
+   "seq": 82
+  },
+  {
+   "at": 1767603670750,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "state": "passed",
+   "cause": null,
+   "seq": 83
+  },
+  {
+   "at": 1767603670750,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "deploying",
+   "cause": null,
+   "seq": 84
+  },
+  {
+   "at": 1767603670750,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "awaiting-approval",
+   "cause": null,
+   "seq": 85
+  },
+  {
+   "at": 1767603670750,
+   "item": "atlas/search/2.1",
+   "state": "gone",
+   "cause": null,
+   "machine": null,
+   "attempt": null,
+   "stage": null,
+   "seq": 86
+  },
+  {
+   "at": 1767603670750,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "checking",
+   "cause": null,
+   "seq": 87
+  },
+  {
+   "at": 1767603670750,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "deploying",
+   "cause": null,
+   "by": "maya",
+   "seq": 88
+  },
+  {
+   "at": 1767603676000,
+   "item": null,
+   "project": "atlas",
+   "stage": "development",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "passed",
+   "cause": null,
+   "seq": 89
+  },
+  {
+   "at": 1767603676000,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "checking",
+   "cause": null,
+   "seq": 90
+  },
+  {
+   "at": 1767603676000,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "deploying",
+   "cause": null,
+   "seq": 91
+  },
+  {
+   "at": 1767603681000,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "state": "passed",
+   "cause": null,
+   "seq": 92
+  },
+  {
+   "at": 1767603681000,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "checking",
+   "cause": null,
+   "seq": 93
+  },
+  {
+   "at": 1767603686000,
+   "item": null,
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "passed",
+   "cause": null,
+   "seq": 94
+  },
+  {
+   "at": 1767603686000,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "awaiting-approval",
+   "cause": null,
+   "seq": 95
+  },
+  {
+   "at": 1767603686000,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "deploying",
+   "cause": null,
+   "by": "maya",
+   "seq": 96
+  },
+  {
+   "at": 1767603691250,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "checking",
+   "cause": null,
+   "seq": 97
+  },
+  {
+   "at": 1767603696250,
+   "item": null,
+   "project": "atlas",
+   "stage": "production",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "state": "passed",
+   "cause": null,
+   "seq": 98
+  }
+ ],
+ "attempts": [
+  {
+   "id": "atlas/billing/1.1/a1",
+   "item": "atlas/billing/1.1",
+   "n": 1,
+   "kind": "work",
+   "machine": "alpha",
+   "branch": "run/billing/1.1/a1",
+   "from": "2767e319dafd1e2e450cb067a71d7e14e05794d8",
+   "orderedAt": 1767603605000,
+   "life": {
+    "state": "failed",
+    "endedAt": 1767603615000,
+    "reason": {
+     "kind": "red-merge",
+     "output": "the full suite failed (exit 1):\nsuite: POISON is refused\n"
+    }
+   },
+   "pushed": "85e793cc72248f9738a2954ca9364f67a5e57494"
+  },
+  {
+   "id": "atlas/billing/1.1/a2",
+   "item": "atlas/billing/1.1",
+   "n": 2,
+   "kind": "review",
+   "machine": "alpha",
+   "branch": null,
+   "from": "85e793cc72248f9738a2954ca9364f67a5e57494",
+   "orderedAt": 1767603610000,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603610000,
+    "findings": []
+   },
+   "pushed": null
+  },
+  {
+   "id": "atlas/billing/1.1/a3",
+   "item": "atlas/billing/1.1",
+   "n": 3,
+   "kind": "work",
+   "machine": "alpha",
+   "branch": "run/billing/1.1/a3",
+   "from": "2767e319dafd1e2e450cb067a71d7e14e05794d8",
+   "orderedAt": 1767603620000,
+   "life": {
+    "state": "done",
+    "endedAt": 1767603620000,
+    "head": "8aba0fa66766a72d862dcc068f910b05fe873f05"
+   },
+   "pushed": "8aba0fa66766a72d862dcc068f910b05fe873f05"
+  },
+  {
+   "id": "atlas/billing/1.1/a4",
+   "item": "atlas/billing/1.1",
+   "n": 4,
+   "kind": "review",
+   "machine": "alpha",
+   "branch": null,
+   "from": "8aba0fa66766a72d862dcc068f910b05fe873f05",
+   "orderedAt": 1767603625000,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603625000,
+    "findings": []
+   },
+   "pushed": null
+  },
+  {
+   "id": "atlas/billing/1.2/a1",
+   "item": "atlas/billing/1.2",
+   "n": 1,
+   "kind": "work",
+   "machine": "alpha",
+   "branch": "run/billing/1.2/a1",
+   "from": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "orderedAt": 1767603635000,
+   "life": {
+    "state": "done",
+    "endedAt": 1767603635000,
+    "head": "213291a084d408461b8a62d69c82342df69fcd2d"
+   },
+   "pushed": "213291a084d408461b8a62d69c82342df69fcd2d"
+  },
+  {
+   "id": "atlas/billing/1.2/a2",
+   "item": "atlas/billing/1.2",
+   "n": 2,
+   "kind": "review",
+   "machine": "alpha",
+   "branch": null,
+   "from": "213291a084d408461b8a62d69c82342df69fcd2d",
+   "orderedAt": 1767603640000,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603640000,
+    "findings": []
+   },
+   "pushed": null
+  },
+  {
+   "id": "atlas/billing/2.1/a1",
+   "item": "atlas/billing/2.1",
+   "n": 1,
+   "kind": "work",
+   "machine": "beta",
+   "branch": "run/billing/2.1/a1",
+   "from": "2767e319dafd1e2e450cb067a71d7e14e05794d8",
+   "orderedAt": 1767603605000,
+   "life": {
+    "state": "done",
+    "endedAt": 1767603605000,
+    "head": "d73914c6bb47438423be18c8ddeae0ca21cbc837"
+   },
+   "pushed": "d73914c6bb47438423be18c8ddeae0ca21cbc837"
+  },
+  {
+   "id": "atlas/billing/2.1/a2",
+   "item": "atlas/billing/2.1",
+   "n": 2,
+   "kind": "review",
+   "machine": "beta",
+   "branch": null,
+   "from": "d73914c6bb47438423be18c8ddeae0ca21cbc837",
+   "orderedAt": 1767603610000,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603610000,
+    "findings": []
+   },
+   "pushed": null
+  },
+  {
+   "id": "atlas/billing/2.2/a1",
+   "item": "atlas/billing/2.2",
+   "n": 1,
+   "kind": "work",
+   "machine": "beta",
+   "branch": "run/billing/2.2/a1",
+   "from": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "orderedAt": 1767603625000,
+   "life": {
+    "state": "done",
+    "endedAt": 1767603625000,
+    "head": "e03ccd0250582247d8eeabe12ac7fec5780837b2"
+   },
+   "pushed": "e03ccd0250582247d8eeabe12ac7fec5780837b2"
+  },
+  {
+   "id": "atlas/billing/2.2/a2",
+   "item": "atlas/billing/2.2",
+   "n": 2,
+   "kind": "review",
+   "machine": "alpha",
+   "branch": null,
+   "from": "e03ccd0250582247d8eeabe12ac7fec5780837b2",
+   "orderedAt": 1767603630000,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603630000,
+    "findings": []
+   },
+   "pushed": null
+  },
+  {
+   "id": "atlas/search/1.1/a1",
+   "item": "atlas/search/1.1",
+   "n": 1,
+   "kind": "work",
+   "machine": "alpha",
+   "branch": "run/search/1.1/a1",
+   "from": "2767e319dafd1e2e450cb067a71d7e14e05794d8",
+   "orderedAt": 1767603605000,
+   "life": {
+    "state": "done",
+    "endedAt": 1767603605000,
+    "head": "250a1860551eb138230800ab609ebdf9a1cec61e"
+   },
+   "pushed": "250a1860551eb138230800ab609ebdf9a1cec61e"
+  },
+  {
+   "id": "atlas/search/1.1/a2",
+   "item": "atlas/search/1.1",
+   "n": 2,
+   "kind": "review",
+   "machine": "alpha",
+   "branch": null,
+   "from": "250a1860551eb138230800ab609ebdf9a1cec61e",
+   "orderedAt": 1767603610000,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603610000,
+    "findings": [
+     "the index misses the accounts"
+    ]
+   },
+   "pushed": null
+  },
+  {
+   "id": "atlas/search/1.1/a3",
+   "item": "atlas/search/1.1",
+   "n": 3,
+   "kind": "fix",
+   "machine": "alpha",
+   "branch": "run/search/1.1/a3",
+   "from": "250a1860551eb138230800ab609ebdf9a1cec61e",
+   "orderedAt": 1767603615000,
+   "life": {
+    "state": "done",
+    "endedAt": 1767603615000,
+    "head": "c0ad0d911aecfc402dcbb41852b3b36738c02f9e"
+   },
+   "pushed": "c0ad0d911aecfc402dcbb41852b3b36738c02f9e"
+  },
+  {
+   "id": "atlas/search/1.1/a4",
+   "item": "atlas/search/1.1",
+   "n": 4,
+   "kind": "review",
+   "machine": "beta",
+   "branch": null,
+   "from": "c0ad0d911aecfc402dcbb41852b3b36738c02f9e",
+   "orderedAt": 1767603620000,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603620000,
+    "findings": []
+   },
+   "pushed": null
+  },
+  {
+   "id": "atlas/search/1.2/a1",
+   "item": "atlas/search/1.2",
+   "n": 1,
+   "kind": "work",
+   "machine": "beta",
+   "branch": "run/search/1.2/a1",
+   "from": "4a34840ad8d70ea5e20fa3abf81e0de76ee0268a",
+   "orderedAt": 1767603630000,
+   "life": {
+    "state": "done",
+    "endedAt": 1767603630000,
+    "head": "2998c520bd580bd3404a007ddc9615d25e57bb78"
+   },
+   "pushed": "2998c520bd580bd3404a007ddc9615d25e57bb78"
+  },
+  {
+   "id": "atlas/search/1.2/a2",
+   "item": "atlas/search/1.2",
+   "n": 2,
+   "kind": "review",
+   "machine": "beta",
+   "branch": null,
+   "from": "2998c520bd580bd3404a007ddc9615d25e57bb78",
+   "orderedAt": 1767603635000,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603635000,
+    "findings": []
+   },
+   "pushed": null
+  },
+  {
+   "id": "atlas/search/1.3/a1",
+   "item": "atlas/search/1.3",
+   "n": 1,
+   "kind": "work",
+   "machine": "beta",
+   "branch": "run/search/1.3/a1",
+   "from": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b",
+   "orderedAt": 1767603640000,
+   "life": {
+    "state": "done",
+    "endedAt": 1767603645250,
+    "head": "97b3b1f99721d251b9f6e07ad5da92b3f85ddacb"
+   },
+   "pushed": "97b3b1f99721d251b9f6e07ad5da92b3f85ddacb"
+  },
+  {
+   "id": "atlas/search/1.3/a2",
+   "item": "atlas/search/1.3",
+   "n": 2,
+   "kind": "review",
+   "machine": "alpha",
+   "branch": null,
+   "from": "97b3b1f99721d251b9f6e07ad5da92b3f85ddacb",
+   "orderedAt": 1767603650250,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603650250,
+    "findings": []
+   },
+   "pushed": null
+  },
+  {
+   "id": "atlas/search/2.1/a1",
+   "item": "atlas/search/2.1",
+   "n": 1,
+   "kind": "work",
+   "machine": "alpha",
+   "branch": "run/search/2.1/a1",
+   "from": "17936ba02736960a591893442635eb5faa03137c",
+   "orderedAt": 1767603660500,
+   "life": {
+    "state": "done",
+    "endedAt": 1767603660500,
+    "head": "04fbef5a45da91f4842f49e973ce48a8f0eead81"
+   },
+   "pushed": "04fbef5a45da91f4842f49e973ce48a8f0eead81"
+  },
+  {
+   "id": "atlas/search/2.1/a2",
+   "item": "atlas/search/2.1",
+   "n": 2,
+   "kind": "review",
+   "machine": "alpha",
+   "branch": null,
+   "from": "04fbef5a45da91f4842f49e973ce48a8f0eead81",
+   "orderedAt": 1767603665750,
+   "life": {
+    "state": "reviewed",
+    "endedAt": 1767603665750,
+    "findings": []
+   },
+   "pushed": null
+  }
+ ],
+ "merges": [
+  {
+   "project": "atlas",
+   "item": "atlas/billing/1.1",
+   "attempt": "atlas/billing/1.1/a1",
+   "life": {
+    "state": "red",
+    "startedAt": 1767603615000,
+    "at": 1767603615000,
+    "output": "the full suite failed (exit 1):\nsuite: POISON is refused\n"
+   }
+  },
+  {
+   "project": "atlas",
+   "item": "atlas/billing/1.1",
+   "attempt": "atlas/billing/1.1/a3",
+   "life": {
+    "state": "merged",
+    "startedAt": 1767603630000,
+    "at": 1767603630000,
+    "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0"
+   }
+  },
+  {
+   "project": "atlas",
+   "item": "atlas/billing/1.2",
+   "attempt": "atlas/billing/1.2/a1",
+   "life": {
+    "state": "merged",
+    "startedAt": 1767603645250,
+    "at": 1767603645250,
+    "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb"
+   }
+  },
+  {
+   "project": "atlas",
+   "item": "atlas/billing/2.1",
+   "attempt": "atlas/billing/2.1/a1",
+   "life": {
+    "state": "merged",
+    "startedAt": 1767603620000,
+    "at": 1767603620000,
+    "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728"
+   }
+  },
+  {
+   "project": "atlas",
+   "item": "atlas/billing/2.2",
+   "attempt": "atlas/billing/2.2/a1",
+   "life": {
+    "state": "merged",
+    "startedAt": 1767603635000,
+    "at": 1767603635000,
+    "commit": "0c62098a330b48fb2c69ec715b66c5f7b2a3afc3"
+   }
+  },
+  {
+   "project": "atlas",
+   "item": "atlas/search/1.1",
+   "attempt": "atlas/search/1.1/a3",
+   "life": {
+    "state": "merged",
+    "startedAt": 1767603625000,
+    "at": 1767603625000,
+    "commit": "4a34840ad8d70ea5e20fa3abf81e0de76ee0268a"
+   }
+  },
+  {
+   "project": "atlas",
+   "item": "atlas/search/1.2",
+   "attempt": "atlas/search/1.2/a1",
+   "life": {
+    "state": "merged",
+    "startedAt": 1767603640000,
+    "at": 1767603640000,
+    "commit": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b"
+   }
+  },
+  {
+   "project": "atlas",
+   "item": "atlas/search/1.3",
+   "attempt": "atlas/search/1.3/a1",
+   "life": {
+    "state": "merged",
+    "startedAt": 1767603655500,
+    "at": 1767603655500,
+    "commit": "17936ba02736960a591893442635eb5faa03137c"
+   }
+  },
+  {
+   "project": "atlas",
+   "item": "atlas/search/2.1",
+   "attempt": "atlas/search/2.1/a1",
+   "life": {
+    "state": "merged",
+    "startedAt": 1767603670750,
+    "at": 1767603670750,
+    "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365"
+   }
+  }
+ ],
+ "stageRuns": [
+  {
+   "project": "atlas",
+   "stage": "development",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "seq": 1,
+   "life": {
+    "state": "passed",
+    "at": 1767603630000
+   },
+   "id": "atlas/development/1"
+  },
+  {
+   "project": "atlas",
+   "stage": "development",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "seq": 2,
+   "life": {
+    "state": "passed",
+    "at": 1767603640000
+   },
+   "id": "atlas/development/2"
+  },
+  {
+   "project": "atlas",
+   "stage": "development",
+   "commit": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b",
+   "seq": 3,
+   "life": {
+    "state": "passed",
+    "at": 1767603645250
+   },
+   "id": "atlas/development/3"
+  },
+  {
+   "project": "atlas",
+   "stage": "development",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "seq": 4,
+   "life": {
+    "state": "passed",
+    "at": 1767603650250
+   },
+   "id": "atlas/development/4"
+  },
+  {
+   "project": "atlas",
+   "stage": "development",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "seq": 5,
+   "life": {
+    "state": "passed",
+    "at": 1767603660500
+   },
+   "id": "atlas/development/5"
+  },
+  {
+   "project": "atlas",
+   "stage": "development",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "seq": 6,
+   "life": {
+    "state": "passed",
+    "at": 1767603676000
+   },
+   "id": "atlas/development/6"
+  },
+  {
+   "project": "atlas",
+   "stage": "production",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "seq": 1,
+   "life": {
+    "state": "passed",
+    "at": 1767603650250
+   },
+   "id": "atlas/production/1"
+  },
+  {
+   "project": "atlas",
+   "stage": "production",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "seq": 2,
+   "life": {
+    "state": "passed",
+    "at": 1767603660500
+   },
+   "id": "atlas/production/2"
+  },
+  {
+   "project": "atlas",
+   "stage": "production",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "seq": 3,
+   "life": {
+    "state": "passed",
+    "at": 1767603670750
+   },
+   "id": "atlas/production/3"
+  },
+  {
+   "project": "atlas",
+   "stage": "production",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "seq": 4,
+   "life": {
+    "state": "passed",
+    "at": 1767603681000
+   },
+   "id": "atlas/production/4"
+  },
+  {
+   "project": "atlas",
+   "stage": "production",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "seq": 5,
+   "life": {
+    "state": "passed",
+    "at": 1767603696250
+   },
+   "id": "atlas/production/5"
+  },
+  {
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "dfb5abaea206cdb9857f3f365bfdadcf13fbb728",
+   "seq": 1,
+   "life": {
+    "state": "passed",
+    "at": 1767603640000
+   },
+   "id": "atlas/staging/1"
+  },
+  {
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "da7a4f874cbb83dc959a598f0ab7d990423907d0",
+   "seq": 2,
+   "life": {
+    "state": "passed",
+    "at": 1767603645250
+   },
+   "id": "atlas/staging/2"
+  },
+  {
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "ca5744108bd2226cafd6c077ee80abacf8fe5c6b",
+   "seq": 3,
+   "life": {
+    "state": "passed",
+    "at": 1767603650250
+   },
+   "id": "atlas/staging/3"
+  },
+  {
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "392363f2fd5fa7eca4d7e78a0613a7da26aa85eb",
+   "seq": 4,
+   "life": {
+    "state": "passed",
+    "at": 1767603660500
+   },
+   "id": "atlas/staging/4"
+  },
+  {
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "17936ba02736960a591893442635eb5faa03137c",
+   "seq": 5,
+   "life": {
+    "state": "passed",
+    "at": 1767603670750
+   },
+   "id": "atlas/staging/5"
+  },
+  {
+   "project": "atlas",
+   "stage": "staging",
+   "commit": "e08e00b5d7269dce791ad17190881b8e4ecf4365",
+   "seq": 6,
+   "life": {
+    "state": "passed",
+    "at": 1767603686000
+   },
+   "id": "atlas/staging/6"
+  }
+ ],
+ "usage": [],
+ "fleet": {
+  "name": "fleet",
+  "history": [
+   {
+    "at": 1767603605000,
+    "machines": {
+     "alpha": {
+      "slots": 2,
+      "account": "main"
+     },
+     "beta": {
+      "slots": 2,
+      "account": "main"
+     }
+    }
+   }
+  ]
+ }
+}
