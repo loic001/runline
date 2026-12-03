@@ -83,6 +83,14 @@ test('a finished item is merged, the suite and the review ran on the merge, and 
   assert.equal(w.reviews[0].spec.kind, 'review');
 });
 
+test('the clean review of an attempt, numbered after it, does not make it expired: it merges', async () => {
+  const w = world();
+  w.finish('2.1', { 'apps/api/billing.js': 'export const a = 1;\n' });
+  w.state.put('attempts', { id: 'atlas/billing/2.1/a2', item: 'atlas/billing/2.1', n: 2, kind: 'review', machine: 'beta', branch: null, from: w.state.get('attempts', 'atlas/billing/2.1/a1').life.head, orderedAt: 3, life: { state: 'reviewed', endedAt: 4, findings: [] } });
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+});
+
 test('a red suite is undone: nothing is pushed, the clone is clean, the attempt fails with the output', async () => {
   const w = world();
   const before = w.remoteTip();

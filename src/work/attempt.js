@@ -26,7 +26,7 @@ const KILL_GRACE_MS = 5_000;
 /**
  * What the machine agent (part B) holds of the runner.
  * @typedef {object} Runner
- * @property {(spec: import('./core/types.js').AttemptSpec) => void} start   the same id twice starts once; an id it ever started is never started again
+ * @property {(spec: import('./core/types.js').AttemptSpec) => void} start   the same id twice starts once; an id it ever started is never started again; one whose result was acked is reported requeued, lost
  * @property {(id: string, why: import('./core/types.js').RequeueWhy) => void} stop  the agent is ended, the attempt reports requeued with that why
  * @property {() => import('./core/types.js').AttemptReport[]} report   every attempt not yet forgotten, its last state
  * @property {() => import('./core/types.js').UsageSample[]} usage      samples not yet forgotten
@@ -282,7 +282,16 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
 
   return {
     start(spec) {
-      if (records.has(spec.id) || existsSync(paths(spec.id).dir)) return;
+      const known = records.get(spec.id);
+      if (known?.forgotten && !known.active) {
+        // its result was acked, and the id is ordered again: a coordinator that lost its state.
+        // It is never run twice; the coordinator is told at once, so it orders a new attempt.
+        known.report = { id: spec.id, state: 'requeued', endedAt: clock.now(), why: 'lost' };
+        known.forgotten = false;
+        save(known);
+        return;
+      }
+      if (known || existsSync(paths(spec.id).dir)) return;
       mkdirSync(paths(spec.id).dir, { recursive: true });
       let stop;
       const rec = {

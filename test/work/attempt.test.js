@@ -104,6 +104,19 @@ test('a runner started again on the same folder never runs an attempt twice, and
   assert.deepEqual(createRunner({ clock, folder, env: {} }).report(), []);
 });
 
+test('an id ordered again after its result was acked is not run again: it is reported requeued, lost', async () => {
+  const { runner, folder } = runnerFor({ commit: true, tick: true });
+  const spec = specOn(fakeRepo());
+  runner.start(spec);
+  await ended(runner, spec.id);
+  runner.forget({ attempts: [spec.id], usage: 0, logs: [] });
+  // a coordinator that lost its state orders the same id again: it learns at once that it will not run
+  runner.start({ ...spec, kind: 'work' });
+  assert.deepEqual(runner.running(), []);
+  assert.deepEqual(runner.report().map((r) => [r.id, r.state, r.why]), [[spec.id, 'requeued', 'lost']]);
+  assert.deepEqual(createRunner({ clock, folder, env: {} }).report().map((r) => r.state), ['requeued'], 'kept on disk until acked');
+});
+
 test('an attempt the machine was running when it died is reported requeued, lost, and not run again', async () => {
   const folder = temp('machine');
   const id = 'atlas/billing/2.2/a1';

@@ -1,0 +1,257 @@
+// runline work from end to end (docs/work-architecture.md), with no fake of its own parts: the
+// real coordinator, sync, machine agents, runner, queue, placement, merger, ctl and stage runner,
+// on a real git remote. Faked: ssh (the forced command), the agent (a script), the machines'
+// readings and the clock (test/work/e2e/world.js). The main run, then each fault alone.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ITEMS, ORDER, world } from './e2e/world.js';
+import { whereIs } from '../../src/work/core/release.js';
+import { readWork } from '../../src/work/core/work-file.js';
+import { gitSync } from './fakes/repo.js';
+import { LEASE_MS } from '../../src/work/core/types.js';
+import { workMain } from '../../src/work/cli.js';
+import { STATE_FILE, openState } from '../../src/work/state.js';
+
+/** Every item merged once, on the branch and in the state. */
+function assertMergedOnce(w, items) {
+  const onBranch = w.mergesOnBranch().map((m) => m.item);
+  assert.deepEqual(onBranch.toSorted(), items.toSorted(), 'each item has one merge commit on the integration branch');
+  const rows = w.state.list('merges', (m) => m.life.state === 'merged');
+  assert.deepEqual(rows.map((m) => m.item).toSorted(), items.toSorted(), 'each item has one merged row');
+  for (const change of new Set(items.map((i) => i.split('/')[1]))) assert.doesNotMatch(w.tasksOn(change), /- \[ \]/, `every task of ${change} is ticked`);
+}
+
+/** No work or fix attempt id was run twice by an agent, on any machine. */
+function assertRanOnce(w) {
+  const runs = readFileSync(join(w.dirs.agent, 'runs'), 'utf8').split('\n').filter((line) => / (work|fix)$/.test(line)).map((line) => line.split(' ')[0]);
+  assert.deepEqual(runs.filter((id, i) => runs.indexOf(id) !== i), [], 'each attempt ran once');
+}
+
+/** Production deploys only what staging passed, only after maya approved that commit. */
+async function approveAll(w) {
+  for (const run of w.runsOf('production').filter((r) => r.life.state === 'awaiting-approval')) {
+    assert.ok(!w.deploys().some((d) => d.stage === 'production' && d.commit === run.commit), 'nothing reaches production before its approval');
+    const got = await w.ctl(['approve', '--project', 'atlas', '--stage', 'production', '--commit', run.commit], 'maya');
+    assert.equal(got.code, 0, got.out);
+  }
+}
+
+/** Every item merged, and production passed the head of the integration branch. */
+const released = (w, items) => () => w.mergesOnBranch().length === items.length && w.runsOf('production').some((r) => r.commit === w.integrationHead() && r.life.state === 'passed');
+
+test('every open task is merged once, in order, and one commit goes from development to production after maya approves it', async (t) => {
+  const w = world();
+  t.after(w.cleanup);
+  const startedAt = w.clock.now();
+  await w.until(released(w, ITEMS), { each: () => approveAll(w) });
+
+  assertMergedOnce(w, ITEMS);
+  assertRanOnce(w);
+  const order = w.mergesOnBranch().map((m) => m.item);
+  for (const [before, after] of ORDER) assert.ok(order.indexOf(before) < order.indexOf(after), `${before} merges before ${after}`);
+  assert.deepEqual(w.violations, [], 'two items never own one folder at once');
+
+  const migrations = gitSync(w.repo.remote, 'ls-tree', '--name-only', 'refs/heads/integ/main', 'db/migrations/').split('\n');
+  assert.deepEqual(migrations.map((f) => f.split('/').at(-1).slice(0, 4)), ['0001', '0002', '0003'], 'each migration has its own number');
+  const numbers = w.state.list('reservations').map((r) => r.number);
+  assert.deepEqual(numbers.toSorted(), [...new Set(numbers)].toSorted(), 'no number reserved twice');
+  assert.ok(w.state.list('reservations').every((r) => r.state === 'merged'));
+
+  const head = w.integrationHead();
+  const deploys = w.deploys();
+  assert.equal(deploys.filter((d) => d.stage === 'development').at(-1).commit, head, 'development received the last merged commit');
+  const passed = (stage) => new Set(w.runsOf(stage).filter((r) => r.life.state === 'passed').map((r) => r.commit));
+  for (const { commit } of deploys.filter((d) => d.stage === 'production')) {
+    assert.ok(passed('staging').has(commit), 'production deploys only a commit staging passed');
+    const approval = w.state.list('approvals').find((a) => a.stage === 'production' && a.commit === commit);
+    assert.deepEqual([approval.by, approval.verdict], ['maya', 'approve']);
+  }
+  assert.ok(passed('production').has(head) && passed('staging').has(head), 'staging then production received the same last commit');
+  assert.equal(gitSync(w.repo.remote, 'rev-parse', 'refs/heads/env/production'), head, 'the stage branch is where production is');
+
+  const status = await w.ctl(['status'], 'sam');
+  assert.equal(status.code, 0);
+  assert.match(status.out, new RegExp(`^live in production: ${ITEMS.join(', ')}$`, 'm'), 'ctl status says where each task is live');
+  const { stages } = readWork(gitSync(w.repo.remote, 'show', 'refs/heads/integ/main:.runline/work.yaml')).work.release;
+  const contains = (ancestor, commit) => {
+    try {
+      return gitSync(w.repo.remote, 'merge-base', '--is-ancestor', ancestor, commit) === '';
+    } catch {
+      return false;
+    }
+  };
+  for (const merge of w.state.list('merges', (m) => m.life.state === 'merged')) {
+    const where = whereIs({ mergeCommit: merge.life.commit, stages, runs: w.state.list('stageRuns'), contains });
+    assert.equal(where?.stage, 'production', `the release record says ${merge.item} is live in production`);
+  }
+  assert.ok(w.state.list('events', (e) => e.item === null && e.stage === 'production' && e.state === 'passed').length >= 1, 'the release record holds the passed production run');
+  assert.ok(existsSync(join(w.root, '.runline/notes.txt')), 'the person\'s checkout is left as it was');
+  assert.ok(w.clock.now() - startedAt < 3_600_000, 'the whole run took less than an hour of the clock');
+});
+
+// ---------------------------------------------------------------- the faults, each alone, on billing 1.1 and 1.2
+
+const SMALL = ['atlas/billing/1.1', 'atlas/billing/1.2'];
+const attemptsOf = (w, item) => w.state.list('attempts', (a) => a.item === item).sort((a, b) => a.n - b.n);
+const finish = async (w) => {
+  await w.until(released(w, SMALL), { each: () => approveAll(w) });
+  assertMergedOnce(w, SMALL);
+  assertRanOnce(w);
+  assert.deepEqual(w.violations, []);
+};
+
+test('a machine that stops answering mid attempt: the item resumes on the other from the pushed commit, the old attempt is told to stop, nothing merges twice', async (t) => {
+  const w = world({ small: true, plan: { 'billing/1.1 work 1': { hang: true } } });
+  t.after(w.cleanup);
+  const first = 'atlas/billing/1.1/a1';
+  await w.until(() => Boolean(w.state.get('attempts', first)?.pushed));
+  const lost = w.state.get('attempts', first);
+  const other = lost.machine === 'alpha' ? 'beta' : 'alpha';
+  assert.equal(lost.life.state, 'running');
+  w.machines[lost.machine].transport.cut = true;
+  await w.clock.advance(LEASE_MS);
+  await w.round([other]);
+  assert.deepEqual([w.state.get('attempts', first).life.state, w.state.get('attempts', first).life.why], ['requeued', 'lost']);
+  await w.round([other]);
+  const resumed = attemptsOf(w, 'atlas/billing/1.1').find((a) => a.kind === 'work' && a.n > 1);
+  assert.deepEqual([resumed.machine, resumed.from], [other, lost.pushed], 'resumed on the other machine from the last pushed commit');
+  assert.equal(w.state.list('attempts', (a) => a.life.state === 'failed').length, 0, 'a lost machine counts no failure');
+
+  w.machines[lost.machine].transport.cut = false;
+  await w.round();
+  assert.ok(JSON.parse(w.state.get('orders', lost.machine).line).stop.some((s) => s.attempt === first && s.why === 'lost'), 'the old attempt is told to stop');
+  await w.round();
+  assert.deepEqual(w.machines[lost.machine].runner.running(), [], 'the old machine stopped it');
+  await finish(w);
+  assert.equal(w.state.get('merges', first), null, 'the lost attempt never merges');
+});
+
+test('the coordinator killed in the middle of a tick and restarted reaches the same end', async (t) => {
+  // a fixed seed: the tick and the write it dies at are drawn once, the same at every run
+  let seed = 20261203;
+  const draw = (most) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return 1 + (seed % most);
+  };
+  const w = world({ small: true });
+  t.after(w.cleanup);
+  await w.round();
+  for (let k = 0; k < 3; k += 1) {
+    w.killAt({ tick: draw(4), write: draw(12) });
+    await w.until(() => w.kills() === k + 1, { most: 20 });
+  }
+  await finish(w);
+  assert.equal(w.deploys().filter((d) => d.stage === 'production').at(-1).commit, w.integrationHead());
+});
+
+test('a deleted state file is rebuilt from the remote and the machines, and the work ends the same', async (t) => {
+  // deleted when billing 1.1 is merged and on its way through the stages, and the review of 1.2 asks for a fix
+  const w = world({ small: true, plan: { 'billing/1.2 review 1': { findings: ['the invoices table has no index'] } } });
+  t.after(w.cleanup);
+  await w.until(() => attemptsOf(w, 'atlas/billing/1.2').some((a) => a.kind === 'review' && a.life.state === 'reviewed'));
+  await w.restart({ deleteState: true });
+  assert.deepEqual(w.state.list('attempts'), [], 'nothing is left of the state');
+  await finish(w);
+  assert.ok(w.state.get('merges', 'atlas/billing/1.1/a1'), 'the merge of 1.1 came back from the integration branch');
+  assertRanOnce(w);
+});
+
+test('a red merge is undone, its attempt fails, and the item is tried again and merged', async (t) => {
+  const w = world({ small: true, plan: { 'billing/1.1 work 1': { poison: true } } });
+  t.after(w.cleanup);
+  await finish(w);
+  const red = w.state.get('merges', 'atlas/billing/1.1/a1');
+  assert.equal(red.life.state, 'red');
+  assert.match(red.life.output, /POISON is refused/);
+  const a1 = w.state.get('attempts', 'atlas/billing/1.1/a1');
+  assert.deepEqual([a1.life.state, a1.life.reason.kind], ['failed', 'red-merge']);
+  assert.throws(() => gitSync(w.repo.remote, 'show', 'refs/heads/integ/main:db/POISON'), 'the red merge never reached the integration branch');
+});
+
+test('a failing staging check goes back, stops the promotions, and a later commit resumes them', async (t) => {
+  const w = world({ small: true, faults: ['staging'] });
+  t.after(w.cleanup);
+  assert.equal((await w.ctl(['hold', '--item', 'atlas/billing/1.2'], 'maya')).code, 0);
+  await w.until(() => w.runsOf('staging').some((r) => r.life.state === 'rolled-back'));
+  const failed = w.runsOf('staging').find((r) => r.life.state === 'rolled-back');
+  for (let i = 0; i < 3; i += 1) await w.round();
+  assert.deepEqual(w.runsOf('production'), [], 'nothing is promoted from a stopped stage');
+  assert.deepEqual(w.runsOf('staging').map((r) => r.commit), [failed.commit], 'the failed commit is not tried again');
+  assert.ok(w.state.list('events', (e) => e.stage === 'staging' && e.state === 'rolling-back').length === 1);
+
+  rmSync(join(w.dirs.faults, 'check-staging'));
+  assert.equal((await w.ctl(['retry', '--item', 'atlas/billing/1.2'], 'maya')).code, 0);
+  await finish(w);
+  const promoted = w.runsOf('production').map((r) => r.commit);
+  assert.ok(!promoted.includes(failed.commit), 'the failed commit never reaches production');
+  assert.ok(promoted.includes(w.integrationHead()), 'the later commit does');
+});
+
+test('an agent that commits without ticking its task fails, and the next attempt merges it', async (t) => {
+  const w = world({ small: true, plan: { 'billing/1.1 work 1': { tick: false } } });
+  t.after(w.cleanup);
+  await finish(w);
+  const a1 = w.state.get('attempts', 'atlas/billing/1.1/a1');
+  assert.deepEqual([a1.life.state, a1.life.reason.kind], ['failed', 'not-ticked']);
+  assert.ok(gitSync(w.repo.remote, 'rev-parse', 'refs/heads/run/billing/1.1/a1'), 'its branch is kept');
+  assert.notEqual(w.state.list('merges', (m) => m.life.state === 'merged' && m.item === 'atlas/billing/1.1')[0].attempt, a1.id);
+});
+
+test('an approval by a person the stage does not name, by an attempt, or of another commit is refused and logged; maya\'s goes through', async (t) => {
+  const w = world({ small: true });
+  t.after(w.cleanup);
+  await w.until(() => w.runsOf('production').some((r) => r.life.state === 'awaiting-approval'));
+  const waiting = w.runsOf('production').find((r) => r.life.state === 'awaiting-approval');
+  const approve = (commit) => ['approve', '--project', 'atlas', '--stage', 'production', '--commit', commit];
+  const sam = await w.ctl(approve(waiting.commit), 'sam');
+  assert.deepEqual([sam.code, sam.out.trim()], [1, 'refused: sam is not named to approve production: maya may']);
+  const agent = await w.ctl(approve(waiting.commit), null, { RUNLINE_ATTEMPT: 'atlas/billing/1.2/a1' });
+  assert.equal(agent.code, 1);
+  assert.match(agent.out, /an attempt never acts/);
+  const other = await w.ctl(approve('f'.repeat(40)), 'maya');
+  assert.match(other.out, /staging never passed ffffffffffff/);
+  for (let i = 0; i < 3; i += 1) await w.round();
+  assert.ok(!w.deploys().some((d) => d.stage === 'production'), 'nothing reached production');
+  const log = await w.ctl(['log'], 'maya');
+  assert.match(log.out, /sam approve --project atlas --stage production --commit \w{40}: refused, sam is not named/);
+  assert.match(log.out, /attempt atlas\/billing\/1\.2\/a1 approve .*: refused, an attempt never acts/);
+  await finish(w);
+});
+
+// ---------------------------------------------------------------- the commands, for real
+
+test('runline work coordinator --project and runline work machine run for real: an attempt is placed, run over ssh and done', async (t) => {
+  const w = world({ small: true });
+  t.after(w.cleanup);
+  // the machine has its own folder and fleet.yaml; its ssh is a script that runs the key's forced command only
+  const machineRoot = join(w.top, 'laptop');
+  const bin = join(w.top, 'bin');
+  mkdirSync(join(machineRoot, '.runline'), { recursive: true });
+  mkdirSync(bin);
+  copyFileSync(join(w.root, '.runline/fleet.yaml'), join(machineRoot, '.runline/fleet.yaml'));
+  writeFileSync(join(bin, 'ssh'), `#!/bin/sh\n# whatever is asked ("$@"), the forced command of the key runs\ncd "${w.root}" && exec "${process.execPath}" "${join(import.meta.dirname, '../../bin/runline.js')}" work sync --machine alpha\n`);
+  chmodSync(join(bin, 'ssh'), 0o755);
+  const before = { PATH: process.env.PATH, E2E_PLAN: process.env.E2E_PLAN, E2E_DIR: process.env.E2E_DIR };
+  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, E2E_PLAN: w.env.E2E_PLAN, E2E_DIR: w.env.E2E_DIR });
+  t.after(() => Object.assign(process.env, before));
+
+  const said = [];
+  const io = (cwd) => ({ print: (line) => said.push(line), complain: (line) => said.push(line), cwd, hostname: 'alpha' });
+  const coordinator = workMain(['coordinator', '--root', w.root, '--project', w.root], io(w.root));
+  const machine = workMain(['machine', '--root', machineRoot, '--machine', 'alpha', '--coordinator', 'alpha'], io(machineRoot));
+  const state = openState(join(w.root, STATE_FILE));
+  t.after(() => state.close());
+  const end = Date.now() + 60_000;
+  while (state.get('attempts', 'atlas/billing/1.1/a1')?.life.state !== 'done') {
+    if (Date.now() > end) throw new Error(`no attempt done in a minute:\n${said.join('')}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  process.emit('SIGINT');
+  assert.deepEqual(await Promise.all([coordinator, machine]), [0, 0]);
+  assert.match(said.join(''), /coordinator of 1 project\(s\) on alpha/);
+  assert.match(said.join(''), /machine alpha, reaching the coordinator at alpha/);
+  assert.ok(existsSync(join(machineRoot, 'atlas/.git')), 'the machine keeps its clone at <root>/<project>');
+  assert.ok(gitSync(w.repo.remote, 'rev-parse', 'refs/heads/run/billing/1.1/a1'), 'the attempt pushed its branch');
+});

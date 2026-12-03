@@ -12,6 +12,7 @@ import { STATE_FILE } from '../../src/work/coordinator.js';
 import { applyRequests, runCtl, submit } from '../../src/work/ctl.js';
 import { nextRun, specOf } from '../../src/work/core/attempts.js';
 import { readWork } from '../../src/work/core/work-file.js';
+import { buildQueue } from '../../src/work/core/queue.js';
 
 const slots = (by) => ({ ...FLEET, machines: FLEET.machines.map((m) => ({ ...m, slots: by[m.name] ?? 0 })) });
 const MAYA = { kind: 'person', name: 'maya' };
@@ -94,4 +95,23 @@ test('a review is told the commit the work started from, and a fix the findings 
   await fleet.round();
   const fix = ordersOf(fleet.state, 'beta').run[0];
   assert.deepEqual([fix.id, fix.kind, fix.from, fix.findings], ['atlas/billing/1.1/a3', 'fix', SHA('b'), ['the table has no index']]);
+});
+
+test('a merged item frees its folders: the next task of its group runs', async () => {
+  const project = () => {
+    const snapshot = realSnapshot();
+    snapshot.work = readWork('version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests: { full: npm test }\nowners:\n  billing:\n    "1": [db]\n').work;
+    snapshot.tasks = { billing: '# Tasks\n\n## 1. Store\n\n- [x] 1.1 Make the table\n- [ ] 1.2 Fill the table\n' };
+    return snapshot;
+  };
+  const fleet = fleetOf({ fleet: slots({}), project, parts: { buildQueue, nextRun, specOf } });
+  await fleet.round();
+  fleet.state.put('meta', { name: 'branches', at: 0, items: {} });
+  const row = (n, kind, life) => ({ id: `atlas/billing/1.1/a${n}`, item: 'atlas/billing/1.1', n, kind, machine: 'beta', branch: kind === 'review' ? null : `run/billing/1.1/a${n}`, from: SHA('1'), orderedAt: 1, life, pushed: null, spec: null });
+  fleet.state.put('attempts', row(1, 'work', { state: 'done', endedAt: 2, head: SHA('b') }));
+  fleet.state.put('attempts', row(2, 'review', { state: 'reviewed', endedAt: 3, findings: [] }));
+  fleet.state.put('merges', { project: 'atlas', item: 'atlas/billing/1.1', attempt: 'atlas/billing/1.1/a1', life: { state: 'merged', at: 4, commit: SHA('m') } });
+  fleet.coordinator = fleetOf({ state: fleet.state, clock: fleet.clock, fleet: slots({ beta: 1 }), project, parts: { buildQueue, nextRun, specOf } }).coordinator;
+  await fleet.coordinator.tick();
+  assert.deepEqual(fleet.state.list('attempts', (a) => a.item === 'atlas/billing/1.2').map((a) => [a.id, a.life.state]), [['atlas/billing/1.2/a1', 'ordered']]);
 });

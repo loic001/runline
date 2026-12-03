@@ -201,6 +201,23 @@ test('a deleted state is rebuilt from the attempt branches of the store and the 
   assert.deepEqual(ordersOf(fleet.state, 'gamma').run, [], 'nothing runs twice');
 });
 
+test('a deleted state gets back the merges of the integration branch, so the release of a merged commit goes on', async () => {
+  const repo = fakeRepo();
+  repo.write({ 'work.txt': 'a1\n' });
+  const head = repo.commit('a1', 'run/billing/1.1/a1');
+  repo.git('push', '-q', 'origin', 'run/billing/1.1/a1');
+  repo.git('checkout', '-q', repo.integration);
+  repo.git('-c', 'user.name=runline', '-c', 'user.email=runline@localhost', 'merge', '-q', '--no-ff', '-m', 'Merge atlas/billing/1.1 (atlas/billing/1.1/a1)', head);
+  const merged = repo.head();
+  repo.git('push', '-q', 'origin', repo.integration);
+  const project = () => snapshotOf({ folder: repo.folder, remote: repo.remote, head: merged });
+  const fleet = fleetOf({ fleet: slots({}), project, branches: null });
+  await fleet.round();
+  const [row] = fleet.state.list('merges');
+  assert.deepEqual([row.project, row.item, row.attempt, row.life.state, row.life.commit], ['atlas', 'atlas/billing/1.1', 'atlas/billing/1.1/a1', 'merged', merged]);
+  assert.ok(row.life.at < fleet.clock.now(), 'merged before the rebuild, on the coordinator\'s clock');
+});
+
 test('a second coordinator exits naming the holder of the lock, and changes nothing', async () => {
   const root = mkdtempSync(join(tmpdir(), 'runline-second-'));
   mkdirSync(join(root, '.runline'));
@@ -240,13 +257,13 @@ test('the merger reviews through the runner on the coordinator, and gets the fin
   const clock = fakeClock();
   const runner = fakeRunner(clock);
   const spec = { ...ORDERS.run[0], id: 'atlas/billing/2.2/a2', kind: 'review', branch: null };
-  const pending = reviewer(runner, clock)(spec);
+  const pending = reviewer(runner, () => clock.sleep(2_000))(spec);
   await clock.advance(2_000);
   runner.finish(spec.id, { state: 'reviewed', endedAt: clock.now(), findings: ['the tick is missing'] });
   await clock.advance(2_000);
   assert.deepEqual(await pending, { findings: ['the tick is missing'] });
   // the same review asked again (the merge was undone by a push race) gives its verdict, never waits forever
-  const again = reviewer(runner, clock)(spec);
+  const again = reviewer(runner, () => clock.sleep(2_000))(spec);
   const late = clock.advance(2_000).then(() => 'still waiting');
   assert.deepEqual(await Promise.race([again, late.then(() => clock.advance(2_000)).then(() => 'still waiting')]), { findings: ['the tick is missing'] });
   assert.equal(runner.started.size, 1, 'one review run');

@@ -72,7 +72,7 @@ export function fleetOf({ path = ':memory:', state = openState(path), clock = fa
   const coordinator = createCoordinator({
     clock, state, root: '/fixtures', projects: ['/fixtures/atlas'], machine: 'alpha', workers,
     readProject: async () => project(), fleet: async () => fleet, parts: { ...PARTS, ...parts },
-    ...(branches && { branchesOf: async () => branches }),
+    ...(branches && { branchesOf: async () => branches, mergesOf: async () => [] }),
   });
   const machines = {};
   for (const { name } of fleet.machines) {

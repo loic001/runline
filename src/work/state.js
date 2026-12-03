@@ -132,17 +132,23 @@ function wrap(db) {
 
 /**
  * Rebuilds a lost state from what lasts: the attempt branches `run/<change>/<task>/a<n>` of each
- * project's remote. It writes the meta row `branches`: per item, its newest attempt number and
- * that branch's head. The coordinator numbers new attempts above it, adopts a reported attempt
- * only if it is that newest one, and tells the machine to stop any other. History is lost;
- * nothing is run twice. A state that holds attempts or branches already is left as it is.
+ * project's remote, and the merges its integration branch holds. It writes the meta row
+ * `branches`: per item, its newest attempt number and that branch's head. The coordinator numbers
+ * new attempts above it, adopts a reported attempt only if it is that newest one, and tells the
+ * machine to stop any other. The merges, given oldest first, come back as `merged` rows stamped
+ * one millisecond apart just before `now`, so their order holds, every later merge is newer, and
+ * the stages promote the newest merged commit again. History is lost; nothing is run twice. A
+ * state that holds attempts or branches already is left as it is.
  * @param {import('./core/types.js').State} state
- * @param {{ branches: { project: string, branch: string, head: string }[], now: number }} input
+ * @param {{ branches: { project: string, branch: string, head: string }[], merges?: import('./core/types.js').Merge[], now: number }} input
  * @returns {void}
  */
-export function rebuild(state, { branches, now }) {
+export function rebuild(state, { branches, merges = [], now }) {
   state.transaction(() => {
     if (state.get('meta', 'branches') || state.list('attempts').length) return;
+    merges.forEach((merge, i) => {
+      if (!state.get('merges', merge.attempt)) state.put('merges', { ...merge, life: { ...merge.life, at: now - (merges.length - i) } });
+    });
     const items = {};
     for (const { project, branch, head } of branches) {
       const [, change, task, n] = branch.match(ATTEMPT_BRANCH) ?? [];

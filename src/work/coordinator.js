@@ -26,7 +26,7 @@ import { git as realGit } from './git.js';
 import { storeLogs, pruneLogs } from './logs.js';
 import { applyRequests } from './ctl.js';
 import { readProject as realReadProject } from './project.js';
-import { createMerger } from './merge.js';
+import { createMerger, parseMergeSubject } from './merge.js';
 import { createStageRunner } from './release.js';
 import { createRunner } from './attempt.js';
 import { STATE_FILE } from './state.js';
@@ -55,6 +55,7 @@ export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, r
  * @property {(snapshot: import('./project.js').ProjectSnapshot, queue: import('./core/types.js').Queue) => Promise<{ step: (now: number) => Promise<void> }[]>} [workersOf]  the workers of a project read this tick: its merger (D) and stage runner (E)
  * @property {() => Promise<object>} [fleet]   the fleet as readFleet gives it; by default read from root
  * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<{ project: string, branch: string, head: string }[]>} [branchesOf]  attempt branches of a project's remote, for the rebuild
+ * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<import('./core/types.js').Merge[]>} [mergesOf]  the merges its integration branch holds, for the rebuild
  * @property {Partial<typeof PARTS>} [parts]
  * @property {(rows: object) => Promise<void>} [writeStatus]  task 6.1; none: no status.json
  * @property {(line: string) => void} [say]   what went wrong in a worker or a project, for the person
@@ -69,6 +70,7 @@ export function createCoordinator(deps) {
   const readProjectOf = deps.readProject ?? ((folder) => realReadProject(folder));
   const fleetOf = deps.fleet ?? (() => readFleetFile(root));
   const branchesOf = deps.branchesOf ?? attemptBranchesOf;
+  const mergesOf = deps.mergesOf ?? integrationMergesOf;
   const parts = { ...PARTS, ...deps.parts };
   const startedAt = clock.now();
   state.put('meta', { name: 'startedAt', value: startedAt });
@@ -123,9 +125,13 @@ export function createCoordinator(deps) {
 
   async function rebuildFrom(snapshots, now) {
     const branches = [];
-    for (const snapshot of snapshots) branches.push(...await branchesOf(snapshot));
+    const merges = [];
+    for (const snapshot of snapshots) {
+      branches.push(...await branchesOf(snapshot));
+      merges.push(...await mergesOf(snapshot));
+    }
     const { rebuild } = await import('./state.js');
-    rebuild(state, { branches, now });
+    rebuild(state, { branches, merges, now });
   }
 
   function decide(fleet, queues, now) {
@@ -257,11 +263,15 @@ const drainOf = (wrong, machine, now) => {
   return found ? { by: 'runline', why: found.why, at: now } : null;
 };
 
-/** Items whose folders are busy: a live attempt, a finished one on its way to a merge, or a merge under way. */
+/**
+ * Items whose folders are busy: a live attempt, a finished one on its way to a merge, or a merge
+ * under way. A merged item holds nothing: its newest attempt is the clean review that sent it.
+ */
 function activeItems(state, project) {
   const newest = new Map();
   for (const a of state.list('attempts', (row) => row.item.startsWith(`${project}/`))) if ((newest.get(a.item)?.n ?? 0) < a.n) newest.set(a.item, a);
-  return [...newest.values()].filter((a) => isLive(a) || ['done', 'reviewed'].includes(a.life.state) || state.get('merges', a.id)?.life.state === 'merging').map((a) => a.item).sort();
+  const merged = new Set(state.list('merges', (m) => m.project === project && m.life.state === 'merged').map((m) => m.item));
+  return [...newest.values()].filter((a) => !merged.has(a.item) && (isLive(a) || ['done', 'reviewed'].includes(a.life.state) || state.get('merges', a.id)?.life.state === 'merging')).map((a) => a.item).sort();
 }
 
 /**
@@ -390,11 +400,25 @@ async function attemptBranchesOf(snapshot, git = realGit) {
 }
 
 /**
+ * The merges of a project's integration branch, oldest first, from the subjects the merger wrote,
+ * for the rebuild of a lost state. `at` is left to the rebuild: git's dates are another clock.
+ */
+async function integrationMergesOf(snapshot, git = realGit) {
+  const got = await git(snapshot.folder, ['log', '--reverse', '--first-parent', '--format=%H%x09%s', `refs/remotes/origin/${snapshot.work.integration}`]);
+  if (got.code !== 0) throw new Error(`${snapshot.folder}: the merges of ${snapshot.work.integration} cannot be read: ${got.err.trim()}`);
+  return got.out.split('\n').filter(Boolean).flatMap((line) => {
+    const [commit, subject] = line.split('\t');
+    const said = parseMergeSubject(subject ?? '');
+    return said ? [{ project: snapshot.work.project, ...said, life: { state: 'merged', at: null, commit } }] : [];
+  });
+}
+
+/**
  * The review agent D's merger asks for: C's runner on the coordinator, one review at a time,
  * waited for. Its verdict is kept, never forgotten: the runner starts an id once, and a merge
- * undone by a push race asks the same review again.
+ * undone by a push race asks the same review again. `wait` is how it waits between two looks.
  */
-export function reviewer(runner, clock, everyMs = 2_000) {
+export function reviewer(runner, wait) {
   return async (spec) => {
     runner.start(spec);
     for (;;) {
@@ -403,7 +427,7 @@ export function reviewer(runner, clock, everyMs = 2_000) {
         if (got.state === 'reviewed') return { findings: got.findings };
         return { findings: [`the review did not end: ${got.state}${got.reason ? `, ${got.reason.kind}` : ''}${got.why ? `, ${got.why}` : ''}`] };
       }
-      await clock.sleep(everyMs);
+      await wait();
     }
   };
 }
@@ -413,12 +437,14 @@ export function reviewer(runner, clock, everyMs = 2_000) {
  * policy, pacing and logs, D's ctl and one merger per project, E's stage runner for each project
  * with a release section when this coordinator is the release machine. What the CLI runs; a
  * test gives its own clock, state and fleet.
- * @param {{ clock: import('./core/types.js').Clock, state: import('./core/types.js').State, root: string, projects: string[], machine: string, env: Record<string, string>, releases?: boolean, say?: (line: string) => void, fleet?: () => Promise<object>, readProject?: CoordinatorDeps['readProject'] }} deps
+ * `reviewWait`: how the merge review waits between two looks at its agent; two seconds by default.
+ * @param {{ clock: import('./core/types.js').Clock, state: import('./core/types.js').State, root: string, projects: string[], machine: string, env: Record<string, string>, releases?: boolean, say?: (line: string) => void, fleet?: () => Promise<object>, readProject?: CoordinatorDeps['readProject'], reviewWait?: () => Promise<void> }} deps
+ * @returns {ReturnType<typeof createCoordinator> & { idle: () => Promise<void> }}  idle: the stage commands started so far have ended
  */
-export function coordinatorOf({ clock, state, root, projects, machine, env, releases = true, say, fleet, readProject = realReadProject }) {
-  const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env }), clock);
+export function coordinatorOf({ clock, state, root, projects, machine, env, releases = true, say, fleet, readProject = realReadProject, reviewWait = () => clock.sleep(2_000) }) {
+  const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env }), reviewWait);
   const workersOf = projectWorkers({ clock, state, root, env, review, releases });
-  return createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf });
+  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf }), idle: workersOf.idle };
 }
 
 /**
@@ -429,7 +455,7 @@ export function coordinatorOf({ clock, state, root, projects, machine, env, rele
  */
 export function projectWorkers({ clock, state, root, env, review, releases, git = realGit }) {
   const made = new Map();
-  return async (snapshot, queue) => {
+  const workersOf = async (snapshot, queue) => {
     const { project } = snapshot.work;
     let one = made.get(project);
     if (!one) {
@@ -449,6 +475,10 @@ export function projectWorkers({ clock, state, root, env, review, releases, git 
     }
     return [one.merger, ...(one.stages ? [one.stages] : [])];
   };
+  workersOf.idle = async () => {
+    await Promise.all([...made.values()].map((one) => one.stages?.idle()));
+  };
+  return workersOf;
 }
 
 function option(args, name) {
@@ -501,6 +531,7 @@ export async function runCoordinator(args, io) {
       if ((fleet.release ?? me) !== me) await complain(`the release machine of this fleet is ${fleet.release}: this coordinator deploys nothing, and no release worker runs there yet\n`);
       await print(`coordinator of ${projects.length} project(s) on ${me}, pid ${process.pid}\n`);
       await coordinator.run(controller.signal);
+      await coordinator.idle();
     } finally {
       state.close();
     }

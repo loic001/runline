@@ -9,6 +9,16 @@ import { git as realGit } from './git.js';
 import { redact } from '../redact.js';
 import { SECRET_SHAPES } from './core/secret.js';
 import { nextMerge, refusals } from './core/merge-order.js';
+import { parseAttemptId } from './core/types.js';
+
+/** The subject of the merge commit of one attempt. The rebuild of a lost state reads it back. */
+export const mergeSubject = (item, attempt) => `Merge ${item} (${attempt})`;
+
+/** `{ item, attempt }` from the subject of a merge commit the merger wrote, or null. */
+export function parseMergeSubject(subject) {
+  const [, item, attempt] = /^Merge (\S+) \((\S+)\)$/.exec(subject) ?? [];
+  return item && parseAttemptId(attempt)?.item === item ? { item, attempt } : null;
+}
 
 /**
  * @typedef {object} MergerDeps
@@ -175,7 +185,8 @@ export function createMerger(deps) {
     const { item, attempt, head } = candidate;
     const row = { project, item: item.id, attempt: attempt.id };
     const fresh = attemptsOf(item.id);
-    const live = attempt.life.state === 'done' && !fresh.some((other) => other.n > attempt.n);
+    // a review reads the attempt's head and makes no branch: only a newer work or fix supersedes it
+    const live = attempt.life.state === 'done' && !fresh.some((other) => other.n > attempt.n && other.kind !== 'review');
     const found = refusals({
       attempt, live, changed: await touchedBy(integration, head), protect: work.guard?.protect ?? [],
       numbers: await numbersIn(work, integration, head, item), secrets: await secretsIn(integration, head),
@@ -185,7 +196,7 @@ export function createMerger(deps) {
 
     state.put('merges', { ...row, life: { state: 'merging', startedAt: now } });
     await clean(integration);
-    const merged = await g('merge', '--no-ff', '--no-edit', '-m', `Merge ${item.id} (${attempt.id})`, head);
+    const merged = await g('merge', '--no-ff', '--no-edit', '-m', mergeSubject(item.id, attempt.id), head);
     if (merged.code !== 0) {
       await clean(integration);
       return fail(attempt, row, clock.now(), `the branch does not merge into ${integration}:\n${merged.out}${merged.err}`);
@@ -226,7 +237,6 @@ export function createMerger(deps) {
       const fetched = await g('fetch', '--prune', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*');
       if (fetched.code !== 0) return;
       for (const row of mergeRows().filter((m) => m.life.state === 'merging')) await recover(row, integration, now);
-      await clean(integration);
 
       const nextRun = deps.nextRun ?? (await import('./core/attempts.js')).nextRun;
       const attempts = state.list('attempts');
