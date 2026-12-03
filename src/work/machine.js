@@ -180,7 +180,8 @@ export async function runMachine(args, io) {
   }
   const { clock } = await import('./clock.js');
   const { createRunner } = await import('./attempt.js');
-  const folder = join(me.root ?? root, '.runline', 'attempts');
+  // one clone per project at <root>/<project>, one folder per attempt under <root>/.runline/attempts
+  const folder = me.root ?? root;
   let before = null;
   const measure = async () => {
     const got = await measureHere({ root: me.root ?? root, before });

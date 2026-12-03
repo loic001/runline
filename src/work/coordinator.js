@@ -10,6 +10,7 @@
 //   4. decide: queue (A), next runs (C), pacing (C), placement (B), reservations (A)
 //   5. write attempts, orders per machine, events; the merger (D) and stage runner (E) step
 //   6. write status.json every 15 s (core/status.js), by rename
+import { existsSync, mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -25,6 +26,9 @@ import { git as realGit } from './git.js';
 import { storeLogs, pruneLogs } from './logs.js';
 import { applyRequests } from './ctl.js';
 import { readProject as realReadProject } from './project.js';
+import { createMerger } from './merge.js';
+import { createStageRunner } from './release.js';
+import { createRunner } from './attempt.js';
 import { STATE_FILE } from './state.js';
 
 export { STATE_FILE };
@@ -47,7 +51,8 @@ export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, r
  * @property {string[]} projects       the folders of the projects' clones
  * @property {string} machine          this machine's name in fleet.yaml
  * @property {(folder: string) => Promise<import('./project.js').ProjectSnapshot>} readProject
- * @property {{ step: (now: number) => Promise<void> }[]} workers  mergers (D) and stage runners (E)
+ * @property {{ step: (now: number) => Promise<void> }[]} [workers]  steps every tick, whatever was read
+ * @property {(snapshot: import('./project.js').ProjectSnapshot, queue: import('./core/types.js').Queue) => Promise<{ step: (now: number) => Promise<void> }[]>} [workersOf]  the workers of a project read this tick: its merger (D) and stage runner (E)
  * @property {() => Promise<object>} [fleet]   the fleet as readFleet gives it; by default read from root
  * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<{ project: string, branch: string, head: string }[]>} [branchesOf]  attempt branches of a project's remote, for the rebuild
  * @property {Partial<typeof PARTS>} [parts]
@@ -94,7 +99,15 @@ export function createCoordinator(deps) {
     parts.applyRequests(state, (at) => ctlView(state, queues, at), now);
     if (state.get('meta', 'branches')) decide(fleet, queues, now);
 
-    for (const worker of workers) {
+    const stepping = [...workers];
+    for (const { snapshot, queue } of queues) {
+      try {
+        stepping.push(...(await deps.workersOf?.(snapshot, queue) ?? []));
+      } catch (error) {
+        say(`${snapshot.folder}: its workers cannot start: ${error.message}`);
+      }
+    }
+    for (const worker of stepping) {
       try {
         await worker.step(now);
       } catch (error) {
@@ -395,6 +408,49 @@ export function reviewer(runner, clock, everyMs = 2_000) {
   };
 }
 
+/**
+ * The coordinator with every real part: A's project reader and queue, B's placement, C's attempt
+ * policy, pacing and logs, D's ctl and one merger per project, E's stage runner for each project
+ * with a release section when this coordinator is the release machine. What the CLI runs; a
+ * test gives its own clock, state and fleet.
+ * @param {{ clock: import('./core/types.js').Clock, state: import('./core/types.js').State, root: string, projects: string[], machine: string, env: Record<string, string>, releases?: boolean, say?: (line: string) => void, fleet?: () => Promise<object>, readProject?: CoordinatorDeps['readProject'] }} deps
+ */
+export function coordinatorOf({ clock, state, root, projects, machine, env, releases = true, say, fleet, readProject = realReadProject }) {
+  const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env }), clock);
+  const workersOf = projectWorkers({ clock, state, root, env, review, releases });
+  return createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf });
+}
+
+/**
+ * The workers of each project, made at the first tick that reads it: its merger, and its stage
+ * runner once it has a release section. Both work in a clone of their own,
+ * `<root>/.runline/clones/<project>`, never in the person's checkout, which the merger resets and
+ * cleans. Each step sees the project as the tick read it, and the stages as written now.
+ */
+export function projectWorkers({ clock, state, root, env, review, releases, git = realGit }) {
+  const made = new Map();
+  return async (snapshot, queue) => {
+    const { project } = snapshot.work;
+    let one = made.get(project);
+    if (!one) {
+      const folder = join(root, '.runline', 'clones', project);
+      if (!existsSync(join(folder, '.git'))) {
+        mkdirSync(join(root, '.runline', 'clones'), { recursive: true });
+        const cloned = await git(root, ['clone', '-q', snapshot.remote, folder]);
+        if (cloned.code !== 0) throw new Error(`git clone ${snapshot.remote}: ${cloned.err.trim()}`);
+      }
+      one = { folder, latest: null, stages: null };
+      one.merger = createMerger({ clock, state, project, folder, review, read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
+      made.set(project, one);
+    }
+    one.latest = { snapshot, queue };
+    if (releases && snapshot.work.release && !one.stages) {
+      one.stages = createStageRunner({ clock, state, project, folder: one.folder, env, stages: () => one.latest.snapshot.work.release?.stages ?? [] });
+    }
+    return [one.merger, ...(one.stages ? [one.stages] : [])];
+  };
+}
+
 function option(args, name) {
   const values = [];
   for (let i = 0; i < args.length; i += 1) if (args[i] === name && args[i + 1] !== undefined) values.push(args[(i += 1)]);
@@ -439,18 +495,10 @@ export async function runCoordinator(args, io) {
   try {
     const { openState } = await import('./state.js');
     const { clock } = await import('./clock.js');
-    const { createMerger } = await import('./merge.js');
-    const { createStageRunner } = await import('./release.js');
-    const { createRunner } = await import('./attempt.js');
     const state = openState(join(root, STATE_FILE));
     try {
-      const snapshots = await Promise.all(projects.map((folder) => realReadProject(folder)));
-      const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env: { ...process.env } }), clock);
-      const workers = snapshots.filter((s) => s.work).flatMap((s) => [
-        createMerger({ clock, state, project: s.work.project, folder: s.folder, review }),
-        ...(s.work.release ? [createStageRunner({ clock, state, project: s.work.project, folder: s.folder, env: { PATH: process.env.PATH ?? '' } })] : []),
-      ]);
-      const coordinator = createCoordinator({ clock, state, root, projects, machine: me, readProject: realReadProject, workers, say: (line) => complain(`${line}\n`) });
+      const coordinator = coordinatorOf({ clock, state, root, projects, machine: me, env: { ...process.env }, releases: (fleet.release ?? me) === me, say: (line) => complain(`${line}\n`) });
+      if ((fleet.release ?? me) !== me) await complain(`the release machine of this fleet is ${fleet.release}: this coordinator deploys nothing, and no release worker runs there yet\n`);
       await print(`coordinator of ${projects.length} project(s) on ${me}, pid ${process.pid}\n`);
       await coordinator.run(controller.signal);
     } finally {
