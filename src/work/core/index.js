@@ -10,7 +10,7 @@ export { describeWork, describeFleet, describePlan, describeProblems, describeTo
 export { projectName, yamlWord, workYaml, fleetYaml } from './init.js';
 // The shapes and the pure parts of the work (docs/work-architecture.md). Each line names its part.
 export { LEASE_MS, STATUS_EVERY_MS, STATUS_STALE_MS, LOG_KEEP_MS, REQUEST_KEEP_MS, ATTEMPT_KINDS, FAIL_KINDS, REQUEUE_WHYS, ATTEMPT_MOVES, STAGE_MOVES, TABLES, isSha, itemId, parseItemId, attemptId, parseAttemptId, attemptBranch, stageBranch, canMove } from './types.js';
-export { PROTOCOL, MAX_LINE, MAX_LOG_CHUNK, parseReport, parseOrders, refusal, encode } from './protocol.js';
+export { PROTOCOL, MAX_LINE, MAX_LOG_CHUNK, MAX_RULES, parseReport, parseOrders, refusal, encode } from './protocol.js';
 export { readTasks, personReason, buildQueue, foldersOverlap } from './queue.js'; // A
 export { highestPresent, reserve, numberedName } from './numbers.js'; // A
 export { PER_ATTEMPT, headroom, leaseOf, place } from './placement.js'; // B

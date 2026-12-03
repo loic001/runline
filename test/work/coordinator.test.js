@@ -16,6 +16,7 @@ import { ORDERS } from './fakes/messages.js';
 import { takeLock } from '../../src/work/lock.js';
 import { readFleet } from '../../src/hosts/config.js';
 import { LEASE_MS } from '../../src/work/core/types.js';
+import { UNACKNOWLEDGED_SYNCS } from '../../src/work/core/placement.js';
 import { highestPresent, numberedName, reserve } from '../../src/work/core/numbers.js';
 import { pace } from '../../src/work/core/usage.js';
 import { applyRequests, submit } from '../../src/work/ctl.js';
@@ -406,4 +407,17 @@ test('ctl unpause clears the usage pause of an account: its machines take work a
   await rounds(fleet, 3);
   assert.equal(fleet.state.list('requests').at(-1).life.result, 'the usage pause of main is cleared: its machines take work until the next limit');
   assert.equal(liveOnBeta().length, 1, 'beta takes work again');
+});
+
+test('an ordered attempt its machine never acknowledges is requeued after a few syncs, with no failure', async () => {
+  // orders the machine refuses whole: rules larger than an order carries
+  const big = () => ({ ...snapshotOf(), rules: 'r'.repeat(70_000) });
+  const fleet = fleetOf({ project: big, fleet: slots({ beta: 1 }) });
+  await rounds(fleet, 2);
+  const a1 = 'atlas/billing/1.1/a1';
+  assert.equal(lifeOf(fleet.state, a1), 'ordered');
+  await rounds(fleet, UNACKNOWLEDGED_SYNCS + 1);
+  assert.deepEqual(attempt(fleet.state, a1).life.state, 'requeued');
+  assert.equal(attempt(fleet.state, a1).life.why, 'lost');
+  assert.ok(!fleet.state.list('attempts').some((a) => a.life.state === 'failed'), 'no failure counted');
 });

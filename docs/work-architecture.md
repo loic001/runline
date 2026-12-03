@@ -82,7 +82,7 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 | From | To | Event | Part |
 | --- | --- | --- | --- |
 | `ordered` | `running` | the machine reports that the attempt started | B, sync |
-| `ordered` | `requeued` | the machine was lost or drained before it started | B, placement |
+| `ordered` | `requeued` | the machine was lost or drained before it started, or `UNACKNOWLEDGED_SYNCS` (3) of its reports did not name it: it refused its orders or never took them | B, placement |
 | `running` | `done` | the machine reports that the proof held, for `work` and `fix` | B, sync |
 | `running` | `reviewed` | the machine reports the end of a review, with its findings | B, sync |
 | `running` | `failed` | the machine reports a failure with its `FailReason` | B, sync |

@@ -324,6 +324,11 @@ export function applyInbox(state, parts, now, { declared = new Map(), say = () =
 function applyReport(state, parts, received, report, branches, now, { account, say }) {
   const machine = report.machine;
   const before = state.get('machines', machine) ?? emptyMachine(machine);
+  // an ordered attempt this report does not name: one more report its machine has not taken it in
+  const named = new Set(report.attempts.map((a) => a.id));
+  for (const row of state.list('attempts', (a) => a.machine === machine && a.life.state === 'ordered' && !named.has(a.id))) {
+    state.put('attempts', { ...row, unnamed: (row.unnamed ?? 0) + 1 });
+  }
   for (const said of report.attempts) {
     const row = state.get('attempts', said.id);
     if (!row) {
