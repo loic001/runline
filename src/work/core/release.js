@@ -199,6 +199,7 @@ function targetOf(args, view) {
 }
 
 const short = (commit) => commit.slice(0, 12);
+const NOT_A_PERSON = 'a session is not a named person, whatever its user name: approve, refuse and repair come through the key of a person, whose forced command names them';
 
 /**
  * The verdict of a named person on one commit for one stage. Refused, with the rule: from an
@@ -214,6 +215,7 @@ const judge = (verdict) => (request, view) => {
   const { caller, args } = request;
   const no = (rule) => ({ ok: false, rule });
   if (caller.kind === 'attempt') return no('an attempt never approves nor refuses a stage: only a named person does');
+  if (caller.kind !== 'person') return no(NOT_A_PERSON);
   const target = targetOf(args, view);
   if (target.rule) return no(target.rule);
   const { project, stage, runs, own, broken } = target;
@@ -257,6 +259,7 @@ function repair(request, view) {
   const { caller, args } = request;
   const no = (rule) => ({ ok: false, rule });
   if (caller.kind === 'attempt') return no('an attempt never repairs a stage: only a named person does');
+  if (caller.kind !== 'person') return no(NOT_A_PERSON);
   const target = targetOf(args, view);
   if (target.rule) return no(target.rule);
   const { project, stage, runs, broken } = target;

@@ -151,7 +151,7 @@ test('a person the stage names approves one commit: one approval effect, for tha
   const refused = RELEASE_VERBS.refuse.decide(ask('refuse', A), CTL_VIEW(waitingA));
   assert.equal(refused.effects[0].approval.verdict, 'refuse');
   const session = RELEASE_VERBS.approve.decide(ask('approve', A, { kind: 'session', name: 'maya' }), CTL_VIEW(waitingA));
-  assert.equal(session.ok, true, 'a session names its person: a known limit until 5.5');
+  assert.match(session.rule, /^a session is not a named person/, 'a session never stands for an approver, whatever its user name');
 });
 
 test('an agent, a person the stage does not name, and another commit are refused with the rule', () => {

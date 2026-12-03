@@ -25,7 +25,8 @@ export const WORK_SHAPES = {
   task: `^${NUMBER}(?:\\.${NUMBER}){0,2}$`,
   wait: `^[a-z0-9][a-z0-9-]{0,63} ${NUMBER}(?:\\.${NUMBER}){0,2}$`,
   group: `^${NUMBER}(?:\\.${NUMBER})?$`,
-  person: '^\\S(?:[^\\n\\r]{0,38}\\S)?$',
+  // one shape with ctl's --as: a name a forced command carries, with no space, no quote, no letter outside a to z
+  person: '^[A-Za-z][A-Za-z0-9._-]{0,31}$',
   command: '^\\S(?:[^\\n\\r]{0,498}\\S)?$',
   folder: `^${INSIDE}[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*/?$`,
   file: `^${INSIDE}[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*$`,
@@ -43,7 +44,7 @@ const TAKES = {
   project: 'a name of lower case letters, digits and dashes, 24 at most',
   branch: 'the name of a branch, as integ/main',
   change: 'the name of a change, as its folder in openspec/changes: lower case letters, digits and dashes',
-  person: 'a name',
+  person: 'a name as the key of a person carries it (--as): a letter a to z, then letters, digits, dots, dashes or underscores, 32 at most',
   stage: 'the name of a stage: lower case letters, digits and dashes, 24 at most, and not merges',
   command: 'a command on one line',
   folder: 'a folder of the project (a path from its root, without ..)',

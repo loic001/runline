@@ -229,11 +229,11 @@ export function world({ small = false, plan = {}, faults = [], forbid = [] } = {
     throw new Error(`not reached in ${most} rounds; the coordinator said:\n${said.slice(-20).join('\n')}`);
   }
 
-  /** `runline work ctl`, as a person whose key forces `--as <name>`, applied by the next tick. */
+  /** `runline work ctl`, as a person whose key forces `--as <name>` (the asked words come in SSH_ORIGINAL_COMMAND), applied by the next tick. */
   async function ctl(args, as, env = {}) {
     const out = [];
     const before = current.state.list('requests').length;
-    const pending = runCtl([...args, ...(as ? ['--as', as] : [])], { cwd: root, env, clock, print: (t) => out.push(t), complain: (t) => out.push(t), timeoutMs: 600_000 });
+    const pending = runCtl(as ? ['--as', as] : args, { cwd: root, env: as ? { ...env, SSH_ORIGINAL_COMMAND: `runline work ctl ${args.join(' ')}` } : env, clock, print: (t) => out.push(t), complain: (t) => out.push(t), timeoutMs: 600_000 });
     const end = Date.now() + 10_000;
     while (current.state.list('requests').length === before) {
       if (Date.now() > end) throw new Error('ctl never wrote its request');

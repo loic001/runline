@@ -12,22 +12,11 @@ import { STATE_FILE } from '../../src/work/coordinator.js';
 import { openState } from '../../src/work/state.js';
 import { encode } from '../../src/work/core/protocol.js';
 import { REPORT } from './fakes/messages.js';
+import { sshd } from './fakes/sshd.js';
 
 const DOC = readFileSync(join(import.meta.dirname, '../../docs/work.md'), 'utf8');
 const KEY_LINE = DOC.split('\n').find((line) => line.startsWith('command="runline work sync'));
 
-/** What sshd does with a key whose line forces a command. */
-async function sshd(keyLine, asked, stdin, root) {
-  const [, forced, options] = keyLine.match(/^command="([^"]+)",(\S+) /);
-  const words = forced.split(' ');
-  assert.deepEqual(words.slice(0, 2), ['runline', 'work']);
-  const out = [];
-  const code = await COMMANDS[words[2]].run(words.slice(3), {
-    print: (text) => out.push(text), complain: (text) => out.push(text), cwd: root, hostname: 'alpha',
-    stdin: Readable.from([stdin]), env: { SSH_ORIGINAL_COMMAND: asked }, now: () => 2_000,
-  });
-  return { code, out: out.join(''), options: options.split(',') };
-}
 
 const fleetRoot = () => {
   const root = mkdtempSync(join(tmpdir(), 'runline-sync-'));

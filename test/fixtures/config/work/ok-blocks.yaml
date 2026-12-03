@@ -12,7 +12,7 @@ run:
 - reports
 people:
   - Ada
-  - "Linus T."
+  - "linus.t"
 tests:
   full: "npm test -- --only=unit"
   folders:

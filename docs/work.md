@@ -79,7 +79,7 @@ release:                        # where merged work goes live, stage after stage
 | `project` | a name of lower case letters, digits and dashes, 24 at most | refused |
 | `integration` | the branch finished work is merged into: a name git takes, so not `HEAD`, no part that begins with a dot or a dash, no `.lock` at the end | refused |
 | `run` | a list of changes, each the name of its folder in `openspec/changes`, in the order to build them. An item is a name, or `change` with `waits`: tasks of that change that start after a task of another, `"4.2": billing 2.4`, or after several, `"4.2": [billing 2.4, search 1.1]`. The other change may be listed later. The number of a task has one spelling: `4.2`, never `04.2` or `4.02`. No task waits for itself, or in a circle, counting that a task comes after the ones before it in its change | refused. An empty list is read: nothing is queued |
-| `people` | a list of names. A task that names one of them waits for a person | nobody: no task waits for a person by name |
+| `people` | a list of names, each a letter a to z, then letters, digits, dots, dashes or underscores, 32 at most: the shape `--as` takes in the key of that person (below). `Maya Lopez` and `Zoé` are refused; write `maya.lopez`, `zoe`. A task that names one of them waits for a person | nobody: no task waits for a person by name |
 | `tests` | `full`, the command of the whole suite, on one line; `folders`, the suite of one folder | `full` is required; without `folders` only the full suite is known |
 | `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, and a folder has one owner in the file: written once, in one group of one change. `Db` and `db` are two folders | no folder is owned |
 | `numbered` | by name, a `folder` and the `name` of its files, with `NN` where the number goes | nothing is numbered |
@@ -430,6 +430,23 @@ command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,
 ```
 
 The coordinator merges one finished item at a time per project into the integration branch, runs the full suite and a review agent on the merge, and pushes only when both pass. A merge runs beside the coordinator's loop: while a long suite runs, machines are still synced and given work. Two items of one change often tick adjacent lines of the same `tasks.md`, which git calls a conflict; a conflict that is only ticks in `tasks.md` files is merged as the union of the ticks. Any other conflict fails the attempt, and the item is tried again from the new head.
+
+### Who asks: what runline can vouch for
+
+A person is named by their own ssh key on the coordinator, whose line in the coordinator's `authorized_keys` forces the command and names them:
+
+```text
+command="runline work ctl --as maya",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... maya
+```
+
+Maya then runs `ssh <coordinator> runline work ctl approve --project harbour --stage production --commit <sha>`. sshd runs the forced command and gives what she asked in `SSH_ORIGINAL_COMMAND`; ctl reads the request from there, and the request cannot name another person (`--as` or `--root` in it is refused). An `--as` that does not fit the shape of `people`, or written twice, is refused, never read as someone else.
+
+What runline vouches for today, and what it does not:
+
+- A request through a person's key is that person's, as far as the key is theirs alone.
+- `ctl` run on the coordinator without `--as` is a session, named by its unix user. A session is never a person: it never approves, refuses or repairs, even when its user is called `maya`. It may pause, resume, drain, unpause, retry and hold.
+- `--as` outside a forced command is refused. Anyone who runs as the coordinator's own unix user can still set `SSH_ORIGINAL_COMMAND` themselves, or write the state file directly: runline cannot tell them from the coordinator. Until the coordinator runs as its own system user, with its state in mode 600 and no other login to that user (task 5.5), an approval is only as strong as the access to that user.
+- `RUNLINE_ATTEMPT` is set by the runner in each attempt's environment, and a caller that has it is an attempt, which never acts. It is the caller's own word: an agent that removes it is a session, and a session cannot approve. It cannot become a person without a person's key.
 
 A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `unpause`, `retry`, `hold`, `log`, `approve`, `refuse`, `repair`). The coordinator applies each request in order and logs it with its caller for 90 days. An attempt never acts. A request that `guard.forbid` names is refused and logged with the rule, whoever asks: with `forbid: [retry deploy]`, `runline work ctl retry --item atlas/billing/2.2` of a task titled "Deploy the worker" says `refused: the project forbids it: retry deploy`.
 
