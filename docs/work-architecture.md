@@ -218,7 +218,7 @@ The state is one SQLite file on the coordinator, behind `src/work/state.js`, in 
 | `requests` | `seq` | `Request`, kept 90 days | ctl appends, D sets `life` |
 | `events` | `seq` | `{ at, item, state, cause, machine, attempt, stage }`: the record | B for items, E for stages |
 | `usage` | `seq` | `UsageSample` with its machine | B |
-| `logs` | `seq` | log chunks with their machine, kept 30 days | C |
+| `logs` | `seq` | log chunks with their machine, kept 30 days; only chunks of an attempt placed on the reporting machine are kept | C |
 
 The state is rebuildable. When the file is lost, `rebuild` (B) lists the attempt branches `run/<change>/<task>/a<n>` of each project. The first report of each machine then names the attempts it runs, and the coordinator adopts an attempt whose item is open and has no newer attempt. It tells the machine to stop any other attempt. Tasks come from `tasks.md` again. The merges come back from the merge commits of each integration branch, the numbers an item holds from the numbered files its newest attempt branch adds, and one run per stage from the commit its branch `env/<stage>` holds: that run's check runs again, nothing is deployed again, and a stage that names approvers asks them again for a commit not yet deployed there. Only the history is lost: events, usage, logs, the ctl log, approvals.
 
