@@ -1,5 +1,7 @@
 // A whole fleet in one process, for the coordinator's tests: the real state, the real
 // coordinator, sync and machine agents, with fakes for the parts of A, C and D and for ssh.
+// The queue and the pace are the fakes of test/work/fakes/cores.js, or the real parts when
+// RUNLINE_TEST_CORES=real (test/work/real-cores.test.js runs the same tests so).
 // Invented project atlas, machines alpha, beta and gamma.
 import { encode } from '../../src/work/core/protocol.js';
 import { createCoordinator } from '../../src/work/coordinator.js';
@@ -8,10 +10,13 @@ import { handleSync } from '../../src/work/sync.js';
 import { openState } from '../../src/work/state.js';
 import { attemptBranch, attemptId } from '../../src/work/core/types.js';
 import { fakeBuildQueue, fakePace } from './fakes/cores.js';
+import { buildQueue as realBuildQueue } from '../../src/work/core/queue.js';
+import { pace as realPace } from '../../src/work/core/usage.js';
 import { fakeClock } from './fakes/clock.js';
 import { fakeRunner } from './fakes/runner.js';
 import { fakeTransport } from './fakes/ssh.js';
 import { tasksMd } from './fakes/repo.js';
+import { readWork } from '../../src/work/core/work-file.js';
 
 export const SHA = (c) => c.repeat(40);
 export const GB = 1e9;
@@ -43,19 +48,26 @@ export function fakeStoreLogs(state, machine, chunks, now) {
   return chunks.map((c) => ({ attempt: c.attempt, upTo: c.offset + c.text.length }));
 }
 
+/** Which queue and pace the fleet runs on: the fakes, or the real parts. */
+export const CORES = process.env.RUNLINE_TEST_CORES === 'real' ? 'real' : 'fake';
+export const buildQueueOf = CORES === 'real' ? realBuildQueue : fakeBuildQueue;
+
 export const PARTS = {
-  buildQueue: fakeBuildQueue, nextRun: fakeNextRun, specOf: fakeSpecOf, pace: fakePace, wrongAccounts: fakeWrongAccounts,
+  buildQueue: buildQueueOf, nextRun: fakeNextRun, specOf: fakeSpecOf, pace: CORES === 'real' ? realPace : fakePace, wrongAccounts: fakeWrongAccounts,
   storeLogs: fakeStoreLogs, pruneLogs: () => 0, applyRequests: () => {},
   reserve: () => [], highestPresent: () => 0, numberedName: (pattern, n) => pattern.replace(/N+/, (ns) => String(n).padStart(ns.length, '0')),
 };
 
 export const ATLAS_TASKS = tasksMd([['1. Store', ['1.1 Make the table', false], ['1.2 Fill the table', false]], ['2. Search', ['2.1 Index it', false]]]);
 
+/** The work file of atlas, as the real reader gives it. */
+const ATLAS_WORK = readWork('version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests: { full: npm test }\n').work;
+
 export function snapshotOf({ tasks = ATLAS_TASKS, head = SHA('1'), remote = '/fixtures/atlas.git', folder = '/fixtures/atlas' } = {}) {
   return {
     folder, remote, integrationHead: head, problems: [], numberedFiles: {}, rules: 'Never deploy.',
     tasks: { billing: tasks },
-    work: { version: 1, project: 'atlas', integration: 'integ/main', run: [{ change: 'billing' }], people: [], numbered: {}, agents: { attempts: 3 }, guard: { removeEnv: [], mergeEnv: [], blockHosts: [], protect: ['.runline/'], forbid: [] } },
+    work: ATLAS_WORK,
   };
 }
 
