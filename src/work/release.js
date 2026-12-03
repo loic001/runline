@@ -77,8 +77,10 @@ export function createStageRunner(deps) {
 
   /** A worktree of the coordinator's clone, one per stage, at the commit. */
   async function checkout(stage, commit) {
-    const fetched = await git(folder, ['fetch', '-q', 'origin']);
-    if (fetched.code !== 0) return { ok: false, why: `git fetch failed: ${fetched.err.trim()}` };
+    if ((await git(folder, ['cat-file', '-e', `${commit}^{commit}`])).code !== 0) {
+      const fetched = await git(folder, ['fetch', '-q', 'origin']);
+      if (fetched.code !== 0) return { ok: false, why: `git fetch failed: ${fetched.err.trim()}` };
+    }
     const path = join(folder, '.git', 'runline', 'stages', stage);
     const got = existsSync(path)
       ? await git(path, ['checkout', '-q', '--detach', '-f', commit])
