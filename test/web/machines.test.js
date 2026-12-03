@@ -26,11 +26,11 @@ const buttons = (v, text) => findAll(v, (n) => n.tag === 'button' && textOf(n).i
 const chips = (v) => findAll(v, (n) => n.props.class === 'mchip').map(textOf);
 
 test('every agent carries its machine; the machines keep the order of the file', () => {
-  assert.deepEqual(machines.list.map((m) => [m.name, m.look]), [['mac', 'busy'], ['forge', 'ok'], ['vps-1', 'unreachable']]);
-  assert.deepEqual(new Set(board.bars.map((b) => b.machine)), new Set(['mac', 'forge']));
-  assert.deepEqual(board.bars.filter((b) => b.machine === 'forge').map((b) => b.label).sort(), ['curve fit', 'e2e suite', 'load test']);
-  assert.deepEqual([byName('forge').working, byName('forge').quiet, byName('mac').working, byName('mac').quiet], [1, 1, 2, 1]);
-  assert.equal(machineOfSource(state)('forge--demo-agents:x'), 'forge');
+  assert.deepEqual(machines.list.map((m) => [m.name, m.look]), [['alpha', 'busy'], ['beta', 'ok'], ['laptop', 'unreachable']]);
+  assert.deepEqual(new Set(board.bars.map((b) => b.machine)), new Set(['alpha', 'beta']));
+  assert.deepEqual(board.bars.filter((b) => b.machine === 'beta').map((b) => b.label).sort(), ['curve fit', 'e2e suite', 'load test']);
+  assert.deepEqual([byName('beta').working, byName('beta').quiet, byName('alpha').working, byName('alpha').quiet], [1, 1, 2, 1]);
+  assert.equal(machineOfSource(state)('beta--demo-agents:x'), 'beta');
   assert.equal(machineOfSource({ sources: [], machines: [] })('claude:x'), null);
 });
 
@@ -38,16 +38,16 @@ test('the list: a row per machine with its state, CPU, load and agents; where to
   const v = machineList({ machines, filter: NO_FILTER, now: NOW, act });
   const text = textOf(v);
   assert.match(text, /Machines \(3\)/);
-  assert.match(text, /Next task:\s+forge has the most room: load \d+(\.\d)? for 16 cores, \d+ GB of RAM available\./);
-  assert.match(text, /mac.*here.*busy.*\d+ %.*load \d+\.\d \/ 12.*2 at work, 1 stuck/s);
-  assert.match(text, /forge.*ok.*1 at work, 1 stuck/s);
-  assert.match(text, /vps-1.*unreachable.*not known/s);
+  assert.match(text, /Next task:\s+beta has the most room: load \d+(\.\d)? for 16 cores, \d+ GB of RAM available\./);
+  assert.match(text, /alpha.*here.*busy.*\d+ %.*load \d+\.\d \/ 12.*2 at work, 1 stuck/s);
+  assert.match(text, /beta.*ok.*1 at work, 1 stuck/s);
+  assert.match(text, /laptop.*unreachable.*not known/s);
   const rows = findAll(v, (n) => n.tag === 'tr' && n.props.class?.startsWith('mrow'));
   assert.deepEqual(rows.map((c) => c.props.class), ['mrow busy', 'mrow ok', 'mrow unreachable']);
-  assert.match(findAll(rows[2], (n) => n.tag === 'button')[0].props['aria-label'], /^vps-1, unreachable since \d\d:\d\d:\d\d/);
-  buttons(v, 'forge')[0].props.onclick({});
-  assert.deepEqual(calls.pop().slice(0, 2), ['openMachine', 'forge']);
-  const only = machineList({ machines, filter: { ...NO_FILTER, machine: 'forge' }, now: NOW, act });
+  assert.match(findAll(rows[2], (n) => n.tag === 'button')[0].props['aria-label'], /^laptop, unreachable since \d\d:\d\d:\d\d/);
+  buttons(v, 'beta')[0].props.onclick({});
+  assert.deepEqual(calls.pop().slice(0, 2), ['openMachine', 'beta']);
+  const only = machineList({ machines, filter: { ...NO_FILTER, machine: 'beta' }, now: NOW, act });
   assert.equal(findAll(only, (n) => n.tag === 'tr' && n.props.class?.startsWith('mrow'))[1].props.class, 'mrow ok only');
 });
 
@@ -57,43 +57,43 @@ test('one machine alone: a row, no chips, no choice of machine; no machine read:
   const v = machineList({ machines: one, filter: NO_FILTER, now: NOW, act });
   assert.match(textOf(v), /This machine/);
   assert.doesNotMatch(textOf(v), /Next task/);
-  assert.equal(machineChip('mac', one.many), null);
+  assert.equal(machineChip('alpha', one.many), null);
   assert.equal(machineList({ machines: { list: [], many: false, next: null }, filter: NO_FILTER, now: NOW, act }), null);
-  assert.equal(findAll(liveList({ live: board.live, now: NOW, status: 'live', act, machines: one.list }), (n) => n.props['aria-pressed'] && /^mac/.test(textOf(n))).length, 0);
+  assert.equal(findAll(liveList({ live: board.live, now: NOW, status: 'live', act, machines: one.list }), (n) => n.props['aria-pressed'] && /^alpha/.test(textOf(n))).length, 0);
 });
 
 test('chips: rows at work, stopped rows, needs and lanes say their machine when there are several', () => {
   const live = liveList({ live: board.live, now: NOW, status: 'live', act, many: true });
-  assert.deepEqual(new Set(chips(live)), new Set(['mac', 'forge']));
+  assert.deepEqual(new Set(chips(live)), new Set(['alpha', 'beta']));
   assert.deepEqual(chips(liveList({ live: board.live, now: NOW, status: 'live', act })), []);
-  assert.ok(chips(stoppedList({ stopped: board.stopped, now: NOW, expanded: new Set(), act, many: true })).every((c) => c === 'mac'));
-  assert.deepEqual(new Set(chips(needsList({ needs: board.needs, now: NOW, act, many: true, machineOf: machineOfSource(state) }))), new Set(['mac']));
+  assert.ok(chips(stoppedList({ stopped: board.stopped, now: NOW, expanded: new Set(), act, many: true })).every((c) => c === 'alpha'));
+  assert.deepEqual(new Set(chips(needsList({ needs: board.needs, now: NOW, act, many: true, machineOf: machineOfSource(state) }))), new Set(['alpha']));
   const win = windowOf({ span: null, end: null }, { now: NOW, first: NOW - 4 * 3_600_000 });
   const lanes = board.lanes.map((lane) => ({ ...lane, ...place(lane.bars, win, 1000, (t) => t.length * 6) }));
-  const drawn = timeline({ state, board, lanes, hiddenLanes: 0, win, width: 1000, ticks: [], marks: [], now: NOW, view: { span: null, end: null }, filter: { ...NO_FILTER, machine: 'forge' }, selected: null, pick: null, pending: [], act, many: true });
-  assert.ok(chips(drawn).includes('forge'));
-  assert.match(textOf(drawn), /Only on forge ×/);
+  const drawn = timeline({ state, board, lanes, hiddenLanes: 0, win, width: 1000, ticks: [], marks: [], now: NOW, view: { span: null, end: null }, filter: { ...NO_FILTER, machine: 'beta' }, selected: null, pick: null, pending: [], act, many: true });
+  assert.ok(chips(drawn).includes('beta'));
+  assert.match(textOf(drawn), /Only on beta ×/);
   // Agents of two machines never share a lane.
   assert.ok(board.lanes.every((l) => new Set(l.bars.map((b) => b.machine)).size === 1));
 });
 
 test('the filter by machine, and the search by its name', () => {
-  const forge = filterBars(board.bars, { ...NO_FILTER, machine: 'forge' });
-  assert.deepEqual(forge.map((b) => b.label).sort(), ['curve fit', 'e2e suite', 'load test']);
-  assert.equal(filterBars(board.bars, { ...NO_FILTER, text: 'forge' }).length, 3);
-  assert.equal(filterBars(boardOf(aloneState()).bars, { ...NO_FILTER, text: 'mac' }).length, 0); // one machine: its name finds nothing
+  const beta = filterBars(board.bars, { ...NO_FILTER, machine: 'beta' });
+  assert.deepEqual(beta.map((b) => b.label).sort(), ['curve fit', 'e2e suite', 'load test']);
+  assert.equal(filterBars(board.bars, { ...NO_FILTER, text: 'beta' }).length, 3);
+  assert.equal(filterBars(boardOf(aloneState()).bars, { ...NO_FILTER, text: 'alpha' }).length, 0); // one machine: its name finds nothing
 });
 function aloneState() {
-  return { ...state, machines: state.machines.filter((m) => m.local), sources: state.sources.filter((s) => s.machine === 'mac') };
+  return { ...state, machines: state.machines.filter((m) => m.local), sources: state.sources.filter((s) => s.machine === 'alpha') };
 }
 
 test('a machine in the drawer: its load with history, disk, processes, its agents and sources', () => {
-  const forge = byName('forge');
-  const v = machineView({ machine: forge, notes: [{ id: 'forge--demo-agents', label: 'Agents', tone: 'ok', text: 'read' }], now: NOW, act, filter: NO_FILTER });
+  const beta = byName('beta');
+  const v = machineView({ machine: beta, notes: [{ id: 'beta--demo-agents', label: 'Agents', tone: 'ok', text: 'read' }], now: NOW, act, filter: NO_FILTER });
   const text = textOf(v);
   assert.match(text, /^ok\s+Below every limit\./);
-  assert.match(text, /Read over ssh as demo@forge/);
-  assert.match(text, /forge, Linux 6\.8\.0/);
+  assert.match(text, /Read over ssh as demo@beta/);
+  assert.match(text, /beta, Linux 6\.8\.0/);
   assert.match(text, /CPU\s+\d+ %.*RAM used\s+\d+ GB of 64 GB, pressure normal.*Load by core\s+ [\d.]+ \/ [\d.]+ \/ [\d.]+ over 1, 5, 15 min, 16 cores/s);
   assert.match(text, /Swap 1\.2 GB of 4 GB.*Disk 1\.2 TB used of 2 TB, 760 GB free.*Processes 3 Claude Code, 6 of tests/s);
   assert.match(text, /At work \(1\).*e2e suite\s+Checkout CI, at work.*Quiet \(1\).*load test.*Ended or stopped \(1\).*curve fit/s);
@@ -101,13 +101,13 @@ test('a machine in the drawer: its load with history, disk, processes, its agent
   buttons(v, 'e2e suite')[0].props.onclick({});
   assert.equal(calls.pop()[0], 'select');
   buttons(v, 'Show only its agents')[0].props.onclick();
-  assert.deepEqual(calls.pop(), ['filter', { machine: 'forge' }]);
+  assert.deepEqual(calls.pop(), ['filter', { machine: 'beta' }]);
 });
 
 test('an unreachable machine in the drawer: since when, why, the next try', () => {
-  const text = textOf(machineView({ machine: byName('vps-1'), notes: [], now: NOW, act, filter: NO_FILTER }));
+  const text = textOf(machineView({ machine: byName('laptop'), notes: [], now: NOW, act, filter: NO_FILTER }));
   assert.match(text, /^unreachable\s+since \d\d:\d\d:\d\d\.\s/);
-  assert.match(text, /ssh failed: connect to host vps-1 port 22: Operation timed out/);
+  assert.match(text, /ssh failed: connect to host laptop port 22: Operation timed out/);
   assert.match(text, /Tries 1 failed, next at/);
   assert.match(text, /It never answered/);
   assert.match(text, /No agent of this folder was seen on it/);
@@ -126,9 +126,9 @@ test('the key m goes through the machines, then back to all', () => {
     press('m');
     seen.push(store.get().filter.machine);
   }
-  assert.deepEqual(seen, ['mac', 'forge', 'vps-1', null]);
-  actions.openMachine('forge', {});
-  assert.equal(store.get().machine, 'forge');
+  assert.deepEqual(seen, ['alpha', 'beta', 'laptop', null]);
+  actions.openMachine('beta', {});
+  assert.equal(store.get().machine, 'beta');
   assert.equal(actions.close(), true);
   assert.equal(store.get().machine, null);
 });

@@ -66,21 +66,21 @@ test('plans: one row each, the stuck first, then the latest finish; a row opens 
 });
 
 test('machines: one row each, its state in words, full in place of saturated, the next task', () => {
-  const full = { ...machines, list: machines.list.map((m) => (m.name === 'mac' ? { ...m, look: 'saturated' } : m)) };
+  const full = { ...machines, list: machines.list.map((m) => (m.name === 'alpha' ? { ...m, look: 'saturated' } : m)) };
   const v = machineList({ machines: full, filter: NO_FILTER, now: NOW, act });
   const text = textOf(v);
   assert.match(text, /Machines \(3\)/);
-  assert.match(text, /Next task:\s+forge has the most room/);
-  assert.match(text, /mac.*full.*\d+ %.*load \d+\.\d \/ 12.*2 at work, 1 stuck/s);
-  assert.match(text, /forge.*ok.*1 at work, 1 stuck/s);
-  assert.match(text, /vps-1.*unreachable.*not known/s);
+  assert.match(text, /Next task:\s+beta has the most room/);
+  assert.match(text, /alpha.*full.*\d+ %.*load \d+\.\d \/ 12.*2 at work, 1 stuck/s);
+  assert.match(text, /beta.*ok.*1 at work, 1 stuck/s);
+  assert.match(text, /laptop.*unreachable.*not known/s);
   assert.doesNotMatch(text, /saturated/);
   const rows = findAll(v, (n) => n.tag === 'tr' && n.props.class?.startsWith('mrow'));
   assert.deepEqual(rows.map((r) => r.props.class), ['mrow saturated', 'mrow ok', 'mrow unreachable']);
   const open = findAll(rows[1], (n) => n.tag === 'button')[0];
-  assert.match(open.props['aria-label'], /^forge, ok/);
+  assert.match(open.props['aria-label'], /^beta, ok/);
   open.props.onclick({});
-  assert.deepEqual(calls.pop().slice(0, 2), ['openMachine', 'forge']);
+  assert.deepEqual(calls.pop().slice(0, 2), ['openMachine', 'beta']);
 });
 
 test('agents: one line each, what it does cut to its first line; all, stuck or one machine', () => {
@@ -92,15 +92,15 @@ test('agents: one line each, what it does cut to its first line; all, stuck or o
   assert.doesNotMatch(text, /then more/);
   assert.match(text, /map search.*stuck, no sign for/s);
   const filters = findAll(view(), (n) => n.tag === 'button' && n.props['aria-pressed']);
-  assert.deepEqual(filters.map((b) => [textOf(b), b.props['aria-pressed']]), [['All 5', 'true'], ['Stuck 2', 'false'], ['mac 3', 'false'], ['forge 2', 'false']]);
+  assert.deepEqual(filters.map((b) => [textOf(b), b.props['aria-pressed']]), [['All 5', 'true'], ['Stuck 2', 'false'], ['alpha 3', 'false'], ['beta 2', 'false']]);
   filters[1].props.onclick();
   assert.deepEqual(calls.pop(), ['showAgents', 'stuck']);
   filters[3].props.onclick();
-  assert.deepEqual(calls.pop(), ['filter', { machine: 'forge' }]);
+  assert.deepEqual(calls.pop(), ['filter', { machine: 'beta' }]);
   const rows = (v) => findAll(v, (n) => n.tag === 'button' && n.props.class === 'row').map((b) => textOf(b));
   assert.equal(rows(view({ show: 'stuck' })).length, 2);
   assert.ok(rows(view({ show: 'stuck' })).every((r) => /stuck/.test(r)));
-  assert.deepEqual(rows(view({ filter: { ...NO_FILTER, machine: 'forge' } })).length, 2);
+  assert.deepEqual(rows(view({ filter: { ...NO_FILTER, machine: 'beta' } })).length, 2);
 });
 
 test('a fold: closed, a button that says so and nothing else; open, its content', () => {
@@ -121,14 +121,14 @@ test('the address keeps what is open and the agents shown', () => {
 });
 
 test('needs: where it was seen, as chips; the title on one line, two lines of detail, all of it on demand', () => {
-  const long = { ...board.needs[0], detail: 'one\ntwo\nthree', seen: ['mac', 'forge'] };
+  const long = { ...board.needs[0], detail: 'one\ntwo\nthree', seen: ['alpha', 'beta'] };
   const v = needsList({ needs: [long], now: NOW, act, many: true });
-  assert.deepEqual(findAll(v, (n) => n.props.class === 'mchip').map(textOf), ['mac', 'forge']);
-  assert.match(textOf(findAll(v, (n) => n.props.class === 'need-seen')[0]), /Seen on\s+mac\s+forge/);
+  assert.deepEqual(findAll(v, (n) => n.props.class === 'mchip').map(textOf), ['alpha', 'beta']);
+  assert.match(textOf(findAll(v, (n) => n.props.class === 'need-seen')[0]), /Seen on\s+alpha\s+beta/);
   const [summary] = findAll(v, (n) => n.tag === 'summary');
   assert.equal(findAll(summary, (n) => n.props.class === 'need-title').length, 1);
   assert.match(textOf(findAll(summary, (n) => n.props.class === 'need-begin')[0]), /^one\ntwo$/);
   assert.match(textOf(findAll(v, (n) => n.props.class === 'long')[0]), /one\ntwo\nthree/);
   // One machine: no chip.
-  assert.equal(findAll(needsList({ needs: [{ ...long, seen: ['mac'] }], now: NOW, act, many: false }), (n) => n.props.class === 'mchip').length, 0);
+  assert.equal(findAll(needsList({ needs: [{ ...long, seen: ['alpha'] }], now: NOW, act, many: false }), (n) => n.props.class === 'mchip').length, 0);
 });

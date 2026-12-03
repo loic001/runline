@@ -54,7 +54,7 @@ function workOf(status) {
 }
 
 /** One agent for each item that has a live attempt, one attempt for each lease: where the page already shows agents. */
-function agentsOf(status, work) {
+function agentsOf(status, work, { id, link }) {
   const syncs = new Map(list(status.machines).map((m) => [copy(m).name, copy(m).lastSyncAt]));
   const titles = new Map(work.items.filter((i) => i.id).map((i) => [i.id, i.title]));
   const agents = new Map();
@@ -64,10 +64,10 @@ function agentsOf(status, work) {
       const parsed = parseAttemptId(lease.attempt);
       if (!parsed || parsed.item !== lease.item) continue;
       const [, change, task] = parsed.item.split('/');
-      const agentId = `work:${slug(parsed.item)}`;
+      const agentId = `${id}:${slug(parsed.item)}`;
       const sign = syncs.get(machine.name);
       agents.set(agentId, {
-        id: agentId, label: `${task} ${titles.get(parsed.item) ?? parsed.item}`, taskId: `openspec:${change}:${task}`, lane: change, machine: machine.name,
+        id: agentId, label: `${task} ${titles.get(parsed.item) ?? parsed.item}`, taskId: link(change, task), lane: change, machine: machine.name,
       });
       attempts.push({
         id: `${agentId}.a${parsed.n}`, agentId, ...(Number.isFinite(sign) && { lastSignAt: sign }),
@@ -76,6 +76,21 @@ function agentsOf(status, work) {
     }
   }
   return { agents: [...agents.values()], attempts };
+}
+
+/** A coordinator that does not answer: what an old file said is not told as if it were true now. */
+const silent = (self, ctx, work) => snapshot(self, ctx, 0, { work: { ...work, machines: [], items: [], merged: [] }, agents: [], attempts: [] });
+
+/**
+ * The snapshot of a status read from the file (or invented, as the demo does), by the clock of `ctx`.
+ * `self`: `{ id, label }` of the source. `link(change, task)`: the id of the task an agent works on.
+ */
+export function workSnapshot(status, ctx, self = { id: 'work', label: 'Work' }, link = (change, task) => `openspec:${change}:${task}`) {
+  const answering = Math.abs(ctx.now() - status.at) <= STATUS_STALE_MS;
+  const coordinator = words(copy(status.coordinator).machine, 64);
+  if (!answering) return silent(self, ctx, { answering, at: status.at, coordinator });
+  const work = workOf(status);
+  return snapshot(self, ctx, 0, { work: { answering, at: status.at, coordinator, ...work }, ...agentsOf(status, work, { id: self.id, link }) });
 }
 
 /**
@@ -93,9 +108,6 @@ export function workAdapter({ hostname = osHostname } = {}) {
     return coordinator !== null && coordinator === nameOf(hostname()) ? coordinator : null;
   }
 
-  /** A coordinator that does not answer: what an old file said is not told as if it were true now. */
-  const silent = (ctx, work) => snapshot(self, ctx, 0, { work: { ...work, machines: [], items: [], merged: [] }, agents: [], attempts: [] });
-
   return {
     ...self,
     detect: async (ctx) => Boolean(await fileInfo(statusPath(ctx))) || (await mine(ctx)) !== null,
@@ -104,14 +116,9 @@ export function workAdapter({ hostname = osHostname } = {}) {
       if (text === null) {
         const coordinator = await mine(ctx);
         if (coordinator === null) throw new Error('status.json is not there');
-        return silent(ctx, { answering: false, at: null, coordinator });
+        return silent(self, ctx, { answering: false, at: null, coordinator });
       }
-      const status = readStatus(text);
-      const answering = Math.abs(ctx.now() - status.at) <= STATUS_STALE_MS;
-      const coordinator = words(copy(status.coordinator).machine, 64);
-      if (!answering) return silent(ctx, { answering, at: status.at, coordinator });
-      const work = workOf(status);
-      return snapshot(self, ctx, 0, { work: { answering, at: status.at, coordinator, ...work }, ...agentsOf(status, work) });
+      return workSnapshot(readStatus(text), ctx, self);
     },
   };
 }

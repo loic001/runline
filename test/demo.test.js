@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { demoAdapters, demoState } from '../src/demo/index.js';
-import { STATES } from '../src/core/index.js';
+import { demoAdapters, demoMachinesState, demoProjectAdapters, demoState, demoWork } from '../src/demo/index.js';
+import { readSource } from '../src/adapter.js';
+import { STATES, merge, readSnapshot } from '../src/core/index.js';
 import { checkAdapter } from '../src/testing.js';
+import { STATUS_STALE_MS } from '../src/work/core/types.js';
 
 const START = 1_800_000_000_000;
 const MIN = 60_000;
@@ -75,4 +77,51 @@ test('a cut attempt ends on a failed entry', async () => {
   const [agents] = demoAdapters(START);
   const list = await agents.activity({ now: () => START }, state.attempts.find((t) => t.reason === 'stopped').id);
   assert.equal(list.at(-1).ok, false);
+});
+
+const ctx = { root: '/', home: '/', now: () => START };
+
+test('the demo has a fleet of its own: alpha, beta and laptop, and the work of project harbour on them', async () => {
+  const state = await demoMachinesState(START);
+  assert.deepEqual(state.machines.map((m) => [m.name, m.look]), [['alpha', 'busy'], ['beta', 'ok'], ['laptop', 'unreachable']]);
+  const snapshot = await readSource(demoWork(START), ctx);
+  assert.deepEqual(readSnapshot(snapshot).problems, []);
+  const { work } = snapshot;
+  assert.equal(work.answering, true);
+  assert.ok(START - work.at < STATUS_STALE_MS, 'the demo coordinator answers');
+  assert.deepEqual(work.machines.map((m) => [m.name, m.slots]), [['alpha', 3], ['beta', 2], ['laptop', 0]]);
+  assert.ok(work.machines.some((m) => m.pace.kind === 'half'), 'an account on half pace, for "limited by usage"');
+  assert.ok(work.machines.some((m) => m.drained?.by === 'maya'), 'a machine drained by a person');
+  assert.ok(work.machines.every((m) => m.leases.every((l) => work.items.some((i) => i.attempt === l.attempt))));
+  assert.ok(work.items.every((i) => i.id.startsWith('harbour/')));
+  assert.ok(work.merged.some((m) => m.live), 'a merge that is live in a stage');
+  assert.ok(new Set(work.items.map((i) => i.state)).size >= 4, 'items in several states');
+  // Its agents link to the demo's plans, and are among the others.
+  const joined = merge([...(await Promise.all(demoAdapters(START).map((a) => readSource(a, ctx)))), snapshot], { now: START });
+  const own = joined.agents.filter((a) => a.id.startsWith('demo-work:'));
+  assert.ok(own.length >= 2 && own.every((a) => joined.tasks.some((t) => t.id === a.taskId)), 'each links to a task of the demo');
+  assert.deepEqual([...new Set(own.map((a) => a.machine))].sort(), ['alpha', 'beta']);
+});
+
+test('the demo work follows the contract of an adapter', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'runline-demo-work-'));
+  try {
+    const report = await checkAdapter(demoWork(START), { root: folder, emptyRoot: folder, home: folder });
+    assert.deepEqual(report.filter((r) => !r.ok).map((r) => r.rule), ['detect'], 'it is there whatever the folder');
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
+test('the demo is the same each time, with its work', async () => {
+  assert.deepEqual(await readSource(demoWork(START), ctx), await readSource(demoWork(START), ctx));
+  assert.ok(demoProjectAdapters(START).some((a) => a.id === 'demo-work'), 'runline --demo reads it');
+});
+
+test('no real name is in the demo: not in its files, not in what it says', async () => {
+  const REAL = /forge|lo[iï]c|lolo|delobel|\w@[\w-]+\.[a-z]{2,}/i;
+  const folder = join(import.meta.dirname, '../src/demo');
+  for (const name of readdirSync(folder)) assert.doesNotMatch(readFileSync(join(folder, name), 'utf8'), REAL, name);
+  const said = JSON.stringify([await demoMachinesState(START), await readSource(demoWork(START), ctx)]);
+  assert.doesNotMatch(said, REAL);
 });
