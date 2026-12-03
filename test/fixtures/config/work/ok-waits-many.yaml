@@ -1,0 +1,9 @@
+version: 1
+project: harbour
+integration: integ/main
+run:
+  - berth-inventory
+  - booking-flow
+  - change: service-surface
+    waits: { "1.2": [booking-flow 2.3, berth-inventory 2.3], "2.3": booking-flow 1.3 }
+tests: { full: npm test }

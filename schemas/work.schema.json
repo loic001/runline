@@ -41,7 +41,7 @@
                 "$ref": "#/$defs/change"
               },
               "waits": {
-                "description": "Tasks of this change that start after a task of another: { \"4.2\": billing 2.4 }.",
+                "description": "Tasks of this change that start after tasks of others: { \"4.2\": billing 2.4 }, or several, { \"4.2\": [billing 2.4, search 1.1] }.",
                 "type": "object",
                 "propertyNames": {
                   "description": "The number of a task of this change, as 4.2.",
@@ -53,13 +53,30 @@
                   "pattern": "^(?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){0,2}$"
                 },
                 "additionalProperties": {
-                  "description": "A change and a task, as billing 2.4.",
-                  "allOf": [
+                  "oneOf": [
                     {
-                      "$ref": "#/$defs/words"
+                      "description": "A change and a task, as billing 2.4.",
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/words"
+                        }
+                      ],
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,63} (?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){0,2}$"
+                    },
+                    {
+                      "description": "Several tasks of other changes, each a change and a task.",
+                      "type": "array",
+                      "items": {
+                        "description": "A change and a task, as billing 2.4.",
+                        "allOf": [
+                          {
+                            "$ref": "#/$defs/words"
+                          }
+                        ],
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,63} (?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){0,2}$"
+                      }
                     }
-                  ],
-                  "pattern": "^[a-z0-9][a-z0-9-]{0,63} (?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){0,2}$"
+                  ]
                 }
               }
             }

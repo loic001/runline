@@ -112,6 +112,18 @@ test('guard.forbid names the ctl requests the project refuses: retry or hold, wi
   assert.match(wrong.problems[0].message, /retry or hold/);
 });
 
+test('a task may wait for several tasks of other changes, written as a list', () => {
+  const got = readWork('version: 1\nproject: atlas\nintegration: integ/main\nrun:\n  - billing\n  - search\n  - change: web\n    waits: { "1.2": [billing 2.4, search 1.1], "1.3": billing 2.5 }\ntests: { full: npm test }\n');
+  assert.deepEqual(got.problems, []);
+  assert.deepEqual(got.work.run[2].waits, [
+    { task: '1.2', after: { change: 'billing', task: '2.4' } },
+    { task: '1.2', after: { change: 'search', task: '1.1' } },
+    { task: '1.3', after: { change: 'billing', task: '2.5' } },
+  ]);
+  const unknown = readWork('version: 1\nproject: atlas\nintegration: integ/main\nrun:\n  - billing\n  - change: web\n    waits: { "1.2": [billing 2.4, search 1.1] }\ntests: { full: npm test }\n');
+  assert.deepEqual(unknown.problems.map((p) => [p.line, p.message]), [[7, 'waits for a change that run does not list']]);
+});
+
 test('a value with the shape of a secret is refused, and never printed', () => {
   for (const name of ['no-secret-value', 'no-secret-key', 'no-many-at-once']) {
     const got = read(name);

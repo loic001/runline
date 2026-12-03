@@ -167,6 +167,16 @@ test('cross-change dependency: search 4.2 waits for billing 2.4 until it is tick
   assert.equal(waitOf(state(null), 'atlas/search/4.2'), null, 'an archived change is done');
 });
 
+test('a task that waits for two tasks of other changes waits for each until both are ticked', () => {
+  const work = workOf({ run: [{ change: 'billing', waits: [] }, { change: 'search', waits: [] }, { change: 'web', waits: [{ task: '1.2', after: { change: 'billing', task: '2.4' } }, { task: '1.2', after: { change: 'search', task: '1.1' } }] }] });
+  const web = tasksMd([['1. W', ['1.2 Needs both', false]]]);
+  const state = (billingDone, searchDone) => buildQueue({ work, tasks: { billing: tasksMd([['2. B', ['2.4 Billing', billingDone]]]), search: tasksMd([['1. S', ['1.1 Search', searchDone]]]), web }, active: [] });
+  assert.deepEqual(waitOf(state(false, false), 'atlas/web/1.2'), { kind: 'depends', after: 'atlas/billing/2.4' });
+  assert.deepEqual(waitOf(state(true, false), 'atlas/web/1.2'), { kind: 'depends', after: 'atlas/search/1.1' });
+  assert.deepEqual(waitOf(state(false, true), 'atlas/web/1.2'), { kind: 'depends', after: 'atlas/billing/2.4' });
+  assert.equal(waitOf(state(true, true), 'atlas/web/1.2'), null);
+});
+
 test('a dependency on a task for a person waits for the person', () => {
   const work = workOf({ run: [{ change: 'billing', waits: [] }, { change: 'search', waits: [{ task: '1.1', after: { change: 'billing', task: '1.1' } }] }] });
   const queue = buildQueue({ work, tasks: { billing: tasksMd([['1. A (a person)', ['1.1 Decide', false]]]), search: open('1.1 S') }, active: [] });

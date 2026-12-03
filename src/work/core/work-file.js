@@ -157,8 +157,12 @@ export function readWork(text, { file = WORK_FILE } = {}) {
       const change = s.words(fields.get('change'), `${key}.change`, P.change, TAKES.change);
       const waits = [];
       for (const entry of s.free(fields.get('waits'), `${key}.waits`, P.task, 'the number of a task, as 4.2, written without zeros in front') ?? []) {
-        const after = s.words(entry.value, named(`${key}.waits`, entry.key), P.wait, 'a change and a task, as billing 2.4');
-        if (after) waits.push({ task: entry.key, after: { change: after.split(' ')[0], task: after.split(' ')[1] }, line: entry.line });
+        // one task it waits for, or a list of them
+        const where = named(`${key}.waits`, entry.key);
+        const afters = entry.value.kind === 'list'
+          ? (s.wordList(entry.value, where, 'a list of tasks of other changes, as [billing 2.4, search 1.1]', P.wait, 'a change and a task, as billing 2.4') ?? []).map((one) => one.value)
+          : [s.words(entry.value, where, P.wait, 'a change and a task, as billing 2.4')];
+        for (const after of afters) if (after) waits.push({ task: entry.key, after: { change: after.split(' ')[0], task: after.split(' ')[1] }, line: entry.line });
       }
       if (change) run.push({ change, waits, line: item.line, key });
     } else {

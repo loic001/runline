@@ -103,14 +103,15 @@ export function buildQueue({ work, tasks, active = [] }) {
       }
       const id = itemId(project, change, task.task);
       const folders = foldersOf(change, task.task);
-      const needs = waits.find((w) => w.task === task.task)?.after;
+      // of the tasks it waits for, the first still open
+      const needs = waits.filter((w) => w.task === task.task).map((w) => w.after).find((after) => isOpen.has(`${after.change} ${after.task}`));
       const other = busy.find((b) => b.id !== id && foldersOverlap(folders, b.folders));
       items.push({
         id, project, change, task: task.task, group: task.group, title: task.title, folders,
         numbered: Object.keys(work.numbered).filter((name) => folders.some((f) => holds(sameFolder(f), sameFolder(work.numbered[name].folder)))),
         rank: items.length,
         wait: before ? { kind: 'order', after: itemId(project, change, before.task) }
-          : needs && isOpen.has(`${needs.change} ${needs.task}`) ? { kind: 'depends', after: itemId(project, needs.change, needs.task) }
+          : needs ? { kind: 'depends', after: itemId(project, needs.change, needs.task) }
             : other ? { kind: 'owner', busy: other.id, folder: foldersOverlap(folders, other.folders) } : null,
       });
     }
