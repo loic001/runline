@@ -280,15 +280,18 @@ test('250 KB of anything is read in a time that grows as the file, not as its sq
   for (const [name, text] of Object.entries(cases)) {
     assert.ok(text.length > 200_000 && text.length <= MAX_FILE, `${name}: ${text.length}`);
     const half = text.slice(0, text.length / 2);
+    // the CPU time of this process, not the wall clock: other work on the machine does not count
     const time = (input) => {
-      const start = performance.now();
+      const start = process.cpuUsage();
       parseYaml(input);
-      return performance.now() - start;
+      const { user, system } = process.cpuUsage(start);
+      return (user + system) / 1000;
     };
     time(half);
-    // the best of three: this machine may be busy with other work
-    const [small, whole] = [Math.min(time(half), time(half), time(half)), Math.min(time(text), time(text), time(text))];
-    assert.ok(whole < 1500, `${name}: ${Math.round(whole)} ms`);
+    // the best of three each, alternated, against what is left of the noise (caches, the collector)
+    const runs = [0, 1, 2].map(() => [time(half), time(text)]);
+    const [small, whole] = [Math.min(...runs.map(([h]) => h)), Math.min(...runs.map(([, w]) => w))];
+    assert.ok(whole < 1500, `${name}: ${Math.round(whole)} ms of CPU`);
     // twice the file in about twice the time: four times would be the square
     assert.ok(whole < Math.max(300, small * 3.2), `${name}: ${Math.round(small)} ms for half, ${Math.round(whole)} ms for all`);
   }

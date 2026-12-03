@@ -255,8 +255,12 @@ test('an approval by a person the stage does not name, by an attempt, or of anot
 
 // ---------------------------------------------------------------- merges that take time
 
-/** A round that a tick waiting for a merge would never end: it fails instead of hanging. */
-async function roundWithin(w, ms = 20_000) {
+/**
+ * A round that a tick waiting for a held merge would never end: it fails instead of hanging. The
+ * proof is the hold (the merge cannot end while it stands), not the time: the bound only turns a
+ * hang into a failure, so it is far above what a round takes on a loaded machine.
+ */
+async function roundWithin(w, ms = 120_000) {
   let timer;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`a round took more than ${ms} ms: the tick waits for the merge`)), ms);
@@ -398,13 +402,30 @@ test('runline work coordinator --project and runline work machine run for real: 
   const machine = workMain(['machine', '--root', machineRoot, '--machine', 'alpha', '--coordinator', 'alpha'], io(machineRoot));
   const state = openState(join(w.root, STATE_FILE));
   t.after(() => state.close());
-  const end = Date.now() + 60_000;
-  while (state.get('attempts', 'atlas/billing/1.1/a1')?.life.state !== 'done') {
-    if (Date.now() > end) throw new Error(`no attempt done in a minute:\n${said.join('')}`);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+  // both processes are stopped whatever happens, within a bound, before the folder is removed
+  const stop = async () => {
+    process.emit('SIGINT');
+    let timer;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve('did not stop within 20 s'), 20_000);
+    });
+    try {
+      return await Promise.race([Promise.all([coordinator, machine]), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  let codes;
+  try {
+    const end = Date.now() + 120_000;
+    while (state.get('attempts', 'atlas/billing/1.1/a1')?.life.state !== 'done') {
+      if (Date.now() > end) throw new Error(`no attempt done in two minutes:\n${said.join('')}`);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  } finally {
+    codes = await stop();
   }
-  process.emit('SIGINT');
-  assert.deepEqual(await Promise.all([coordinator, machine]), [0, 0]);
+  assert.deepEqual(codes, [0, 0]);
   assert.match(said.join(''), /coordinator of 1 project\(s\) on alpha/);
   assert.match(said.join(''), /machine alpha, reaching the coordinator at alpha/);
   assert.ok(existsSync(join(machineRoot, 'atlas/.git')), 'the machine keeps its clone at <root>/<project>');
