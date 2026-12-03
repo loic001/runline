@@ -544,7 +544,7 @@ export function coordinatorOf({ clock, state, root, projects, machine, env, say,
   const reviewEnded = createWake(clock);
   const review = reviewer(createRunner({ clock, folder: join(root, '.runline', 'reviews'), env, onEnd: reviewEnded.ring }), reviewWait ?? (() => reviewEnded.wait(2_000)));
   const wake = createWake(clock);
-  const workersOf = projectWorkers({ clock, state, root, env, review, onEnd: wake.ring });
+  const workersOf = projectWorkers({ clock, state, root, env, review, onEnd: wake.ring, say });
   return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, wake, writeStatus: statusWriter(root) }), idle: workersOf.idle, halt: workersOf.halt, wake };
 }
 
@@ -554,7 +554,7 @@ export function coordinatorOf({ clock, state, root, projects, machine, env, say,
  * `<root>/.runline/clones/<project>`, never in the person's checkout, which the merger resets and
  * cleans. Each step sees the project as the tick read it, and the stages as written now.
  */
-export function projectWorkers({ clock, state, root, env, review, onEnd, git = realGit }) {
+export function projectWorkers({ clock, state, root, env, review, onEnd, say, git = realGit }) {
   const made = new Map();
   const workersOf = async (snapshot, queue) => {
     const { project } = snapshot.work;
@@ -567,7 +567,7 @@ export function projectWorkers({ clock, state, root, env, review, onEnd, git = r
         if (cloned.code !== 0) throw new Error(`git clone ${snapshot.remote}: ${cloned.err.trim()}`);
       }
       one = { folder, latest: null, stages: null };
-      one.merger = createMerger({ clock, state, project, folder, env, review, onEnd, read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
+      one.merger = createMerger({ clock, state, project, folder, env, review, onEnd, say, read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
       made.set(project, one);
     }
     one.latest = { snapshot, queue };

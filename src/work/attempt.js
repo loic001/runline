@@ -270,6 +270,11 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (!facts.ticked) return facts;
     facts.testsRan = true;
     facts.testsGreen = true;
+    // the tree the tests run on, when the worktree holds exactly the commit (no file beside it):
+    // the merge then need not run the same command again on the same tree
+    const exact = (await git(tree, ['status', '--porcelain', '--untracked-files=all'])).out.trim() === '';
+    const treeId = exact ? (await git(tree, ['rev-parse', `${head}^{tree}`])).out.trim() : null;
+    const tested = [];
     for (const command of ownedTests(spec)) {
       note(rec, `runline: tests: ${command}\n`);
       const run = await runProgram(rec, command.trim().split(/\s+/), { cwd: tree, env: agentEnv, deadline, keep: true });
@@ -279,7 +284,9 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       facts.testsGreen &&= run.code === 0;
       if (run.code !== 0) facts.testsOutput += run.output;
       if (run.error || run.timedOut || rec.requeue) return facts;
+      if (treeId && run.code === 0) tested.push({ command, tree: treeId });
     }
+    if (tested.length) facts.tested = tested;
     if (!facts.testsGreen) return facts;
     const changed = (await must(tree, ['diff', '--name-only', spec.from, head], 'git diff')).split('\n').filter(Boolean);
     const touched = protectedFiles(changed, spec.protect);

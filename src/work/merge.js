@@ -39,6 +39,7 @@ export function parseMergeSubject(subject) {
  * @property {Record<string, string>} [env]  the suite's environment; default: this process's
  * @property {typeof import('./core/attempts.js').nextRun} [nextRun]   part C; default: the real one
  * @property {typeof import('./core/attempts.js').specOf} [specOf]     part C; default: the real one
+ * @property {(line: string) => void} [say]  what the merger did that a person reads in the coordinator's log
  * @property {(why: string) => void} [onEnd]  told when a merge job ends, so the loop steps now rather than at its next period
  * @property {() => Promise<{ work: any, items: import('./core/types.js').Item[], project: any }>} [read]  the project at this tick: its work file value, its open items, its snapshot; default: readProject then buildQueue (part A)
  */
@@ -250,11 +251,18 @@ export function createMerger(deps) {
       await clean(integration);
       return { kind: 'red', output: `the branch does not merge into ${integration}:\n${merged.out}${merged.err}` };
     }
-    const suite = await shell(work.tests.full, folder, deps.env, signal);
-    if (signal.aborted) throw new Halted();
-    if (suite.code !== 0) {
-      await clean(integration);
-      return { kind: 'red', output: `the full suite failed (exit ${suite.code}):\n${suite.output}` };
+    // the same command already passed on this very tree in the attempt's own run: it would say the same
+    const tree = await must('rev-parse', 'HEAD^{tree}');
+    const proven = (attempt.life.tested ?? []).some((one) => one.tree === tree && one.command === work.tests.full);
+    if (proven) {
+      deps.say?.(`${item.id}: the full suite (${work.tests.full}) is not run again: the attempt's own run passed on this tree ${tree.slice(0, 12)}, the tree of the merge`);
+    } else {
+      const suite = await shell(work.tests.full, folder, deps.env, signal);
+      if (signal.aborted) throw new Halted();
+      if (suite.code !== 0) {
+        await clean(integration);
+        return { kind: 'red', output: `the full suite failed (exit ${suite.code}):\n${suite.output}` };
+      }
     }
     let findings;
     try {
@@ -275,7 +283,7 @@ export function createMerger(deps) {
       await clean(integration);
       return { kind: 'raced' };
     }
-    return { kind: 'merged', commit };
+    return { kind: 'merged', commit, ...(proven && { suite: { skipped: work.tests.full, tree, by: attempt.id } }) };
   }
 
   /**
@@ -302,7 +310,7 @@ export function createMerger(deps) {
     if (row?.life.state !== 'merging') return;
     const { result } = done;
     const attempt = state.get('attempts', done.attempt);
-    if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit } });
+    if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit, ...(result.suite && { suite: result.suite }) } });
     else if (result.kind === 'red' && attempt) fail(attempt, row, result.endedAt, result.output);
     else if (result.kind === 'raced' || result.kind === 'red') state.remove('merges', done.attempt);
     // halted or lost: the row stays merging, and the next step finds it as after a crash

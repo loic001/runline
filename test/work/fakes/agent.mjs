@@ -8,6 +8,7 @@
 //   sleepMs: 0       wait before acting
 //   stream: []       lines printed on stdout first, as a stream-json agent would
 //   report: path     write { stdin, env, args } there: what it got
+//   leave: name      after its commit, leave a file of that name in its folder, not committed
 // It reads `change:`, `task:` and `folders:` from the head of the instructions file.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -38,4 +39,5 @@ if (plan.commit) {
   execFileSync('git', ['add', '-A']);
   execFileSync('git', ['-c', 'user.name=agent', '-c', 'user.email=agent@atlas.example', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', `${head.change} ${head.task}`]);
 }
+if (plan.leave) writeFileSync(plan.leave, 'left behind\n');
 process.exit(plan.exit ?? 0);

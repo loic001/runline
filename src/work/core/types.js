@@ -213,9 +213,11 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  */
 
 /**
- * What a machine says of one attempt in a report. `head`: last pushed commit.
+ * What a machine says of one attempt in a report. `head`: last pushed commit. `tested`: each test
+ * command the runner itself ran green on the worktree when it held exactly the tree of `head`, so
+ * the merge need not run the same command on the same tree again.
  * @typedef {{ id: AttemptId, state: 'running', startedAt: Ms, head: Sha | null }
- *   | { id: AttemptId, state: 'done', endedAt: Ms, head: Sha }
+ *   | { id: AttemptId, state: 'done', endedAt: Ms, head: Sha, tested?: { command: string, tree: Sha }[] }
  *   | { id: AttemptId, state: 'reviewed', endedAt: Ms, findings: string[] }
  *   | { id: AttemptId, state: 'failed', endedAt: Ms, reason: FailReason }
  *   | { id: AttemptId, state: 'requeued', endedAt: Ms, why: RequeueWhy }} AttemptReport
@@ -307,9 +309,11 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {ItemId} item
  * @property {AttemptId} attempt
  * @property {{ state: 'merging', startedAt: Ms }
- *   | { state: 'merged', at: Ms, commit: Sha, startedAt?: Ms }
+ *   | { state: 'merged', at: Ms, commit: Sha, startedAt?: Ms, suite?: { skipped: string, tree: Sha, by: AttemptId } }
  *   | { state: 'red', at: Ms, output: string, startedAt?: Ms }
  *   | { state: 'refused', at: Ms, rule: string, file: string | null }} life
+ *   `suite`: the full suite was not run on the merge, because the attempt `by` ran that command
+ *   green on the very tree the merge holds.
  */
 
 /** Who asked. Read from the forced command or the environment, never from the request. @typedef {{ kind: 'person', name: string } | { kind: 'session', name: string } | { kind: 'attempt', attempt: AttemptId }} Caller */

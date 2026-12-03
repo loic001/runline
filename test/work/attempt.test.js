@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { agentArgs, createRunner } from '../../src/work/attempt.js';
 import { clock } from '../../src/work/clock.js';
 import { ORDERS } from './fakes/messages.js';
-import { fakeRepo, tasksMd } from './fakes/repo.js';
+import { fakeRepo, gitSync, tasksMd } from './fakes/repo.js';
 
 const AGENT = join(import.meta.dirname, 'fakes/agent.mjs');
 const temp = (name) => mkdtempSync(join(tmpdir(), `runline-${name}-`));
@@ -353,4 +353,22 @@ test('the runner tells when an attempt ends, so the machine reports it at once',
   assert.deepEqual(ends, []);
   await ended(runner, spec.id);
   assert.deepEqual(ends, ['attempt']);
+});
+
+test('a done attempt says the tree its own tests ran on and the command, only when the worktree held exactly its commit', async () => {
+  const clean = runnerFor({ commit: true, tick: true });
+  const repo = fakeRepo();
+  const spec = specOn(repo);
+  clean.runner.start(spec);
+  const got = await ended(clean.runner, spec.id);
+  assert.equal(got.state, 'done');
+  const tree = gitSync(repo.remote, 'rev-parse', `${got.head}^{tree}`);
+  assert.deepEqual(got.tested, [{ command: 'true', tree }]);
+
+  const dirty = runnerFor({ commit: true, tick: true, leave: 'scratch.txt' });
+  const other = specOn(fakeRepo());
+  dirty.runner.start(other);
+  const left = await ended(dirty.runner, other.id);
+  assert.equal(left.state, 'done');
+  assert.equal(left.tested, undefined, 'a file left beside the commit: what ran is not the tree of the commit');
 });

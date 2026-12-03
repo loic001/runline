@@ -46,3 +46,14 @@ test('what the parser gives is frozen, and says why a machine takes nothing now'
   }, TypeError);
   assert.ok(Object.isFrozen(parseOrders(encode(ORDERS), 'beta').orders.run[0].tests));
 });
+
+test('a done attempt may say which tree its own run tested, and with which command; anything else in that list is refused', () => {
+  const done = (tested) => ({ id: 'atlas/billing/2.2/a1', state: 'done', endedAt: 1, head: 'a'.repeat(40), ...(tested !== undefined && { tested }) });
+  const read = (attempt) => parseReport(encode({ ...REPORT, attempts: [attempt] }), 'beta');
+  const tested = [{ command: 'npm test', tree: 'c'.repeat(40) }];
+  assert.deepEqual(read(done(tested)).report.attempts[0].tested, tested);
+  assert.equal(read(done()).report.attempts[0].tested, undefined, 'a runner that tested nothing it can prove says nothing');
+  for (const wrong of [{}, [{ command: 'npm test' }], [{ command: '', tree: 'c'.repeat(40) }], [{ command: 'npm test', tree: 'not a tree' }]]) {
+    assert.equal(read(done(wrong)).ok, false, JSON.stringify(wrong));
+  }
+});

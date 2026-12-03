@@ -117,8 +117,8 @@ export function attemptEnv(env, removeEnv, attempt) {
 
 /**
  * The verdict of a work or fix attempt, from facts the runner read itself. 4.3.
- * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean }} facts
- * @returns {{ state: 'done', head: string } | { state: 'failed', reason: import('./types.js').FailReason }}
+ * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean, tested?: { command: string, tree: string }[] }} facts
+ * @returns {{ state: 'done', head: string, tested?: { command: string, tree: string }[] } | { state: 'failed', reason: import('./types.js').FailReason }}
  */
 export function verdict(facts) {
   const proofs = [
@@ -132,7 +132,8 @@ export function verdict(facts) {
     [facts.pushed && Boolean(facts.head), { kind: 'checks-red', output: 'the branch could not be pushed' }],
   ];
   const broken = proofs.find(([held]) => !held);
-  return broken ? { state: 'failed', reason: broken[1] } : { state: 'done', head: facts.head };
+  if (broken) return { state: 'failed', reason: broken[1] };
+  return facts.tested?.length ? { state: 'done', head: facts.head, tested: facts.tested } : { state: 'done', head: facts.head };
 }
 
 /**

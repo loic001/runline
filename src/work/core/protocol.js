@@ -45,7 +45,10 @@ function attemptReport(raw) {
       return { id, state, startedAt: raw.startedAt, head: raw.head };
     case 'done':
       need(isMs(raw.endedAt) && isSha(raw.head), `${id}: done needs endedAt and head`);
-      return { id, state, endedAt: raw.endedAt, head: raw.head };
+      if (raw.tested === undefined) return { id, state, endedAt: raw.endedAt, head: raw.head };
+      need(Array.isArray(raw.tested) && raw.tested.every((one) => isObject(one) && isText(one.command, 4096) && one.command.length > 0 && isSha(one.tree)),
+        `${id}: tested is a list of { command, tree }`);
+      return { id, state, endedAt: raw.endedAt, head: raw.head, tested: raw.tested.map(({ command, tree }) => ({ command, tree })) };
     case 'reviewed':
       need(isMs(raw.endedAt) && words(raw.findings), `${id}: reviewed needs endedAt and findings`);
       return { id, state, endedAt: raw.endedAt, findings: [...raw.findings] };

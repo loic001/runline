@@ -456,3 +456,45 @@ test('a merge job that ends rings its loop, so the step that applies it comes at
   await merger.idle();
   assert.deepEqual(ended, ['merge']);
 });
+
+test('the full suite is not run twice on one tree: when the attempt\'s own run of that command passed on the merge\'s tree, the merge says so and skips it', async () => {
+  const w = world();
+  const said = [];
+  const merger = createMerger({ clock: w.clock, state: w.state, project: 'atlas', folder: w.folder, say: (line) => said.push(line),
+    review: async () => ({ findings: [] }), shell: async (command) => { w.suites.push({ command }); return { code: 0, output: 'ok' }; },
+    nextRun: ({ attempts }) => ({ kind: 'merge', attempt: attempts.at(-1).id }), specOf: ({ item, run }) => ({ id: `${item.id}/a${run.n}`, kind: run.run }),
+    read: async () => ({ work: WORK, items: [...w.items], project: {} }) });
+  const step = async () => {
+    await merger.step(w.clock.now());
+    await merger.idle();
+    await merger.step(w.clock.now());
+  };
+  const testedOn = (task, tested) => {
+    const id = `atlas/billing/${task}/a1`;
+    const row = w.state.get('attempts', id);
+    w.state.put('attempts', { ...row, life: { ...row.life, tested } });
+    return gitSync(w.repo.remote, 'rev-parse', `${row.life.head}^{tree}`);
+  };
+
+  const head = w.finish('2.1', { 'a.txt': 'a\n' });
+  const tree = gitSync(w.repo.remote, 'rev-parse', `${head}^{tree}`);
+  testedOn('2.1', [{ command: 'npm test', tree }]);
+  await step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(w.suites.length, 0, 'the integration branch had not moved: the merge holds the very tree the attempt tested');
+  assert.deepEqual(row(w, '2.1').life.suite, { skipped: 'npm test', tree, by: 'atlas/billing/2.1/a1' });
+  assert.match(said.join('\n'), new RegExp(`atlas/billing/2\\.1: the full suite \\(npm test\\) is not run again: the attempt's own run passed on this tree ${tree.slice(0, 12)}`));
+
+  // 2.2 and 2.3 branch from one head: 2.2 merges first, so 2.3's merge holds another tree than the one it tested
+  const own = (task) => gitSync(w.repo.remote, 'rev-parse', `${w.finish(task, { [`${task}.txt`]: `${task}\n` })}^{tree}`);
+  const trees = { '2.2': own('2.2'), '2.3': own('2.3') };
+  testedOn('2.2', [{ command: 'npm run test:db', tree: trees['2.2'] }]);
+  testedOn('2.3', [{ command: 'npm test', tree: trees['2.3'] }]);
+  await step();
+  await step();
+  assert.equal(row(w, '2.2').life.state, 'merged');
+  assert.equal(row(w, '2.3').life.state, 'merged');
+  assert.equal(w.suites.length, 2, 'another command than the full suite, or another tree: it runs');
+  assert.equal(row(w, '2.2').life.suite, undefined);
+  assert.equal(row(w, '2.3').life.suite, undefined);
+});
