@@ -135,5 +135,10 @@ export function pace({ samples, account, now }) {
  * @returns {{ machine: string, why: string }[]}
  */
 export function wrongAccounts(machines) {
-  throw new Error('not built: 4.10');
+  const out = [];
+  for (const { machine, declared, seen } of machines) {
+    const others = [...new Set(seen.filter((account) => account !== null && account !== declared))];
+    if (others.length) out.push({ machine, why: `its attempts report the account ${others.join(', ')}, fleet.yaml declares ${declared ?? 'none'}: drained, no account changed` });
+  }
+  return out;
 }

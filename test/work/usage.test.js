@@ -2,7 +2,7 @@
 // provisional shapes until task 4.1 records a real one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pace, readStreamLine, totals } from '../../src/work/core/usage.js';
+import { pace, readStreamLine, totals, wrongAccounts } from '../../src/work/core/usage.js';
 import { deepFreeze } from './contracts/harness.js';
 
 const NOW = Date.UTC(2026, 0, 7, 12); // a Wednesday
@@ -101,4 +101,19 @@ test('an API key takes the same steps on its monthly cap, and pauses at the cap 
   assert.deepEqual(paceOf(spent(330), CAPPED), { kind: 'half', percent: 82.5, window: 'month' });
   assert.deepEqual(paceOf(spent(370), CAPPED), { kind: 'none', percent: 92.5, window: 'month', resetAt: nextMonth });
   assert.deepEqual(paceOf(spent(400), CAPPED), { kind: 'paused', resetAt: nextMonth });
+});
+
+// ---------------------------------------------------------------- one account per machine (4.10)
+
+test('a machine whose attempts report another account than its declared one is drained, and the status says why', () => {
+  const machines = deepFreeze([
+    { machine: 'alpha', declared: 'main', seen: ['main', null, 'main'] },
+    { machine: 'beta', declared: 'main', seen: [null, 'spare', 'main', 'spare'] },
+    { machine: 'laptop', declared: null, seen: ['main'] },
+    { machine: 'viewer', declared: null, seen: [] },
+  ]);
+  assert.deepEqual(wrongAccounts(machines), [
+    { machine: 'beta', why: 'its attempts report the account spare, fleet.yaml declares main: drained, no account changed' },
+    { machine: 'laptop', why: 'its attempts report the account main, fleet.yaml declares none: drained, no account changed' },
+  ]);
 });
