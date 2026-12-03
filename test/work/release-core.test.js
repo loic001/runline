@@ -1,0 +1,131 @@
+// The pure release decisions (part E, task 5b.2): what each stage does next, on snapshots.
+// Every scenario of specs/work-release that the decisions alone settle is here.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { SOAK_CHECK_EVERY_MS, releaseActions, stageStatus, wayBack } from '../../src/work/core/release.js';
+import { deepFreeze } from './contracts/harness.js';
+
+const SHA = (c) => c.repeat(40);
+const [A, B, C, D] = [SHA('a'), SHA('b'), SHA('c'), SHA('d')];
+const STAGES = [
+  { name: 'development', from: 'merges', deploy: { kind: 'branch' }, check: 'npm run check:dev', soakMs: 0, approve: [], rollback: null },
+  { name: 'staging', from: 'development', deploy: { kind: 'command', command: 'npm run deploy:staging' }, check: 'npm run check:staging', soakMs: 600_000, approve: [], rollback: null },
+  { name: 'production', from: 'staging', deploy: { kind: 'command', command: 'npm run deploy:prod' }, check: 'npm run check:prod', soakMs: 0, approve: ['maya'], rollback: null },
+];
+const NOW = 1_000_000;
+let seqs = {};
+/** Runs of one stage get seq 1, 2, ... in the order written. */
+const runs = (...list) => {
+  seqs = {};
+  return list.map(([stage, commit, life]) => {
+    seqs[stage] = (seqs[stage] ?? 0) + 1;
+    return { project: 'harbour', stage, commit, seq: seqs[stage], life };
+  });
+};
+const passed = (at = 10) => ({ state: 'passed', at });
+const merged = (...commits) => commits.map((commit, i) => ({ commit, at: i + 1 }));
+const view = ({ stageRuns = [], approvals = [], merges = merged(A, B), now = NOW, stages = STAGES } = {}) => deepFreeze({ project: 'harbour', stages, runs: stageRuns, approvals, merged: merges, now });
+const approval = (stage, commit, verdict = 'approve', by = 'maya', at = 50) => ({ project: 'harbour', stage, commit, verdict, by, at, request: at });
+const kinds = (actions) => actions.map((a) => [a.kind, a.stage, a.commit ?? a.seq]);
+const status = (v, stage) => stageStatus(v).find((s) => s.stage === stage);
+
+test('no stage, nothing to do: without a release section nothing is deployed', () => {
+  assert.deepEqual(releaseActions(view({ stages: [] })), []);
+  assert.deepEqual(stageStatus(view({ stages: [] })), []);
+});
+
+test('three merges during one development deployment: one more deployment follows, of the newest', () => {
+  const during = view({ stageRuns: runs(['development', A, { state: 'deploying', at: 5 }]), merges: merged(A, B, C, D) });
+  assert.deepEqual(releaseActions(during), [], 'one deployment at a time per stage');
+  const after = view({ stageRuns: runs(['development', A, passed()]), merges: merged(A, B, C, D) });
+  assert.deepEqual(kinds(releaseActions(after)).filter(([, stage]) => stage === 'development'), [['start', 'development', D]]);
+});
+
+test('newer commit in between: production can be given only what staging passed', () => {
+  const v = view({
+    stageRuns: runs(['development', A, passed()], ['staging', A, passed(20)], ['development', B, passed(30)], ['staging', B, { state: 'checking', at: 31 }]),
+    merges: merged(A, B),
+  });
+  assert.deepEqual(kinds(releaseActions(v)), [['start', 'production', A]]);
+  assert.equal(releaseActions(v)[0].waitsApproval, true, 'production names approvers');
+});
+
+test('a stage with approvers moves only on a verdict for that exact commit', () => {
+  const waiting = runs(['development', B, passed()], ['staging', A, passed()], ['staging', B, passed(40)], ['production', A, { state: 'awaiting-approval' }]);
+  // an approval of B, the newer commit, does not move the run of A
+  assert.deepEqual(releaseActions(view({ stageRuns: waiting, approvals: [approval('production', B)] })), []);
+  assert.deepEqual(releaseActions(view({ stageRuns: waiting, approvals: [approval('production', A)] })), [{ kind: 'approved', stage: 'production', seq: 1, by: 'maya' }]);
+  assert.deepEqual(releaseActions(view({ stageRuns: waiting, approvals: [approval('production', A), approval('production', A, 'refuse', 'sam', 60)] })), [{ kind: 'refused', stage: 'production', seq: 1, by: 'sam' }]);
+});
+
+test('approval of an older commit: A is deployed, and B waits for its own approval', () => {
+  const v = view({
+    stageRuns: runs(['development', B, passed()], ['staging', A, passed()], ['staging', B, passed(40)], ['production', A, passed(60)]),
+    approvals: [approval('production', A)],
+  });
+  assert.deepEqual(releaseActions(v), [{ kind: 'start', stage: 'production', commit: B, waitsApproval: true }]);
+});
+
+test('soak: the check runs again every minute, and once more when the soak time is over', () => {
+  const soaking = (at) => view({ stageRuns: runs(['development', A, passed()], ['staging', A, { state: 'soaking', at, until: NOW + 100 }]), merges: merged(A) });
+  assert.deepEqual(releaseActions(soaking(NOW - 1000)), []);
+  assert.deepEqual(kinds(releaseActions(soaking(NOW - SOAK_CHECK_EVERY_MS))), [['soak-check', 'staging', 1]]);
+  const over = view({ stageRuns: runs(['development', A, passed()], ['staging', A, { state: 'soaking', at: NOW - 10, until: NOW }]), merges: merged(A) });
+  assert.deepEqual(kinds(releaseActions(over)), [['soak-check', 'staging', 1]]);
+});
+
+test('a check that fails during the soak: the commit is failed there, goes back, and is never promoted', () => {
+  const failed = runs(['development', A, passed()], ['staging', A, passed(20)], ['development', B, passed(30)], ['staging', B, { state: 'failed', at: 40, why: 'the check failed during the soak' }]);
+  assert.deepEqual(releaseActions(view({ stageRuns: failed, merges: merged(A, B) })), [{ kind: 'roll-back', stage: 'staging', seq: 2, to: A }], 'production takes nothing from a stage that failed');
+  assert.equal(wayBack(failed, 'staging', 2), A);
+  const back = runs(['development', A, passed()], ['staging', A, passed(20)], ['production', A, passed(25)], ['development', B, passed(30)], ['staging', B, { state: 'rolled-back', at: 45, to: A }]);
+  const v = view({ stageRuns: back, merges: merged(A, B) });
+  assert.deepEqual(releaseActions(v), [], 'B is never promoted, and staging takes nothing it already ran');
+  assert.deepEqual(status(v, 'staging'), { stage: 'staging', live: A, passed: A, state: 'stopped', failed: B });
+});
+
+test('a stopped stage promotes nothing until a later commit passes it; then promotions resume', () => {
+  // staging stopped on C after it passed B; production never ran B: it waits
+  const stopped = runs(['development', B, passed()], ['staging', B, passed(20)], ['production', A, passed(5)], ['development', C, passed(30)], ['staging', C, { state: 'rolled-back', at: 45, to: B }]);
+  assert.deepEqual(releaseActions(view({ stageRuns: stopped, merges: merged(A, B, C) })), []);
+  // the fix D merges, passes development, then staging: staging is open again and production takes D
+  const fixing = [...stopped, { project: 'harbour', stage: 'development', commit: D, seq: 3, life: passed(50) }];
+  assert.deepEqual(kinds(releaseActions(view({ stageRuns: fixing, merges: merged(A, B, C, D) }))), [['start', 'staging', D]]);
+  const deploying = [...fixing, { project: 'harbour', stage: 'staging', commit: D, seq: 3, life: { state: 'checking', at: 55 } }];
+  assert.deepEqual(releaseActions(view({ stageRuns: deploying, merges: merged(A, B, C, D) })), [], 'while the fix runs, the stopped stage still promotes nothing');
+  const fixed = [...fixing, { project: 'harbour', stage: 'staging', commit: D, seq: 3, life: passed(60) }];
+  assert.deepEqual(kinds(releaseActions(view({ stageRuns: fixed, merges: merged(A, B, C, D) }))), [['start', 'production', D]]);
+  assert.equal(status(view({ stageRuns: fixed }), 'staging').state, 'open');
+});
+
+test('way back fails too: the stage is broken, nothing else is deployed to it, nothing goes through it', () => {
+  const broken = runs(['development', A, passed()], ['development', B, { state: 'broken', at: 40, why: 'the way back failed' }], ['staging', A, passed(30)]);
+  const v = view({ stageRuns: broken, merges: merged(A, B, C) });
+  // C merged after it broke: development takes nothing, staging gets nothing through it; production still takes what staging passed
+  assert.deepEqual(kinds(releaseActions(v)), [['start', 'production', A]]);
+  assert.deepEqual(status(v, 'development'), { stage: 'development', live: null, passed: A, state: 'broken', why: 'the way back failed' });
+  // a person named for it acts: an approval of a commit after it broke starts that commit again
+  const acted = view({ stageRuns: broken, merges: merged(A, B, C), approvals: [approval('development', C, 'approve', 'sam', 41)] });
+  assert.deepEqual(releaseActions(acted)[0], { kind: 'start', stage: 'development', commit: C, waitsApproval: false });
+  const before = view({ stageRuns: broken, merges: merged(A, B, C), approvals: [approval('development', C, 'approve', 'sam', 39)] });
+  assert.deepEqual(kinds(releaseActions(before)), [['start', 'production', A]], 'an approval older than the break is not a person acting on it');
+});
+
+test('a failed first deployment has no way back: nothing passed there before', () => {
+  const first = runs(['development', A, { state: 'failed', at: 5, why: 'the deploy command failed' }]);
+  assert.deepEqual(releaseActions(view({ stageRuns: first })), [{ kind: 'roll-back', stage: 'development', seq: 1, to: null }]);
+});
+
+test('the status of every stage: open, busy with its run, and what is live', () => {
+  const v = view({ stageRuns: runs(['development', A, passed()], ['development', B, { state: 'deploying', at: 20 }]), merges: merged(A, B) });
+  assert.deepEqual(stageStatus(v), [
+    { stage: 'development', live: A, passed: A, state: 'busy', run: 2 },
+    { stage: 'staging', live: null, passed: null, state: 'open' },
+    { stage: 'production', live: null, passed: null, state: 'open' },
+  ]);
+});
+
+test('the decisions are the same on the same snapshot, and the snapshot is not changed', () => {
+  const v = view({ stageRuns: runs(['development', A, passed()]), merges: merged(A, B) });
+  assert.deepEqual(releaseActions(v), releaseActions(v));
+});
