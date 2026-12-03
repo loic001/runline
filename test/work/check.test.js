@@ -123,9 +123,9 @@ owners:
   start      billing 1\\.1 on alpha
              billing 2\\.1 on laptop
   waiting    billing 1\\.2: after billing 1\\.1, the task before it
+             search 1\\.1: after billing 1\\.2, which it waits for
              billing 3\\.1: its folder db/migrations is taken by billing 1\\.1
              billing 4\\.1: no slot is free
-             search 1\\.1: after billing 1\\.2, which it waits for
              search 1\\.2: after search 1\\.1, the task before it
   person     billing 2\\.2 waits for a person: names maya
   missing    payments has no tasks\\.md in this folder

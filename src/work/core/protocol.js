@@ -25,6 +25,9 @@ const frozen = (value) => {
   return value;
 };
 
+/** The sha256 of the environment a suite ran in, as `suiteEnvId` writes it. */
+const ENV_ID = /^[0-9a-f]{64}$/;
+
 class Refused extends Error {}
 const need = (ok, why) => {
   if (!ok) throw new Refused(why);
@@ -48,7 +51,10 @@ function attemptReport(raw) {
       return { id, state, startedAt: raw.startedAt, head: raw.head };
     case 'done':
       need(isMs(raw.endedAt) && isSha(raw.head), `${id}: done needs endedAt and head`);
-      return { id, state, endedAt: raw.endedAt, head: raw.head };
+      if (raw.tested === undefined) return { id, state, endedAt: raw.endedAt, head: raw.head };
+      need(Array.isArray(raw.tested) && raw.tested.every((one) => isObject(one) && isText(one.command, 4096) && one.command.length > 0 && isSha(one.tree) && ENV_ID.test(one.env)),
+        `${id}: tested is a list of { command, tree, env }`);
+      return { id, state, endedAt: raw.endedAt, head: raw.head, tested: raw.tested.map(({ command, tree, env }) => ({ command, tree, env })) };
     case 'reviewed':
       need(isMs(raw.endedAt) && words(raw.findings), `${id}: reviewed needs endedAt and findings`);
       return { id, state, endedAt: raw.endedAt, findings: [...raw.findings] };
@@ -126,7 +132,7 @@ function spec(raw) {
   need(isObject(raw) && parseAttemptId(raw.id) && ATTEMPT_KINDS.includes(raw.kind), 'a spec without id or kind');
   need(isSha(raw.from) && isText(raw.repo, 1024) && isText(raw.rules, MAX_RULES) && Number.isSafeInteger(raw.timeLimitMs), `${raw.id}: a spec without from, repo, rules or timeLimitMs`);
   need((raw.branch === null) === (raw.kind === 'review'), `${raw.id}: a review has no branch, work and fix have one`);
-  need(words(raw.folders) && words(raw.removeEnv) && words(raw.blockHosts) && words(raw.protect), `${raw.id}: folders, removeEnv, blockHosts, protect are lists`);
+  need(words(raw.folders) && words(raw.removeEnv) && words(raw.mergeEnv) && words(raw.blockHosts) && words(raw.protect), `${raw.id}: folders, removeEnv, mergeEnv, blockHosts, protect are lists`);
   need(Array.isArray(raw.numbers) && isObject(raw.tests) && isText(raw.tests.full, 1024), `${raw.id}: numbers and tests`);
   return structuredClone(raw);
 }

@@ -134,7 +134,7 @@ const age = (attempt) => attempt.life.startedAt ?? attempt.orderedAt ?? 0;
 export const UNACKNOWLEDGED_SYNCS = 3;
 
 /**
- * What to do at one tick. Ready runs in queue order go to the machine with the most headroom
+ * What to do at one tick. Ready runs, the longest chain behind first, then in queue order, go to the machine with the most headroom
  * (byRoom); two runs whose folders overlap never start in the same tick. A lost lease stops
  * every attempt of its machine (`lost`), a paused account every attempt of its machines
  * (`usage`), and a machine under its memory floor its youngest attempt (`drain`), one for each
@@ -144,8 +144,8 @@ export const UNACKNOWLEDGED_SYNCS = 3;
  *   now: number, startedAt: number, coordinator: string,
  *   machines: { row: MachineRow & { running?: number }, slots: number, limits: object | null, account: string | null, pace: import('./types.js').Pace }[],
  *   live: import('./types.js').Attempt[],
- *   runs: { spec: import('./types.js').AttemptSpec, folders: string[] }[],
- * }} view  `runs`: what core/attempts.js nextRun asks for, in queue order, specs built
+ *   runs: { spec: import('./types.js').AttemptSpec, folders: string[], behind?: number }[],
+ * }} view  `runs`: what core/attempts.js nextRun asks for, in queue order, specs built; `behind`: the item's, the longest first
  * @param {{ overlap?: (a: string[], b: string[]) => string | null }} [parts]
  * @returns {Placement[]}
  */
@@ -156,7 +156,7 @@ export function place(view, { overlap = foldersOverlap } = {}) {
   const stopped = new Set(stops.map((s) => s.attempt));
   const busyItems = new Set(live.filter((a) => !stopped.has(a.id)).map((a) => a.item));
   const startedFolders = [];
-  for (const { spec, folders } of runs) {
+  for (const { spec, folders } of criticalFirst(runs)) {
     const item = parseAttemptId(spec.id)?.item;
     if (!item || busyItems.has(item)) continue;
     if (folders.length && startedFolders.some((other) => overlap(folders, other) !== null)) continue;
@@ -169,6 +169,15 @@ export function place(view, { overlap = foldersOverlap } = {}) {
   }
   return out;
 }
+
+/**
+ * Runs by the longest chain of open tasks behind each, the given order (the queue's) kept for a
+ * tie: the run with more behind it takes a slot, or a folder two runs want, first.
+ * @template {{ behind?: number }} R
+ * @param {R[]} runs
+ * @returns {R[]}
+ */
+const criticalFirst = (runs) => runs.toSorted((a, b) => (b.behind ?? 0) - (a.behind ?? 0));
 
 /**
  * The stops of a tick and the room of each machine after them, as `place` reads them: a lost

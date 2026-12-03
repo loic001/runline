@@ -13,11 +13,12 @@
 // alive by a crash of the machine's process never runs on beside the next attempt. The clone each worktree comes from is
 // `<folder>/<project>`. An id with a folder here is never started again.
 import { spawn as nodeSpawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { git as nodeGit } from './git.js';
-import { attemptEnv, findingsOf, instructions, isTasksFile, isTicked, ownedTests, protectedFiles, tasksChanges, verdict } from './core/attempts.js';
+import { attemptEnv, checkEnv, findingsOf, instructions, isTasksFile, isTicked, ownedTests, protectedFiles, tasksChanges, verdict } from './core/attempts.js';
 import { AGENT_COMMAND_DEFAULT } from './core/work-file.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
 import { readStreamLine } from './core/usage.js';
@@ -45,6 +46,16 @@ const bootTime = () => Math.round(Date.now() / 1000 - uptime());
  */
 
 /**
+ * Names one environment a suite ran in, so the merge can tell its own from a machine's: the sha256
+ * of its names and values, without HOME and TMPDIR, which are empty folders made for each run.
+ * @param {Record<string, string>} env
+ */
+export function suiteEnvId(env) {
+  const kept = Object.entries(env).filter(([name]) => name !== 'HOME' && name !== 'TMPDIR').toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return createHash('sha256').update(JSON.stringify(kept)).digest('hex');
+}
+
+/**
  * @typedef {object} RunnerDeps
  * @property {import('./core/types.js').Clock} clock
  * @property {string} folder        where worktrees, instructions and logs live on this machine
@@ -52,13 +63,14 @@ const bootTime = () => Math.round(Date.now() / 1000 - uptime());
  * @property {typeof import('node:child_process').spawn} [spawn]
  * @property {typeof import('./git.js').git} [git]
  * @property {number} [pushEveryMs]  how often a running attempt's new commits are pushed
+ * @property {(why: string) => void} [onEnd]  told when an attempt has ended and its result is kept, so it is reported at once
  */
 
 /**
  * @param {RunnerDeps} deps
  * @returns {Runner}
  */
-export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = nodeGit, pushEveryMs = PUSH_EVERY_MS }) {
+export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = nodeGit, pushEveryMs = PUSH_EVERY_MS, onEnd = () => {} }) {
   const top = join(folder, '.runline', 'attempts');
   const records = new Map();
   const clones = new Map(); // project -> the tail of its chain of clone and worktree steps
@@ -225,6 +237,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (existsSync(paths(rec.id).tree)) await git(join(folder, rec.spec.project), ['worktree', 'remove', '--force', paths(rec.id).tree]);
     rec.report = last;
     rec.active = false;
+    onEnd('attempt');
   };
 
   async function attempt(rec) {
@@ -263,6 +276,17 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
   }
 
   /** The facts of a work or fix attempt, read by the runner itself after the agent ended. */
+  /** The environment the merge gives the full suite (`checkEnv`), with an empty HOME and TMPDIR of the attempt's own. */
+  async function suiteEnv(rec, spec) {
+    const home = join(paths(rec.id).dir, 'suite-home');
+    const tmp = join(paths(rec.id).dir, 'suite-tmp');
+    for (const dir of [home, tmp]) {
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+    return checkEnv(rec.env, { keep: spec.mergeEnv, remove: spec.removeEnv, home, tmp, attempt: spec.id });
+  }
+
   async function proof(rec, agent, deadline, agentEnv) {
     const { spec } = rec;
     const { tree } = paths(rec.id);
@@ -277,17 +301,26 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (!facts.ticked) return facts;
     facts.testsRan = true;
     facts.testsGreen = true;
+    // the tree the tests run on, when the worktree holds exactly the commit (no file beside it, ignored
+    // or not: the merge's copy has none): the merge then need not run the same command again on it
+    const exact = (await git(tree, ['status', '--porcelain', '--untracked-files=all', '--ignored'])).out.trim() === '';
+    const treeId = exact ? (await git(tree, ['rev-parse', `${head}^{tree}`])).out.trim() : null;
+    const tested = [];
     for (const command of ownedTests(spec)) {
       note(rec, `runline: tests: ${command}\n`);
+      // the full suite runs as the merge runs it, from nothing; a folder's suite with the agent's environment
+      const env = command === spec.tests.full ? await suiteEnv(rec, spec) : agentEnv;
       // read by the shell, as the merger reads tests.full and the stage runner its commands
-      const run = await runProgram(rec, ['/bin/sh', '-c', command], { cwd: tree, env: agentEnv, deadline, keep: true });
+      const run = await runProgram(rec, ['/bin/sh', '-c', command], { cwd: tree, env, deadline, keep: true });
       if (run.error) note(rec, `runline: the tests did not start: ${run.error.message}\n`);
       facts.timedOut ||= run.timedOut;
       facts.testsRan &&= !run.error && run.code !== SHELL_NOT_FOUND;
       facts.testsGreen &&= run.code === 0;
       if (run.code !== 0) facts.testsOutput += run.output;
       if (run.error || run.timedOut || rec.requeue) return facts;
+      if (treeId && run.code === 0) tested.push({ command, tree: treeId, env: suiteEnvId(env) });
     }
+    if (tested.length) facts.tested = tested;
     if (!facts.testsGreen) return facts;
     // a rename as its two names: a protected file moved away is changed
     const changed = (await must(tree, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', spec.from, head], 'git diff')).split('\n').filter(Boolean);

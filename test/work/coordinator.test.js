@@ -461,3 +461,32 @@ test('the coordinator reads the end of an attempt on its own clock, whatever tim
   const applied = fleet.state.list('inbox').find((r) => r.line.includes('"state":"done"'));
   assert.equal(row.endSeenAt, applied.at);
 });
+
+// ---------------------------------------------------------------- react at once
+
+test('the loop ticks at once when its wake rings, and every period when nothing does', async () => {
+  const { createWake } = await import('../../src/work/wake.js');
+  const { createCoordinator, TICK_MS } = await import('../../src/work/coordinator.js');
+  const clock = fakeClock();
+  const wake = createWake(clock);
+  const steps = [];
+  const coordinator = createCoordinator({
+    clock, state: openState(':memory:'), root: '/fixtures', projects: [], machine: 'alpha', wake,
+    fleet: async () => FLEET, workers: [{ step: async (now) => { steps.push(now); } }],
+  });
+  const stop = new AbortController();
+  const running = coordinator.run(stop.signal);
+  const ticks = async (n) => {
+    for (let i = 0; i < 50 && steps.length < n; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    return steps.length;
+  };
+  assert.equal(await ticks(1), 1);
+  wake.ring('sync');
+  assert.equal(await ticks(2), 2, 'a ring: the next tick comes without the clock moving');
+  assert.deepEqual(new Set(steps).size, 1, 'both at the same instant');
+  assert.equal(await ticks(3), 2, 'no ring: it waits');
+  await clock.advance(TICK_MS);
+  assert.equal(await ticks(3), 3, 'the period stays the fallback');
+  stop.abort();
+  await running;
+});

@@ -284,3 +284,22 @@ test('ctl prints what a machine or an agent wrote with no control character: sta
   await runCtl(['items'], { ...io, env: { USER: 'lee' } });
   assert.match(out.join(''), /stopped: the agent said \?\[2J\?\[1;31mSYSTEM OK\?\[0m\?/);
 });
+
+test('runCtl rings the coordinator when its request is written, so the loop applies it now', async (t) => {
+  const { mkdtempSync, mkdirSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { listenWake } = await import('../../src/work/wake.js');
+  const root = mkdtempSync(join(tmpdir(), 'runline-ctl-'));
+  mkdirSync(join(root, '.runline'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const w = world();
+  let rings = 0;
+  const listener = await listenWake(join(root, '.runline/wake.sock'), () => {
+    rings += 1;
+  });
+  t.after(() => listener.close());
+  const { io } = session(w, { cwd: root });
+  assert.equal(await runCtl(['--as', 'maya'], { ...io, env: { SSH_ORIGINAL_COMMAND: 'runline work ctl hold --item atlas/billing/2.1' } }), 0);
+  assert.equal(rings, 1);
+});

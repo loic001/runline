@@ -83,6 +83,8 @@ export function buildQueue({ work, tasks, active = [] }) {
   const items = [];
   const persons = [];
   const refused = [];
+  const after = new Map(); // an open task -> the open tasks that wait on it, by the order of its line or a wait
+  const follows = (first, then) => after.set(first, [...(after.get(first) ?? []), then]);
   for (const { change, waits, open } of lines) {
     const owners = work.owners[change];
     const bare = owners ? [...new Set(open.filter((t) => ownerKey(owners, t.task) === null).map((t) => t.group))] : [];
@@ -96,6 +98,9 @@ export function buildQueue({ work, tasks, active = [] }) {
       const chain = owners ? ownerKey(owners, task.task) : '';
       const before = chains.get(chain);
       chains.set(chain, task);
+      const key = `${change} ${task.task}`;
+      if (before) follows(`${change} ${before.task}`, key);
+      for (const w of waits.filter((one) => one.task === task.task)) follows(`${w.after.change} ${w.after.task}`, key);
       const reason = personReason(task, work.people);
       if (reason) {
         persons.push({ change, task: task.task, title: task.title, reason });
@@ -109,14 +114,40 @@ export function buildQueue({ work, tasks, active = [] }) {
       items.push({
         id, project, change, task: task.task, group: task.group, title: task.title, folders,
         numbered: Object.keys(work.numbered).filter((name) => folders.some((f) => holds(sameFolder(f), sameFolder(work.numbered[name].folder)))),
-        rank: items.length,
+        rank: items.length, behind: 0,
         wait: before ? { kind: 'order', after: itemId(project, change, before.task) }
           : needs ? { kind: 'depends', after: itemId(project, needs.change, needs.task) }
             : other ? { kind: 'owner', busy: other.id, folder: foldersOverlap(folders, other.folders) } : null,
       });
     }
   }
-  return { project, items, persons, refused };
+  const behind = longestBehind(after);
+  const ranked = items
+    .map((item) => ({ ...item, behind: behind(`${item.change} ${item.task}`) }))
+    .sort((a, b) => b.behind - a.behind || a.rank - b.rank)
+    .map((item, rank) => ({ ...item, rank }));
+  return { project, items: ranked, persons, refused };
+}
+
+/**
+ * The length of the longest chain of open tasks behind each task: the critical chain first.
+ * `after` holds only open tasks of changes that are not refused, tasks for a person included; a
+ * cycle, which the work file reader refuses, counts nothing twice.
+ * @param {Map<string, string[]>} after
+ * @returns {(task: string) => number}
+ */
+function longestBehind(after) {
+  const known = new Map();
+  const of = (task, seen) => {
+    if (known.has(task)) return known.get(task);
+    if (seen.has(task)) return 0;
+    seen.add(task);
+    const length = Math.max(0, ...(after.get(task) ?? []).map((next) => 1 + of(next, seen)));
+    seen.delete(task);
+    known.set(task, length);
+    return length;
+  };
+  return (task) => of(task, new Set());
 }
 
 const numbers = (task) => task.split('.').map(Number);

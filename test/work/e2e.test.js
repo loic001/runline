@@ -276,7 +276,8 @@ test('a long merge suite holds no tick: attempts are placed and finished while i
   // the second merge is held: the first one opened billing 1.2, which must run meanwhile
   await w.until(() => w.state.list('merges', (m) => m.life.state === 'merged').length === 1);
   w.holdSuite(true);
-  for (let i = 0; !merging(w).length; i += 1) {
+  // the merge started in the step that applied the first may have run its suite before the hold: the held one is the one whose suite waits
+  for (let i = 0; !(w.suiteWaits() && merging(w).length); i += 1) {
     if (i > 60) throw new Error('no merge started');
     await roundWithin(w);
   }
@@ -298,7 +299,7 @@ test('the report counts a merge job\'s suite and review as the merge, and an ite
   t.after(w.cleanup);
   await w.until(() => w.state.list('merges', (m) => m.life.state === 'merged').length === 1);
   w.holdSuite(true);
-  await w.until(() => merging(w).length === 1);
+  await w.until(() => w.suiteWaits() && merging(w).length === 1);
   const [held] = merging(w);
   // the suite of this merge takes twelve rounds; other items finish meanwhile and wait behind it
   for (let i = 0; i < 12; i += 1) await roundWithin(w);

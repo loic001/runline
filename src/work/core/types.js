@@ -97,7 +97,8 @@ export const stageBranch = (stage) => `env/${stage}`;
  * @property {string} title
  * @property {string[]} folders    owned folders, `sameFolder` form; [] when none is owned
  * @property {string[]} numbered   names of the numbered resources inside its folders
- * @property {number} rank         0 first: run order, then task order
+ * @property {number} rank         0 first: the most open tasks behind it, then run order, then task order
+ * @property {number} behind       the length of the longest chain of open tasks that wait on it, across changes
  * @property {ItemWait | null} wait null: ready as far as the queue can tell
  */
 
@@ -207,6 +208,7 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {string | null} command   agents.command; null: the default agent
  * @property {number} timeLimitMs
  * @property {string[]} removeEnv
+ * @property {string[]} mergeEnv   the names of `guard.mergeEnv`: the full suite runs on the machine as the merge runs it
  * @property {string[]} blockHosts
  * @property {string[]} protect
  * @property {string | null} account   the label declared for the machine in fleet.yaml
@@ -215,9 +217,12 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  */
 
 /**
- * What a machine says of one attempt in a report. `head`: last pushed commit.
+ * What a machine says of one attempt in a report. `head`: last pushed commit. `tested`: each test
+ * command the runner itself ran green, after the agent ended, on the worktree when it held exactly the
+ * tree of `head` (no file beside it, ignored or not), with `env` the `suiteEnvId` of the environment
+ * it gave the command: the merge need not run the same command on the same tree in the same environment.
  * @typedef {{ id: AttemptId, state: 'running', startedAt: Ms, head: Sha | null }
- *   | { id: AttemptId, state: 'done', endedAt: Ms, head: Sha }
+ *   | { id: AttemptId, state: 'done', endedAt: Ms, head: Sha, tested?: { command: string, tree: Sha, env: string }[] }
  *   | { id: AttemptId, state: 'reviewed', endedAt: Ms, findings: string[] }
  *   | { id: AttemptId, state: 'failed', endedAt: Ms, reason: FailReason }
  *   | { id: AttemptId, state: 'requeued', endedAt: Ms, why: RequeueWhy }} AttemptReport
@@ -309,9 +314,11 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {ItemId} item
  * @property {AttemptId} attempt
  * @property {{ state: 'merging', startedAt: Ms }
- *   | { state: 'merged', at: Ms, commit: Sha, startedAt?: Ms }
+ *   | { state: 'merged', at: Ms, commit: Sha, startedAt?: Ms, suite?: { skipped: string, tree: Sha, by: AttemptId } }
  *   | { state: 'red', at: Ms, output: string, startedAt?: Ms }
  *   | { state: 'refused', at: Ms, rule: string, file: string | null }} life
+ *   `suite`: the full suite was not run on the merge, because the attempt `by` ran that command
+ *   green on the very tree the merge holds.
  */
 
 /** Who asked. Read from the forced command or the environment, never from the request. @typedef {{ kind: 'person', name: string } | { kind: 'session', name: string } | { kind: 'attempt', attempt: AttemptId }} Caller */

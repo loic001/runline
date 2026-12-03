@@ -7,9 +7,14 @@
 //   command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... beta
 // Whatever command the key's holder asks for, sshd runs this one; the asked command is never read.
 import { join, resolve } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { MAX_LINE, PROTOCOL, encode, parseReport, refusal } from './core/protocol.js';
+import { WAKE_FILE, ringAt } from './wake.js';
 
 const NAME = /^[a-z0-9](?:[a-z0-9]|-(?!-)){0,15}$/;
+/** How long sync waits, at most, for the loop to decide from a line that changed something. */
+export const HOLD_MS = 3_000;
+const LOOK_MS = 20;
 
 /**
  * The whole exchange, without I/O: the machine name comes from the forced command, never from
@@ -22,15 +27,43 @@ const NAME = /^[a-z0-9](?:[a-z0-9]|-(?!-)){0,15}$/;
  * @returns {string}
  */
 export function handleSync(state, machine, line, now) {
+  return receive(state, machine, line, now).answer;
+}
+
+/**
+ * handleSync, and what runSync needs to wait for the loop: the seq of the inbox row, and whether
+ * the line tells the loop something its state does not hold yet (an attempt that started, ended,
+ * or that it does not know), so the loop is rung and the answer waits for its decision.
+ * @returns {{ answer: string, seq: number | null, news: boolean }}
+ */
+export function receive(state, machine, line, now) {
   const got = parseReport(line, machine);
-  if (!got.ok) return refusal(got.why);
-  state.append('inbox', { machine, at: now, line });
+  if (!got.ok) return { answer: refusal(got.why), seq: null, news: false };
+  const news = got.report.attempts.some((said) => state.get('attempts', said.id)?.life.state !== said.state);
+  const seq = state.append('inbox', { machine, at: now, line });
+  return { answer: lastOrders(state, machine, now), seq, news };
+}
+
+function lastOrders(state, machine, now) {
   const stored = state.get('orders', machine);
   if (stored) return stored.line;
   // A coordinator that has not read this machine yet, after a lost state, may still adopt what it
   // runs: empty orders would stop it all. The report is kept; the attempts go on.
   if (state.get('meta', 'startedAt')) return refusal('the coordinator has not read this machine yet: its attempts go on');
   return encode({ v: PROTOCOL, kind: 'orders', machine, at: now, run: [], stop: [], ack: { attempts: [], usage: 0, logs: [] }, drain: null });
+}
+
+/**
+ * The orders once the loop has decided from inbox row `seq` (meta `decided`, written with the
+ * orders of a tick), or null after `holdMs`. Sync still decides nothing: it reads what the loop wrote.
+ */
+async function decidedAfter(state, machine, seq, holdMs, now) {
+  const end = Date.now() + holdMs;
+  while (Date.now() < end) {
+    if ((state.get('meta', 'decided')?.inbox ?? 0) >= seq) return lastOrders(state, machine, now);
+    await wait(LOOK_MS);
+  }
+  return null;
 }
 
 /** The first line of a stream, without its newline; at most `most` characters, else null. */
@@ -47,7 +80,7 @@ export async function firstLine(stream, most = MAX_LINE) {
 
 /** Reads one line on stdin, writes one on stdout. Gives the exit code: 0 orders, 1 refused, 2 misused. */
 export async function runSync(args, io) {
-  const { print, complain, cwd = process.cwd(), stdin = process.stdin, now = Date.now } = io;
+  const { print, complain, cwd = process.cwd(), stdin = process.stdin, now = Date.now, holdMs = HOLD_MS } = io;
   const at = args.indexOf('--machine');
   const machine = at >= 0 ? args[at + 1] : undefined;
   if (!machine || !NAME.test(machine)) {
@@ -65,7 +98,13 @@ export async function runSync(args, io) {
   const state = openState(join(root, STATE_FILE));
   let answer;
   try {
-    answer = handleSync(state, machine, line, now());
+    const got = receive(state, machine, line, now());
+    answer = got.answer;
+    // a line the loop waits for: ring it, and answer with what it decides from the line, so the
+    // machine starts the next run now rather than at its next sync
+    if (got.news && JSON.parse(answer).kind === 'orders' && (await ringAt(join(root, WAKE_FILE)))) {
+      answer = (await decidedAfter(state, machine, got.seq, holdMs, now())) ?? answer;
+    }
   } finally {
     state.close();
   }

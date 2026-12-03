@@ -37,6 +37,13 @@ test('an attempt report that breaks its shape refuses the report', () => {
   assert.match(parseOrders(encode(review), 'beta').why, /a review has no branch/);
 });
 
+test('orders carry the names the merge gives its suite, so a machine runs the full suite as the merge would', () => {
+  assert.deepEqual(parseOrders(encode(ORDERS), 'beta').orders.run[0].mergeEnv, []);
+  const without = structuredClone(ORDERS);
+  delete without.run[0].mergeEnv;
+  assert.match(parseOrders(encode(without), 'beta').why, /mergeEnv/);
+});
+
 test('both failures the coordinator writes, a refused merge and a wrong end, are known kinds with their shapes', () => {
   const one = (reason) => parseReport(encode({ ...REPORT, attempts: [{ id: 'atlas/billing/2.2/a1', state: 'failed', endedAt: 1, reason }] }), 'beta');
   assert.equal(one({ kind: 'refused-merge', output: 'not-ticked' }).ok, true);
@@ -54,4 +61,15 @@ test('what the parser gives is frozen, and says why a machine takes nothing now'
     report.attempts.push({});
   }, TypeError);
   assert.ok(Object.isFrozen(parseOrders(encode(ORDERS), 'beta').orders.run[0].tests));
+});
+
+test('a done attempt may say which tree its own run tested, with which command and in which environment; anything else in that list is refused', () => {
+  const done = (tested) => ({ id: 'atlas/billing/2.2/a1', state: 'done', endedAt: 1, head: 'a'.repeat(40), ...(tested !== undefined && { tested }) });
+  const read = (attempt) => parseReport(encode({ ...REPORT, attempts: [attempt] }), 'beta');
+  const tested = [{ command: 'npm test', tree: 'c'.repeat(40), env: 'e'.repeat(64) }];
+  assert.deepEqual(read(done(tested)).report.attempts[0].tested, tested);
+  assert.equal(read(done()).report.attempts[0].tested, undefined, 'a runner that tested nothing it can prove says nothing');
+  for (const wrong of [{}, [{ command: 'npm test' }], [{ command: '', tree: 'c'.repeat(40), env: 'e'.repeat(64) }], [{ command: 'npm test', tree: 'not a tree', env: 'e'.repeat(64) }], [{ command: 'npm test', tree: 'c'.repeat(40) }], [{ command: 'npm test', tree: 'c'.repeat(40), env: 'CI=1' }]]) {
+    assert.equal(read(done(wrong)).ok, false, JSON.stringify(wrong));
+  }
 });

@@ -95,3 +95,13 @@ test('every reason is found, not the first only', () => {
   const got = refusals(facts({ live: false, changed: ['.runline/x'], secrets: ['a.txt'], pushedTo: ['dev'] }));
   assert.deepEqual(got.map((r) => r.rule).sort(), ['expired-attempt', 'protected-branch', 'protected-file', 'secret']);
 });
+
+// ---------------------------------------------------------------- the critical chain first
+
+const finished = (task, rank, behind, endedAt) => ({ item: item(task, rank, { behind }), attempt: done(task, 1, { life: { state: 'done', endedAt, head: SHA('b') } }), touched: [] });
+
+test('the item with the longest chain behind it merges first, then the one finished first, then the rank', () => {
+  assert.equal(nextMerge(view({ ready: [finished('2.1', 0, 0, 1), finished('2.2', 1, 3, 9)] })).item, 'atlas/billing/2.2', 'more behind beats age and rank');
+  assert.equal(nextMerge(view({ ready: [finished('2.1', 0, 1, 9), finished('2.2', 1, 1, 5)] })).item, 'atlas/billing/2.2', 'equal behind: the older finish');
+  assert.equal(nextMerge(view({ ready: [finished('2.2', 1, 1, 5), finished('2.1', 0, 1, 5)] })).item, 'atlas/billing/2.1', 'equal age: the rank');
+});

@@ -21,12 +21,18 @@ function fakeShell() {
   const calls = [];
   const rules = [];
   const held = [];
+  let blocked = null; // resolves when a call waits on a hold
   const shell = (command, cwd, env) => {
     const commit = env.RUNLINE_COMMIT;
     const head = gitSync(cwd, 'rev-parse', 'HEAD');
     calls.push({ command, commit, head, env });
     const code = rules.some(([c, sha]) => c === command && (!sha || sha === commit)) ? 1 : 0;
-    if (held.some(([c]) => c === command)) return new Promise((resolve) => held.find(([c]) => c === command).push(() => resolve({ code, output: '' })));
+    if (held.some(([c]) => c === command)) {
+      return new Promise((resolve) => {
+        held.find(([c]) => c === command).push(() => resolve({ code, output: '' }));
+        blocked?.resolve();
+      });
+    }
     return Promise.resolve({ code, output: code ? `${command} failed\n` : `${command} ok\n` });
   };
   return {
@@ -39,6 +45,12 @@ function fakeShell() {
       resolve?.();
     },
     ran: () => calls.map((call) => `${call.command} ${call.commit.slice(0, 7)}`),
+    /** Resolves once a call waits on a hold: a job the test keeps pending. */
+    waiting: () => {
+      if (held.some((h) => h.length > 1)) return Promise.resolve();
+      blocked ??= Promise.withResolvers();
+      return blocked.promise.finally(() => { blocked = null; });
+    },
   };
 }
 
@@ -53,7 +65,7 @@ function setup({ stages = [dev, staging, production], state = openFakeState() } 
     state.put('merges', { project: 'atlas', item: `atlas/billing/1.${merged}`, attempt: `atlas/billing/1.${merged}/a1`, life: { state: 'merged', at: T0 + merged, commit } });
     return commit;
   };
-  const runner = (more = {}) => Object.assign(createStageRunner({ clock: null, state, project: 'atlas', folder: repo.folder, env: RELEASE_ENV, stages, shell: sh.shell, ...more }), { state });
+  const runner = (more = {}) => Object.assign(createStageRunner({ clock: null, state, project: 'atlas', folder: repo.folder, env: RELEASE_ENV, stages, shell: sh.shell, ...more }), { state, sh });
   const remoteHead = (stage) => {
     try {
       return gitSync(repo.remote, 'rev-parse', `env/${stage}`);
@@ -66,13 +78,16 @@ function setup({ stages = [dev, staging, production], state = openFakeState() } 
   return { repo, sh, state, merge, runner, remoteHead, runs, lifeOf, status: () => stageStatus({ stages, runs: runs() }) };
 }
 
-/** Steps until nothing changes: every job done and applied. A job a test holds is not waited for. */
+/**
+ * Steps until nothing changes: every job done and applied. A job a test holds is not waited for;
+ * any other is waited for to its end, however slow git is on a loaded machine.
+ */
 async function settle(runner, now = T0 + 1000) {
   let same = 0;
   let last = '';
-  for (let i = 0; i < 40 && same < 3; i += 1) {
+  for (let i = 0; i < 40 && same < 2; i += 1) {
     await runner.step(now);
-    await Promise.race([runner.idle(), new Promise((resolve) => setTimeout(resolve, 300))]);
+    await Promise.race([runner.idle(), runner.sh.waiting()]);
     const seen = JSON.stringify(runner.state.list('stageRuns'));
     same = seen === last ? same + 1 : 0;
     last = seen;
@@ -342,6 +357,31 @@ test('a remote that does not answer for a moment keeps the phase and tries again
   assert.equal(s.status()[0].waiting, undefined);
 });
 
+test('a loop woken at once by every ring still waits out the backoff before it tries the remote again', async () => {
+  const s = setup({ stages: [{ ...staging, from: 'merges' }] });
+  const down = new Set(['ls-remote']);
+  let reads = 0;
+  const git = async (cwd, args, options) => {
+    if (args[0] === 'ls-remote') reads += 1;
+    return flakyGit(down)(cwd, args, options);
+  };
+  const rings = [];
+  const runner = s.runner({ git, onEnd: (why) => rings.push(why) });
+  s.merge('first');
+  await settle(runner, T0 + 1000);
+  const first = reads;
+  assert.ok(first >= 1 && rings.length >= 1, 'the phase ran, could not move the branch, and rang the loop');
+  const [run] = s.runs();
+  assert.equal(run.retry.tries, 1);
+  // the rings bring step after step before the wait is over: none of them reads the remote
+  for (const now of [T0 + 1000, T0 + 1001, run.retry.next - 1]) await settle(runner, now);
+  assert.equal(reads, first, 'no try before the wait is over');
+  await settle(runner, run.retry.next);
+  assert.ok(reads > first, 'tried again once the wait is over');
+  assert.equal(s.runs()[0].retry.tries, 2);
+  assert.ok(s.runs()[0].retry.next - run.retry.next >= 2 * (run.retry.next - (T0 + 1000)) - 1, 'and the next wait doubles');
+});
+
 test('a git that fails while checking is not a failed check: the check runs once git answers', async () => {
   const s = setup({ stages: [dev] });
   const down = new Set();
@@ -416,4 +456,15 @@ test('a first deployment that fails has nothing to go back to: the stage is brok
   const shown = s.status()[0];
   assert.deepEqual([shown.state, shown.live], ['broken', null]);
   assert.equal(shown.why, 'nothing passed staging before: nothing to go back to, and env/staging is left where the failed run put it');
+});
+
+test('each phase job that ends rings its loop, so the step that applies it comes at once', async () => {
+  const s = setup({ stages: [dev] });
+  s.merge('first');
+  const ended = [];
+  const runner = s.runner({ onEnd: (why) => ended.push(why) });
+  await runner.step(T0 + 1000);
+  assert.deepEqual(ended, []);
+  await runner.idle();
+  assert.deepEqual(ended, ['stage']);
 });

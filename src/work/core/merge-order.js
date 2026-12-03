@@ -16,7 +16,8 @@ const IN_THE_WAY = new Set(['order', 'depends']);
 
 /**
  * The next merge of one project, or null: one at a time (none while a merge of the project is
- * `merging`), the lowest rank first among items whose nextRun says merge, an item waits while a
+ * `merging`), among items whose nextRun says merge the one with the longest chain of open tasks
+ * behind it first, then the one finished first, then the lowest rank; an item waits while a
  * folder it touched is owned by an item still running. Only the attempt of the live lease
  * merges: a `requeued` or superseded attempt never does.
  * @param {{ project: string, merges: Merge[], ready: { item: import('./types.js').Item, attempt: Attempt, touched: string[] }[], running: import('./types.js').Item[] }} view
@@ -32,7 +33,9 @@ export function nextMerge(view) {
     if (!seen || seen.attempt.n < entry.attempt.n) newest.set(entry.item.id, entry);
   }
   const running = new Set(view.running.map((item) => item.id));
-  const queued = [...newest.values()].toSorted((a, b) => a.item.rank - b.item.rank || a.item.id.localeCompare(b.item.id));
+  const queued = [...newest.values()].toSorted((a, b) => (b.item.behind ?? 0) - (a.item.behind ?? 0)
+    || (a.attempt.life.endedAt ?? 0) - (b.attempt.life.endedAt ?? 0)
+    || a.item.rank - b.item.rank || a.item.id.localeCompare(b.item.id));
   const first = queued.find(({ item, touched }) => {
     const wait = item.wait;
     if (wait && IN_THE_WAY.has(wait.kind)) return false;

@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createMerger, outside } from '../../src/work/merge.js';
+import { suiteEnvId } from '../../src/work/attempt.js';
+import { checkEnv } from '../../src/work/core/attempts.js';
 import { nextRun as realNextRun } from '../../src/work/core/attempts.js';
 import { applyRequests, submit } from '../../src/work/ctl.js';
 import { openFakeState } from './fakes/state.js';
@@ -158,7 +160,7 @@ test('two items merge one after the other, and the second is tested with the fir
   w.finish('2.1', { 'a.txt': 'a\n' });
   await w.step();
   assert.equal(row(w, '2.1').life.state, 'merged');
-  assert.equal(row(w, '2.2'), null);
+  assert.equal(row(w, '2.2').life.state, 'merging', 'the step that applied the first started the second');
   await w.step();
   assert.equal(row(w, '2.2').life.state, 'merged');
   assert.equal(w.remoteFile('a.txt'), 'a');
@@ -281,7 +283,8 @@ test('the merge review gets the same environment from nothing, and reads a copy 
   const [{ spec, cwd, env }] = w.reviews;
   assert.equal(env.DEPLOY_TOKEN, undefined);
   assert.equal(env.CI, undefined, 'a name the project does not list in guard.mergeEnv');
-  assert.deepEqual(Object.keys(env).toSorted(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'PATH', 'TMPDIR']);
+  assert.deepEqual(Object.keys(env).toSorted(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'PATH', 'RUNLINE_ATTEMPT', 'TMPDIR']);
+  assert.equal(env.RUNLINE_ATTEMPT, 'atlas/billing/2.1/a1', 'the merge runs the attempt\'s code as the attempt: a ctl it calls never acts');
   assert.ok(outside(cwd, w.root) && outside(env.HOME, w.root));
   assert.equal(spec.repo, cwd);
   assert.equal(gitSync(cwd, 'remote').trim(), '');
@@ -596,4 +599,121 @@ test('a merged or red row says when its job ended, not the later step that read 
   await w.merger.step(w.clock.now());
   assert.deepEqual([row(w, '2.2').life.state, row(w, '2.2').life.startedAt, row(w, '2.2').life.at], ['red', second, second + 90_000]);
   assert.equal(w.state.get('attempts', 'atlas/billing/2.2/a1').life.endedAt, second + 90_000);
+});
+
+test('the step that applies a finished merge starts the next one in the same step, and the first result is applied once', async () => {
+  const w = world();
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  w.finish('2.2', { 'b.txt': 'b\n' });
+  await w.merger.step(w.clock.now());
+  await w.merger.idle();
+  w.clock.advance(1_000);
+  await w.merger.step(w.clock.now());
+  const first = row(w, '2.1');
+  assert.equal(first.life.state, 'merged');
+  assert.equal(row(w, '2.2').life.state, 'merging', 'no step in between: the merger is never idle while an item is ready');
+  assert.equal(row(w, '2.2').life.startedAt, w.clock.now());
+  await w.merger.idle();
+  await w.merger.step(w.clock.now());
+  await w.merger.step(w.clock.now());
+  assert.deepEqual(row(w, '2.1'), first, 'applied once');
+  assert.equal(row(w, '2.2').life.state, 'merged');
+  assert.equal(w.suites.length, 2);
+  assert.equal(w.remoteFile('a.txt'), 'a');
+  assert.equal(w.remoteFile('b.txt'), 'b');
+});
+
+test('a merge job that ends rings its loop, so the step that applies it comes at once', async () => {
+  const w = world();
+  const ended = [];
+  const merger = createMerger({ clock: w.clock, state: w.state, project: 'atlas', folder: w.folder, review: async () => ({ findings: [] }), shell: async () => ({ code: 0, output: 'ok' }),
+    nextRun: ({ attempts }) => ({ kind: 'merge', attempt: attempts.at(-1).id }), specOf: ({ item, run }) => ({ id: `${item.id}/a${run.n}`, kind: run.run }),
+    read: async () => ({ work: WORK, items: [...w.items], project: {} }), onEnd: (why) => ended.push(why) });
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  await merger.step(w.clock.now());
+  await merger.idle();
+  assert.deepEqual(ended, ['merge']);
+});
+
+test('the full suite is not run twice on one tree: when the attempt\'s own run of that command passed on the merge\'s tree, the merge says so and skips it', async () => {
+  const w = world();
+  const said = [];
+  const env = { PATH: '/usr/bin:/bin', LANG: 'C' };
+  const id = (task) => suiteEnvId(checkEnv(env, { keep: [], remove: [], home: '', tmp: '', attempt: `atlas/billing/${task}/a1` }));
+  const merger = createMerger({ clock: w.clock, state: w.state, project: 'atlas', folder: w.folder, env, say: (line) => said.push(line),
+    review: async () => ({ findings: [] }), shell: async (command) => { w.suites.push({ command }); return { code: 0, output: 'ok' }; },
+    nextRun: ({ attempts }) => ({ kind: 'merge', attempt: attempts.at(-1).id }), specOf: ({ item, run }) => ({ id: `${item.id}/a${run.n}`, kind: run.run }),
+    read: async () => ({ work: WORK, items: [...w.items], project: {} }) });
+  const step = async () => {
+    await merger.step(w.clock.now());
+    await merger.idle();
+    await merger.step(w.clock.now());
+  };
+  const testedOn = (task, tested) => {
+    const id = `atlas/billing/${task}/a1`;
+    const row = w.state.get('attempts', id);
+    w.state.put('attempts', { ...row, life: { ...row.life, tested } });
+    return gitSync(w.repo.remote, 'rev-parse', `${row.life.head}^{tree}`);
+  };
+
+  const head = w.finish('2.1', { 'a.txt': 'a\n' });
+  const tree = gitSync(w.repo.remote, 'rev-parse', `${head}^{tree}`);
+  testedOn('2.1', [{ command: 'npm test', tree, env: id('2.1') }]);
+  await step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(w.suites.length, 0, 'the integration branch had not moved: the merge holds the very tree the attempt tested');
+  assert.deepEqual(row(w, '2.1').life.suite, { skipped: 'npm test', tree, by: 'atlas/billing/2.1/a1' });
+  assert.match(said.join('\n'), new RegExp(`atlas/billing/2\\.1: the full suite \\(npm test\\) is not run again: the attempt's own run passed on this tree ${tree.slice(0, 12)}`));
+
+  // 2.2 and 2.3 branch from one head: 2.2 merges first, so 2.3's merge holds another tree than the one it tested
+  const own = (task) => gitSync(w.repo.remote, 'rev-parse', `${w.finish(task, { [`${task}.txt`]: `${task}\n` })}^{tree}`);
+  const trees = { '2.2': own('2.2'), '2.3': own('2.3') };
+  testedOn('2.2', [{ command: 'npm run test:db', tree: trees['2.2'], env: id('2.2') }]);
+  testedOn('2.3', [{ command: 'npm test', tree: trees['2.3'], env: id('2.3') }]);
+  await step();
+  await step();
+  assert.equal(row(w, '2.2').life.state, 'merged');
+  assert.equal(row(w, '2.3').life.state, 'merged');
+  assert.equal(w.suites.length, 2, 'another command than the full suite, or another tree: it runs');
+  assert.equal(row(w, '2.2').life.suite, undefined);
+  assert.equal(row(w, '2.3').life.suite, undefined);
+});
+
+test('a suite is skipped only in the very environment the merge gives it, and the remote is read before and after all the same', async () => {
+  const w = world();
+  const env = { PATH: '/usr/bin:/bin', LANG: 'C', CI: '1' };
+  const work = { ...WORK, guard: { ...WORK.guard, mergeEnv: ['CI'] } };
+  const id = (over, task = '2.2') => suiteEnvId(checkEnv({ ...env, ...over }, { keep: ['CI'], remove: [], home: '', tmp: '', attempt: `atlas/billing/${task}/a1` }));
+  const reviewing = { during: null };
+  const merger = createMerger({ clock: w.clock, state: w.state, project: 'atlas', folder: w.folder, env,
+    review: async () => { await reviewing.during?.(); return { findings: [] }; }, shell: async (command) => { w.suites.push({ command }); return { code: 0, output: 'ok' }; },
+    nextRun: ({ attempts }) => ({ kind: 'merge', attempt: attempts.at(-1).id }), specOf: ({ item, run }) => ({ id: `${item.id}/a${run.n}`, kind: run.run }),
+    read: async () => ({ work, items: [...w.items], project: {} }) });
+  const step = async () => {
+    await merger.step(w.clock.now());
+    await merger.idle();
+    await merger.step(w.clock.now());
+  };
+  const testedAs = (task, files, envId) => {
+    const head = w.finish(task, files);
+    const row = w.state.get('attempts', `atlas/billing/${task}/a1`);
+    w.state.put('attempts', { ...row, life: { ...row.life, tested: [{ command: 'npm test', tree: gitSync(w.repo.remote, 'rev-parse', `${head}^{tree}`), env: envId }] } });
+  };
+  // the machine ran it with CI=2: not the merge's environment
+  testedAs('2.1', { 'a.txt': 'a\n' }, id({ CI: '2' }, '2.1'));
+  await step();
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(w.suites.length, 1, 'another environment: the suite runs');
+  // the same tree, command and environment: skipped, but a stage branch pushed while the review ran is still seen
+  w.repo.git('fetch', '-q', 'origin'); // 2.2 starts from the head 2.1 made, so its merge holds its own tree
+  testedAs('2.2', { 'b.txt': 'b\n' }, id({}));
+  reviewing.during = async () => {
+    reviewing.during = null;
+    w.repo.git('push', '-q', 'origin', `${w.remoteTip()}:refs/heads/env/production`);
+  };
+  await merger.step(w.clock.now());
+  await merger.idle();
+  await assert.rejects(merger.step(w.clock.now()), /ALARM atlas: the remote's env\/production moved/);
+  assert.equal(w.suites.length, 1, 'the suite was skipped');
+  assert.deepEqual([row(w, '2.2').life.state, row(w, '2.2').life.rule], ['refused', 'remote-moved']);
 });

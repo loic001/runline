@@ -20,6 +20,7 @@ import { nextMerge, refusals } from './core/merge-order.js';
 import { unionOfTicks } from './core/tick-merge.js';
 import { parseAttemptId } from './core/types.js';
 import { checkEnv, isTasksFile, tasksChanges } from './core/attempts.js';
+import { suiteEnvId } from './attempt.js';
 
 /** The subject of the merge commit of one attempt. The rebuild of a lost state reads it back. */
 export const mergeSubject = (item, attempt) => `Merge ${item} (${attempt})`;
@@ -43,6 +44,8 @@ export function parseMergeSubject(subject) {
  * @property {string} [checks]   where the suite and the review run, outside the coordinator's root; default: a folder of the system's temporary folder named by a hash of `folder`
  * @property {typeof import('./core/attempts.js').nextRun} [nextRun]   part C; default: the real one
  * @property {typeof import('./core/attempts.js').specOf} [specOf]     part C; default: the real one
+ * @property {(line: string) => void} [say]  what the merger did that a person reads in the coordinator's log
+ * @property {(why: string) => void} [onEnd]  told when a merge job ends, so the loop steps now rather than at its next period
  * @property {() => Promise<{ work: any, items: import('./core/types.js').Item[], project: any }>} [read]  the project at this tick: its work file value, its open items, its snapshot; default: readProject then buildQueue (part A)
  */
 
@@ -276,7 +279,7 @@ export function createMerger(deps) {
       // the end of the job is the end of the merge: the step that reads it comes up to a tick later
       (result) => { mine.result = { ...result, endedAt: deps.clock.now() }; },
       (error) => { mine.result = error instanceof Halted ? { kind: 'halted' } : { kind: 'lost', why: error.message }; },
-    );
+    ).then(() => deps.onEnd?.('merge'));
   }
 
   /**
@@ -340,9 +343,17 @@ export function createMerger(deps) {
     const before = await guardedHeads(integration);
     const tested = await checkout(commit, head);
     const tree = join(checks, 'tree');
-    const env = checkEnv(deps.env ?? process.env, { keep: work.guard?.mergeEnv ?? [], remove: work.guard?.removeEnv ?? [], home: join(checks, 'home'), tmp: join(checks, 'tmp') });
-    const suite = await shell(work.tests.full, tree, env, signal);
-    if (signal.aborted) throw new Halted();
+    const env = checkEnv(deps.env ?? process.env, { keep: work.guard?.mergeEnv ?? [], remove: work.guard?.removeEnv ?? [], home: join(checks, 'home'), tmp: join(checks, 'tmp'), attempt: attempt.id });
+    // the same command already passed on this very tree, in this very environment, in the runner's own run after the agent ended: it would say the same
+    const envId = suiteEnvId(env);
+    const proven = (attempt.life.tested ?? []).some((one) => one.tree === tested && one.command === work.tests.full && one.env === envId);
+    let suite = { code: 0, output: '' };
+    if (proven) {
+      deps.say?.(`${item.id}: the full suite (${work.tests.full}) is not run again: the attempt's own run passed on this tree ${tested.slice(0, 12)}, the tree of the merge`);
+    } else {
+      suite = await shell(work.tests.full, tree, env, signal);
+      if (signal.aborted) throw new Halted();
+    }
     let findings = [];
     if (suite.code === 0) {
       try {
@@ -377,7 +388,7 @@ export function createMerger(deps) {
       await clean(integration);
       return { kind: 'raced' };
     }
-    return { kind: 'merged', commit };
+    return { kind: 'merged', commit, ...(proven && { suite: { skipped: work.tests.full, tree: tested, by: attempt.id } }) };
   }
 
   /**
@@ -420,7 +431,7 @@ export function createMerger(deps) {
     const { result } = done;
     const attempt = state.get('attempts', done.attempt);
     if (result.kind === 'moved' && attempt) alarm(attempt, row, result.endedAt, result.heads);
-    else if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit } });
+    else if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit, ...(result.suite && { suite: result.suite }) } });
     else if (result.kind === 'red' && attempt) fail(attempt, row, result.endedAt, result.output);
     else if (result.kind === 'raced' || result.kind === 'red') state.remove('merges', done.attempt);
     // halted or lost: the row stays merging, and the next step finds it as after a crash
@@ -434,7 +445,7 @@ export function createMerger(deps) {
       apply(done);
       if (done.result.kind === 'moved') throw new Error(`ALARM ${project}: the remote's ${done.result.heads.join(', ')} moved while the merge of ${done.attempt} was checked; the project is paused`);
       if (done.result.kind === 'lost') throw new Error(`the merge of ${done.attempt} stopped, it runs again: ${done.result.why}`);
-      return; // the next merge starts at the next step, on the branch as the remote has it then
+      // the result is written: the next merge starts now, on the branch as the remote has it after this one
     }
     if (job) return; // one merge at a time: the one under way goes on
     if (state.get('meta', `paused:${project}`)?.by === 'merger') return; // an alarm stands: a person resumes the project

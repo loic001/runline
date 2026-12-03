@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { agentArgs, createRunner } from '../../src/work/attempt.js';
+import { agentArgs, createRunner, suiteEnvId } from '../../src/work/attempt.js';
+import { checkEnv } from '../../src/work/core/attempts.js';
 import { clock } from '../../src/work/clock.js';
 import { ORDERS } from './fakes/messages.js';
-import { fakeRepo, tasksMd } from './fakes/repo.js';
+import { fakeRepo, gitSync, tasksMd } from './fakes/repo.js';
 
 const AGENT = join(import.meta.dirname, 'fakes/agent.mjs');
 const temp = (name) => mkdtempSync(join(tmpdir(), `runline-${name}-`));
@@ -415,4 +416,56 @@ test('review findings and red test output are redacted before they enter the rep
   const got = await ended(red, spec.id);
   assert.equal(got.reason?.kind, 'tests-red');
   assert.ok(!got.reason.output.includes(secret), got.reason.output);
+});
+
+test('the runner tells when an attempt ends, so the machine reports it at once', async () => {
+  const folder = temp('machine');
+  const ends = [];
+  const runner = createRunner({ clock, folder, env: { PATH: process.env.PATH, FAKE_AGENT: JSON.stringify({ commit: true, tick: true }) }, onEnd: (why) => ends.push(why) });
+  const spec = specOn(fakeRepo());
+  runner.start(spec);
+  assert.deepEqual(ends, []);
+  await ended(runner, spec.id);
+  assert.deepEqual(ends, ['attempt']);
+});
+
+test('a done attempt says the tree its own tests ran on and the command, only when the worktree held exactly its commit', async () => {
+  const clean = runnerFor({ commit: true, tick: true });
+  const repo = fakeRepo();
+  const spec = specOn(repo);
+  clean.runner.start(spec);
+  const got = await ended(clean.runner, spec.id);
+  assert.equal(got.state, 'done');
+  const tree = gitSync(repo.remote, 'rev-parse', `${got.head}^{tree}`);
+  const env = suiteEnvId(checkEnv({ PATH: process.env.PATH }, { keep: [], remove: spec.removeEnv, home: '', tmp: '', attempt: spec.id }));
+  assert.deepEqual(got.tested, [{ command: 'true', tree, env }]);
+
+  const dirty = runnerFor({ commit: true, tick: true, leave: 'scratch.txt' });
+  const other = specOn(fakeRepo());
+  dirty.runner.start(other);
+  const left = await ended(dirty.runner, other.id);
+  assert.equal(left.state, 'done');
+  assert.equal(left.tested, undefined, 'a file left beside the commit: what ran is not the tree of the commit');
+});
+
+test('a file git ignores, left beside the commit, is not the tree of the commit either: nothing is said tested', async () => {
+  const { runner } = runnerFor({ commit: true, tick: true, leave: 'scratch.txt' });
+  const repo = fakeRepo({ files: { '.gitignore': 'scratch.txt\n' } });
+  const spec = specOn(repo);
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.equal(got.state, 'done');
+  assert.equal(got.tested, undefined, 'the merge\'s copy has no such file: the agent could have planted it to make the suite pass');
+});
+
+test('a machine runs the full suite as the merge runs it: from nothing but PATH, LANG and guard.mergeEnv, marked as the attempt', async () => {
+  const env = { DEPLOY_TOKEN: 'release-only-value', CI: '1' };
+  const { runner } = runnerFor({ commit: true, tick: true }, { env });
+  const full = 'test -z "$DEPLOY_TOKEN" && test "$CI" = 1 && test "$RUNLINE_ATTEMPT" = atlas/billing/2.2/a1 && test -z "$FAKE_AGENT" && test -z "$(ls -A "$HOME")"';
+  const spec = specOn(fakeRepo(), { tests: { full, folders: {} }, mergeEnv: ['CI'] });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.equal(got.state, 'done', JSON.stringify(got.reason));
+  assert.equal(got.tested[0].env, suiteEnvId(checkEnv({ PATH: process.env.PATH, CI: '1' }, { keep: ['CI'], remove: spec.removeEnv, home: '', tmp: '', attempt: spec.id })));
+  assert.notEqual(got.tested[0].env, suiteEnvId(checkEnv({ PATH: process.env.PATH, CI: '2' }, { keep: ['CI'], remove: spec.removeEnv, home: '', tmp: '', attempt: spec.id })), 'another value of a name the merge gives: another environment');
 });

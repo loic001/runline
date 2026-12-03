@@ -23,7 +23,7 @@ export const ORDERS = {
     id: 'atlas/billing/2.2/a1', kind: 'work', project: 'atlas', repo: 'git@git.example:atlas.git', change: 'billing', task: '2.2', title: 'Fill the table',
     branch: 'run/billing/2.2/a1', from: SHA('c'), folders: ['packages/db'], numbers: [{ resource: 'migrations', number: 15, name: '0015_*.sql' }],
     rules: 'Never deploy.', tests: { full: 'npm test', folders: { 'packages/db': 'npm test -w db' } }, command: null, timeLimitMs: 7_200_000,
-    removeEnv: ['PAYMENT_*'], blockHosts: ['api.payments.example'], protect: ['.runline/'], account: 'main',
+    removeEnv: ['PAYMENT_*'], mergeEnv: [], blockHosts: ['api.payments.example'], protect: ['.runline/'], account: 'main',
   }],
   stop: [{ attempt: 'atlas/search/1.4/a1', why: 'lost' }],
   ack: { attempts: ['atlas/billing/2.1/a2'], usage: 990, logs: [{ attempt: 'atlas/billing/2.2/a1', upTo: 8 }] },

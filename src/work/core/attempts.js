@@ -156,25 +156,27 @@ export function attemptEnv(env, removeEnv, attempt) {
  * the merge review), built from nothing: never the coordinator's environment minus a list.
  * PATH and LANG from `source`, HOME and TMPDIR the folders given, git told to read no system
  * or global configuration (so no credential helper) and to ask for nothing, then the names
- * `keep` lists (the project's `guard.mergeEnv`), then without every name `remove` takes.
+ * `keep` lists (the project's `guard.mergeEnv`), then without every name `remove` takes, and
+ * `RUNLINE_ATTEMPT` set to the attempt whose code it is, so a ctl it calls is an attempt and never acts.
+ * A machine builds the same for its own run of the full suite, so the merge can tell the two apart.
  * @param {Record<string, string | undefined>} source  the coordinator's environment
- * @param {{ keep: string[], remove: string[], home: string, tmp: string }} options
+ * @param {{ keep: string[], remove: string[], home: string, tmp: string, attempt: string }} options
  * @returns {Record<string, string>}
  */
-export function checkEnv(source, { keep, remove, home, tmp }) {
+export function checkEnv(source, { keep, remove, home, tmp, attempt }) {
   const env = {
     PATH: source.PATH ?? '/usr/bin:/bin', LANG: source.LANG ?? 'C.UTF-8', HOME: home, TMPDIR: tmp,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
   };
   for (const name of keep) if (typeof source[name] === 'string') env[name] = source[name];
   const gone = removed(remove);
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !gone(name)));
+  return { ...Object.fromEntries(Object.entries(env).filter(([name]) => !gone(name))), RUNLINE_ATTEMPT: attempt };
 }
 
 /**
  * The verdict of a work or fix attempt, from facts the runner read itself. 4.3.
- * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean }} facts
- * @returns {{ state: 'done', head: string } | { state: 'failed', reason: import('./types.js').FailReason }}
+ * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean, tested?: { command: string, tree: string, env: string }[] }} facts
+ * @returns {{ state: 'done', head: string, tested?: { command: string, tree: string, env: string }[] } | { state: 'failed', reason: import('./types.js').FailReason }}
  */
 export function verdict(facts) {
   const proofs = [
@@ -188,7 +190,8 @@ export function verdict(facts) {
     [facts.pushed && Boolean(facts.head), { kind: 'checks-red', output: 'the branch could not be pushed' }],
   ];
   const broken = proofs.find(([held]) => !held);
-  return broken ? { state: 'failed', reason: broken[1] } : { state: 'done', head: facts.head };
+  if (broken) return { state: 'failed', reason: broken[1] };
+  return facts.tested?.length ? { state: 'done', head: facts.head, tested: facts.tested } : { state: 'done', head: facts.head };
 }
 
 /**
@@ -318,7 +321,7 @@ export function specOf({ item, run, project, numbers, account }) {
     tests: { full: work.tests.full, folders: { ...work.tests.folders } },
     command: work.agents.command ?? null,
     timeLimitMs: work.agents.timeLimit.ms,
-    removeEnv: [...work.guard.removeEnv], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
+    removeEnv: [...work.guard.removeEnv], mergeEnv: [...work.guard.mergeEnv], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
     account,
     base: run.base ?? null, findings: [...(run.findings ?? [])],
   };

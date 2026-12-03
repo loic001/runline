@@ -150,7 +150,7 @@ A stage is derived from its runs by `stageStatus`: `open`, `busy`, `stopped` aft
 
 ## The loop
 
-The coordinator runs one tick every few seconds. Each step reads what is there and writes only the difference, so a tick that runs twice, or after a crash at any point, ends in the same state.
+The coordinator runs one tick every few seconds, and at once when its wake rings (`src/work/wake.js`): a merge job or a stage phase that ended, a sync line that moves an attempt, a ctl request. A ring only brings the next tick sooner; the tick reads every row itself. Each step reads what is there and writes only the difference, so a tick that runs twice, or after a crash at any point, ends in the same state.
 
 1. Read `fleet.yaml` and each project with `readProject` (A). A refused work file stops that project only.
 2. Apply the `inbox` rows after the last applied `seq` (B): machine rows, attempt moves, usage, log chunks (`storeLogs`, C). A usage sample that names another account than the one fleet.yaml gives its machine is dropped and said; the account it named still drains the machine (`wrongAccounts`). The last applied `seq` is in `meta`, written in the same transaction.
@@ -159,7 +159,7 @@ The coordinator runs one tick every few seconds. Each step reads what is there a
 5. Write the new attempts, the `orders` row of each machine, and an `events` row for each item whose derived state changed. The merger of each project (D) and the stage runner of each project (E) take one `step(now)`.
 6. Every 15 seconds, write `status.json` from `statusOf` to a temporary file, then rename it into place.
 
-Sync never decides. It appends the report to `inbox` and answers with the machine's last `orders` row. The loop is the only writer of decisions. Ctl appends to `requests`, waits until the loop sets the request's `life`, and prints the result.
+Sync never decides. It appends the report to `inbox` and answers with the machine's last `orders` row; when the line moves an attempt, it rings the loop first and waits, three seconds at most, for the `decided` mark the loop writes with the orders of that line. The loop is the only writer of decisions. Ctl appends to `requests`, waits until the loop sets the request's `life`, and prints the result.
 
 ## The sync protocol
 

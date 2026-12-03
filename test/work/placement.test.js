@@ -6,6 +6,7 @@ import { fleetLimits, headroom, leaseOf, place, whyNotStarted } from '../../src/
 import { nextMachine, readMetrics } from '../../src/core/machines.js';
 import { LEASE_MS } from '../../src/work/core/types.js';
 import { ORDERS } from './fakes/messages.js';
+import { buildQueue } from '../../src/work/core/queue.js';
 
 const GB = 1e9;
 const NOW = 50_000_000;
@@ -200,4 +201,43 @@ test('with limits as fleet.yaml writes them, the cause of each run not started a
   const waiting = notStarted(v);
   assert.deepEqual(waiting, { 'atlas/billing/1.4': 'slots' });
   for (const [task] of started) assert.equal(waiting[`atlas/billing/${task}`], undefined);
+});
+
+// ---------------------------------------------------------------- the critical chain first
+
+const behindRun = (task, folders, behind) => ({ ...run(task, folders), behind });
+
+test('the run with the longest chain behind it starts first, whatever the order it is given in; a tie keeps that order', () => {
+  const one = view({ machines: [machine('alpha', { slots: 1 })], runs: [behindRun('1.1', [], 0), behindRun('1.2', [], 2), behindRun('1.3', [], 2)] });
+  assert.deepEqual(starts(place(one)), [['1.2', 'alpha']]);
+  assert.deepEqual(notStarted(one), { 'atlas/billing/1.1': 'slots', 'atlas/billing/1.3': 'slots' });
+  const two = view({ machines: [machine('alpha', { slots: 2 })], runs: [behindRun('1.1', [], 0), behindRun('1.3', [], 2), behindRun('1.2', [], 2)] });
+  assert.deepEqual(starts(place(two)), [['1.3', 'alpha'], ['1.2', 'alpha']]);
+});
+
+test('two runs that want one folder: the one with more behind it takes it, and whyNotStarted names the folder for the other', () => {
+  for (const runs of [
+    [behindRun('3.2', ['packages/api/src/routes/meta'], 0), behindRun('1.2', ['packages/api'], 2)],
+    [behindRun('1.2', ['packages/api'], 2), behindRun('3.2', ['packages/api/src/routes/meta'], 0)],
+  ]) {
+    const v = view({ machines: [machine('alpha', { slots: 4 })], runs });
+    assert.deepEqual(starts(place(v)), [['1.2', 'alpha']]);
+    assert.deepEqual(notStarted(v), { 'atlas/billing/3.2': 'owner' });
+  }
+});
+
+test('on a snapshot of a plan, the queue and placement agree: the chain takes the shared folder, and the cause of the other is the folder', () => {
+  const tasksMd = (groups) => groups.map(([heading, ...lines]) => `## ${heading}\n\n${lines.map(([t, done]) => `- [${done ? 'x' : ' '}] ${t}`).join('\n')}\n`).join('\n');
+  const work = {
+    version: 1, project: 'atlas', integration: 'integ/main', people: [], numbered: {}, tests: { full: 'npm test', folders: {} },
+    run: [{ change: 'billing', waits: [] }], owners: { billing: { 1: ['packages/api'], 3: ['packages/api/src/routes/meta'] } },
+  };
+  const queue = buildQueue({ work, tasks: { billing: tasksMd([['1. Api', ['1.1 Done', true], ['1.2 Quotes', false], ['1.3 Bookings', false]], ['3. Meta', ['3.1 Version', true], ['3.2 Stats', false]]]) }, active: [] });
+  const runs = queue.items.filter((i) => !i.wait).map((i) => behindRun(i.task, i.folders, i.behind));
+  assert.deepEqual(runs.map((r) => [r.spec.task, r.behind]), [['1.2', 1], ['3.2', 0]]);
+  for (const given of [runs, runs.toReversed()]) {
+    const v = view({ machines: [machine('alpha', { slots: 2 }), machine('beta', { slots: 2 })], runs: given });
+    assert.deepEqual(starts(place(v)).map(([task]) => task), ['1.2']);
+    assert.deepEqual(notStarted(v), { 'atlas/billing/3.2': 'owner' });
+  }
 });

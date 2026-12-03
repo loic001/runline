@@ -32,7 +32,7 @@ export function fakeSpecOf({ item, run, project, numbers, account }) {
     id, kind: run.run, project: item.project, repo: project.remote, change: item.change, task: item.task, title: item.title,
     branch: run.run === 'review' ? null : attemptBranch(id), from: run.from, folders: item.folders, numbers,
     rules: project.rules, tests: { full: 'npm test', folders: {} }, command: null, timeLimitMs: 7_200_000,
-    removeEnv: [], blockHosts: [], protect: ['.runline/'], account,
+    removeEnv: [], mergeEnv: [], blockHosts: [], protect: ['.runline/'], account,
   };
 }
 
@@ -55,7 +55,7 @@ export function snapshotOf({ tasks = ATLAS_TASKS, head = SHA('1'), remote = '/fi
   return {
     folder, remote, integrationHead: head, problems: [], numberedFiles: {}, rules: 'Never deploy.',
     tasks: { billing: tasks },
-    work: { version: 1, project: 'atlas', integration: 'integ/main', run: [{ change: 'billing' }], people: [], numbered: {}, agents: { attempts: 3 }, guard: { removeEnv: [], blockHosts: [], protect: ['.runline/'], forbid: [] } },
+    work: { version: 1, project: 'atlas', integration: 'integ/main', run: [{ change: 'billing' }], people: [], numbered: {}, agents: { attempts: 3 }, guard: { removeEnv: [], mergeEnv: [], blockHosts: [], protect: ['.runline/'], forbid: [] } },
   };
 }
 
