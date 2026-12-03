@@ -11,7 +11,9 @@
  * @returns {number}
  */
 export function highestPresent(files, pattern) {
-  throw new Error('not built: 2.5');
+  const { width, before, after } = split(pattern);
+  const fit = new RegExp(`^${before}([0-9]{${width}})${after}$`);
+  return Math.max(0, ...files.map((file) => Number(fit.exec(file.split('/').at(-1))?.[1] ?? 0)));
 }
 
 /**
@@ -20,8 +22,20 @@ export function highestPresent(files, pattern) {
  * @param {{ project: string, resource: string, present: number, items: import('./types.js').ItemId[], reservations: Reservation[], now: number }} input
  * @returns {Reservation[]}
  */
-export function reserve(input) {
-  throw new Error('not built: 2.5');
+export function reserve({ project, resource, present, items, reservations, now }) {
+  const ours = reservations.filter((r) => r.project === project && r.resource === resource);
+  const has = new Set(ours.filter((r) => r.state !== 'released').map((r) => r.item));
+  // A released number is given again only when nothing higher is held or merged: the next
+  // number is above the branch and above every number still in use.
+  let last = Math.max(present, ...ours.filter((r) => r.state !== 'released').map((r) => r.number));
+  const added = [];
+  for (const item of items) {
+    if (has.has(item)) continue;
+    has.add(item);
+    last += 1;
+    added.push({ project, resource, number: last, item, state: 'held', at: now });
+  }
+  return added;
 }
 
 /**
@@ -31,5 +45,14 @@ export function reserve(input) {
  * @returns {string}
  */
 export function numberedName(pattern, number) {
-  throw new Error('not built: 2.5');
+  const { width, before, after } = split(pattern, false);
+  return `${before}${String(number).padStart(width, '0')}${after}`;
+}
+
+/** A pattern as the text before its run of Ns, the width of the run, and the text after. `asRegExp`: the text as a source of a regular expression, `*` as any text. */
+function split(pattern, asRegExp = true) {
+  const at = pattern.search(/N+/);
+  const width = pattern.match(/N+/)[0].length;
+  const part = (text) => (asRegExp ? text.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') : text);
+  return { width, before: part(pattern.slice(0, at)), after: part(pattern.slice(at + width)) };
 }

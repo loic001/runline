@@ -22,7 +22,7 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 - [x] 2.2 Leave out tasks that wait for a person (heading "(a person)", a person of `people` who acts, a project block), reusing the estimate's reader where it fits, test first, and verify each case is listed apart with its reason and comes back once answered
 - [x] 2.3 Order items (task before, independent groups, cross-change deps), test first, and verify 2.3 waits for 2.2, two independent groups run together, and B 4.2 waits for A 2.4
 - [x] 2.4 Apply folder ownership, test first, and verify two items owning `packages/db` never run together and a change with an unowned group is refused with the group named
-- [ ] 2.5 Reserve numbered resources, test first, and verify two items get 0015 and 0016 over a branch holding 0014 and a released 0015 is not reused while 0016 is reserved
+- [x] 2.5 Reserve numbered resources, test first, and verify two items get 0015 and 0016 over a branch holding 0014 and a released 0015 is not reused while 0016 is reserved
 
 ## 3. Coordinator, machines and placement
 
