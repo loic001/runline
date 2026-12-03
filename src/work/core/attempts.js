@@ -171,6 +171,7 @@ export function nextRun({ attempts, control, allowed }) {
     if (a.kind === 'review') {
       if (want.run !== 'review' || a.from !== want.from) continue;
       if (life.state === 'failed') fail(a, life.reason);
+      if (life.state === 'done') fail(a, { kind: 'wrong-end', of: 'review' }); // a review ends reviewed: its machine said otherwise
       if (life.state !== 'reviewed') continue;
       if (!life.findings.length) want = { merge: want.of };
       else if (want.round === 1) want = { run: 'fix', from: want.from, base: want.base, findings: [...life.findings] };
@@ -180,8 +181,9 @@ export function nextRun({ attempts, control, allowed }) {
       }
     } else if (life.state === 'done') {
       want = { run: 'review', from: life.head, base: a.kind === 'work' ? want.base ?? a.from : want.base, round: a.kind === 'fix' ? 2 : 1, of: a.id };
-    } else if (life.state === 'failed') {
-      fail(a, life.reason);
+    } else if (life.state === 'failed' || life.state === 'reviewed') {
+      // a work or fix never ends reviewed: its machine said what cannot be, which counts as a failure
+      fail(a, life.state === 'failed' ? life.reason : { kind: 'wrong-end', of: a.kind });
       want = { run: 'work', from: null, base: null };
     } else if (life.state === 'requeued' && a.kind === 'work') {
       // A lost work resumes from the last commit its machine reported pushed.
@@ -207,6 +209,7 @@ export function failWords(reason) {
     case 'checks-red': return `the checks were red: ${reason.output}`;
     case 'findings-after-fix': return `findings after the fix: ${reason.findings.join('; ')}`;
     case 'red-merge': return 'red after the merge';
+    case 'wrong-end': return `its machine reported an end that does not fit a ${reason.of} attempt`;
     default: return 'unknown';
   }
 }

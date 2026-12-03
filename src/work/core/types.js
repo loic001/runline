@@ -130,9 +130,10 @@ export const ATTEMPT_KINDS = Object.freeze(['work', 'review', 'fix']);
  *   | { kind: 'tests-red', output: string }
  *   | { kind: 'checks-red', output: string }
  *   | { kind: 'findings-after-fix', findings: string[] }
- *   | { kind: 'red-merge', output: string }} FailReason
+ *   | { kind: 'red-merge', output: string }
+ *   | { kind: 'wrong-end', of: AttemptKind }} FailReason
  */
-export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'findings-after-fix', 'red-merge']);
+export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'findings-after-fix', 'red-merge', 'wrong-end']);
 
 /** Why an attempt ended without counting a failure. @typedef {'drain' | 'usage' | 'lost' | 'person'} RequeueWhy */
 export const REQUEUE_WHYS = Object.freeze(['drain', 'usage', 'lost', 'person']);

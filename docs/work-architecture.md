@@ -73,7 +73,7 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 3. A first `review` with findings: one `fix` attempt from the reviewed head, then a second `review`.
 4. A second review with findings: a failure, `findings-after-fix`.
 5. A clean review: `merge`.
-6. As many failures as `agents.attempts` since the last retry: `stopped`. A requeue counts no failure.
+6. As many failures as `agents.attempts` since the last retry: `stopped`. A requeue counts no failure. An end that does not fit the kind (a `work` or `fix` reported `reviewed`, a `review` reported `done`) counts one, `wrong-end`.
 
 ### The life of an attempt
 
