@@ -232,6 +232,26 @@ test('a second coordinator exits naming the holder of the lock, and changes noth
   rmSync(root, { recursive: true });
 });
 
+test('the coordinator is told its machine with --machine, as a machine is, when the host name is not the fleet\'s name', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'runline-named-'));
+  mkdirSync(join(root, '.runline'));
+  writeFileSync(join(root, '.runline/fleet.yaml'), 'version: 1\ncoordinator: alpha\naccounts:\n  main: subscription\nmachines:\n  alpha:\n    local: true\n    account: main\n    slots: 2\n');
+  // the lock is held, so a coordinator that knows it is alpha stops there, having started nothing
+  const held = takeLock(join(root, LOCK_FILE), { machine: 'alpha', pid: process.ppid, now: Date.UTC(2026, 0, 5, 9) });
+  const run = async (args) => {
+    const said = [];
+    return { code: await runCoordinator(['--root', root, ...args], { print: (t) => said.push(t), complain: (t) => said.push(t), cwd: root, hostname: 'workstation.local' }), said: said.join('') };
+  };
+  const unnamed = await run([]);
+  assert.match(unnamed.said, /the coordinator of this fleet is alpha, and this machine is workstation\. Run it there, or name it with --machine alpha/);
+  const named = await run(['--machine', 'alpha']);
+  assert.match(named.said, /another coordinator holds the lock: alpha/);
+  const other = await run(['--machine', 'beta']);
+  assert.match(other.said, /the coordinator of this fleet is alpha, and this machine is beta/);
+  held.release();
+  rmSync(root, { recursive: true });
+});
+
 /** A state whose k-th write, once armed, throws as a crash would stop the process there. */
 function crashAt(k) {
   const real = openState(':memory:');

@@ -487,7 +487,7 @@ function option(args, name) {
   return values;
 }
 
-/** `runline work coordinator [--root <folder>] [--project <folder>]...`. Gives the exit code. */
+/** `runline work coordinator [--root <folder>] [--project <folder>]... [--machine <name>]`. Gives the exit code. */
 export async function runCoordinator(args, io) {
   const { print, complain, cwd = process.cwd(), hostname = osHostname() } = io;
   const root = resolve(cwd, option(args, '--root').at(-1) ?? '.');
@@ -500,13 +500,14 @@ export async function runCoordinator(args, io) {
     await complain(`${error.message}\n`);
     return 1;
   }
-  const me = nameOf(hostname);
+  // the fleet names its machines freely: --machine says which one this is, as for runline work machine
+  const me = option(args, '--machine').at(-1) ?? nameOf(hostname);
   if (!fleet.coordinator) {
     await complain(`${join(root, FLEET_FILE)} names no coordinator: no work is placed until one machine is named.\n`);
     return 1;
   }
   if (fleet.coordinator !== me) {
-    await complain(`the coordinator of this fleet is ${fleet.coordinator}, and this machine is ${me}. Run it there.\n`);
+    await complain(`the coordinator of this fleet is ${fleet.coordinator}, and this machine is ${me}. Run it there, or name it with --machine ${fleet.coordinator}.\n`);
     return 1;
   }
   const { takeLock, Held } = await import('./lock.js');
