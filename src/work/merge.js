@@ -35,7 +35,7 @@ export function parseMergeSubject(subject) {
  * @property {string} project
  * @property {string} folder     the coordinator's clone of the project
  * @property {typeof import('./git.js').git} [git]
- * @property {(spec: import('./core/types.js').AttemptSpec, cwd: string) => Promise<{ findings: string[] }>} review  runs a review agent here (part C's runner, used locally)
+ * @property {(spec: import('./core/types.js').AttemptSpec, cwd: string, signal: AbortSignal) => Promise<{ findings: string[] }>} review  runs a review agent here (part C's runner, used locally); the signal says the merge was given up
  * @property {(command: string, cwd: string, env: Record<string, string> | undefined, signal: AbortSignal) => Promise<{ code: number, output: string }>} [shell]  runs the full suite; default: `sh -c`
  * @property {Record<string, string>} [env]  the suite's environment; default: this process's
  * @property {typeof import('./core/attempts.js').nextRun} [nextRun]   part C; default: the real one
@@ -289,7 +289,7 @@ export function createMerger(deps) {
     try {
       const specOf = deps.specOf ?? (await import('./core/attempts.js')).specOf;
       const spec = specOf({ item, run: { run: 'review', n: attempt.n, from: head }, project: context.project, numbers: [], account: null });
-      ({ findings } = await deps.review({ ...spec, id: mergeReviewId(attempt.id) }, folder));
+      ({ findings } = await deps.review({ ...spec, id: mergeReviewId(attempt.id) }, folder, signal));
     } catch (error) {
       findings = [`the merge review could not run: ${error.message}`];
     }

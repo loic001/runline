@@ -504,18 +504,26 @@ export function statusWriter(root) {
 /**
  * The review agent D's merger asks for: C's runner on the coordinator, one review at a time,
  * waited for. Its verdict is kept, never forgotten: the runner starts an id once, and a merge
- * undone by a push race asks the same review again. `wait` is how it waits between two looks.
+ * undone by a push race asks the same review again. A review the runner reports lost (the
+ * coordinator died while it ran) is no verdict: it is asked again under the next id, `<id>.2`,
+ * `<id>.3`, so a restart walks the same ids to the first one that ended. `wait` is how it waits
+ * between two looks; a `signal` aborted (the merge job is given up) ends the wait at once.
  */
 export function reviewer(runner, wait) {
-  return async (spec) => {
-    runner.start(spec);
-    for (;;) {
-      const got = runner.report().find((r) => r.id === spec.id);
-      if (got && got.state !== 'running') {
-        if (got.state === 'reviewed') return { findings: got.findings };
-        return { findings: [`the review did not end: ${got.state}${got.reason ? `, ${got.reason.kind}` : ''}${got.why ? `, ${got.why}` : ''}`] };
+  return async (spec, cwd, signal) => {
+    for (let k = 1; ; k += 1) {
+      const id = k === 1 ? spec.id : `${spec.id}.${k}`;
+      runner.start({ ...spec, id });
+      let got;
+      for (;;) {
+        if (signal?.aborted) throw new Error('the merge was given up during its review');
+        got = runner.report().find((r) => r.id === id);
+        if (got && got.state !== 'running') break;
+        await wait();
       }
-      await wait();
+      if (got.state === 'reviewed') return { findings: got.findings };
+      if (got.state === 'requeued' && got.why === 'lost') continue;
+      return { findings: [`the review did not end: ${got.state}${got.reason ? `, ${got.reason.kind}` : ''}${got.why ? `, ${got.why}` : ''}`] };
     }
   };
 }

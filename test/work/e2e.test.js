@@ -334,6 +334,28 @@ test('the coordinator dies in the middle of a merge job: the next one runs that 
   assert.equal(w.state.get('merges', held.attempt).life.state, 'merged');
 });
 
+test('the coordinator dies while the merge review runs: the review is asked again under a new id, nothing fails, and the merge lands once', async (t) => {
+  // review 1 of billing 1.1 is the machine's; review 2 is the merge review, on the coordinator
+  const w = world({ small: true, plan: { 'billing/1.1 review 2': { hang: true } } });
+  t.after(w.cleanup);
+  const hangFile = join(w.dirs.agent, 'atlas_billing_1.1_m1.hang');
+  w.watchMerges(false);
+  for (let i = 0; !existsSync(hangFile); i += 1) {
+    if (i > 60) throw new Error('the merge review never started');
+    await roundWithin(w);
+  }
+  const [held] = merging(w);
+  const tip = w.integrationHead();
+  await w.restart({ crash: true });
+  w.watchMerges(true);
+  assert.equal(w.integrationHead(), tip, 'the dead job pushed nothing');
+  await finish(w);
+  assert.equal(w.state.get('merges', held.attempt).life.state, 'merged');
+  assert.equal(w.state.get('attempts', held.attempt).life.state, 'done', 'the lost review counted no failure');
+  const reviews = readFileSync(join(w.dirs.agent, 'runs'), 'utf8').split('\n').filter((line) => line.startsWith('atlas/billing/1.1/m'));
+  assert.deepEqual(reviews, ['atlas/billing/1.1/m1 review', 'atlas/billing/1.1/m1.2 review']);
+});
+
 test('a retry the project forbids in its work.yaml is refused and logged; one it allows goes through (5.4)', async (t) => {
   // billing 1.1 fails three times and stops; guard.forbid refuses a retry of the invoices task (1.2) only
   const plan = Object.fromEntries([1, 2, 3].map((n) => [`billing/1.1 work ${n}`, { tick: false }]));
