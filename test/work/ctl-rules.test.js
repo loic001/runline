@@ -151,7 +151,7 @@ test('an item the coordinator stopped after its failures is said stopped, with w
   assert.match(decide(request('status'), v).result, /1 stopped/);
 });
 
-test('status names the commit each stage awaits an approval for, in full, and who may give it', () => {
+test('status names the commit each stage offers for approval, in full, and who may give it', () => {
   const stages = [{ name: 'staging', from: 'merges', deploy: { kind: 'command', command: 'sh d.sh' }, check: 'sh c.sh', soakMs: 0, approve: [], rollback: null },
     { name: 'production', from: 'staging', deploy: { kind: 'command', command: 'sh d.sh' }, check: 'sh c.sh', soakMs: 0, approve: ['maya'], rollback: null }];
   const run = (name, seq, commit, life) => ({ id: `atlas/${name}/${seq}`, project: 'atlas', stage: name, commit, seq, life });
@@ -159,10 +159,13 @@ test('status names the commit each stage awaits an approval for, in full, and wh
     projects: [{ project: 'atlas', people: ['maya'], stages, forbids: [] }],
     stageRuns: [run('staging', 1, SHA('2'), { state: 'passed', at: 20 }), run('staging', 2, SHA('3'), { state: 'passed', at: 30 }), run('production', 1, SHA('2'), { state: 'awaiting-approval' })],
   });
-  assert.match(decide(request('status'), v).result, new RegExp(`^awaiting approval: atlas production ${SHA('2')}, by maya$`, 'm'));
-  const later = decide(request('approve', { project: 'atlas', stage: 'production', commit: SHA('3') }), v);
-  assert.equal(later.ok, true, 'a verdict may come before its run');
-  assert.match(later.result, new RegExp(`production awaits ${SHA('2').slice(0, 12)} first`));
+  // staging passed 3 after 2: production offers the newest, whatever commit its run was opened on
+  assert.match(decide(request('status'), v).result, new RegExp(`^awaiting approval: atlas production ${SHA('3')}, by maya$`, 'm'));
+  const newest = decide(request('approve', { project: 'atlas', stage: 'production', commit: SHA('3') }), v);
+  assert.deepEqual([newest.ok, newest.result], [true, `maya approved ${SHA('3').slice(0, 12)} for production`]);
+  const older = decide(request('approve', { project: 'atlas', stage: 'production', commit: SHA('2') }), v);
+  assert.equal(older.ok, true, 'an older commit staging passed, newer than what is live, may still be approved');
+  assert.match(older.result, new RegExp(`; ${SHA('3').slice(0, 12)} is offered after it$`));
 });
 
 test('decide does not change its view and gives the same verdict twice', () => {

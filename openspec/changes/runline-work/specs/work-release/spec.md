@@ -57,8 +57,12 @@ The system SHALL, when a deployment or its check fails, bring the stage back to 
 The system SHALL deploy a stage that names approvers only after one of them approved that exact commit, and MUST refuse an approval from an agent, from a person not named, or for another commit.
 
 #### Scenario: Approval of an older commit
-- **WHEN** a person approves commit A and staging has since passed B
-- **THEN** A is deployed, and B waits for its own approval
+- **WHEN** production waits for approval, staging has passed A and then B, and neither is live in production
+- **THEN** production offers B, the newest commit staging passed, and not each passed commit in turn
+- **WHEN** a person approves A, older than the offer and newer than what is live
+- **THEN** A is deployed, and B is offered after it
+- **WHEN** a person approves a commit that is neither offered nor such an older one
+- **THEN** the approval is refused, saying which commit is offered
 
 #### Scenario: Agent approves
 - **WHEN** a request to approve comes from an attempt's machine key or environment

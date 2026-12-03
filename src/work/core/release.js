@@ -56,11 +56,31 @@ function verdictOn(approvals, project, stage, commit) {
 }
 
 /**
+ * What a stage that waits for approval offers, and what else a person may approve there: the
+ * commits the stage before passed (the merges, for a first stage), in the order they passed,
+ * newer than the one live in this stage, and never run here but by the run that awaits. The
+ * offer is the newest of them.
+ * @returns {{ offered: string | null, may: string[] }}
+ */
+export function offerOf({ runs, stage, merged = [] }) {
+  const own = historyOf(runs, stage.name);
+  const passes = stage.from === 'merges'
+    ? merged.toSorted((a, b) => a.at - b.at).map((one) => one.commit)
+    : runs.filter((run) => run.stage === stage.from && run.life.state === 'passed').toSorted((a, b) => a.seq - b.seq).map((run) => run.commit);
+  const order = [...new Set(passes)];
+  const liveAt = own.live ? order.indexOf(own.live) : -1;
+  const awaiting = own.busy?.life.state === 'awaiting-approval' ? own.busy.commit : null;
+  const may = order.filter((commit, i) => i > liveAt && (!own.ran.has(commit) || commit === awaiting));
+  return { offered: may.at(-1) ?? null, may };
+}
+
+/**
  * What to do next, at most one run per stage. The first stage takes the newest merged commit
  * when it is not busy; a later stage takes only the last commit the stage before passed, and
  * nothing while that stage is stopped or broken; a stage never takes a commit it already ran
  * (after a failure, only a newer commit, the fix, goes through). A run waiting for approval moves
- * on the last verdict on its exact commit; a soaking run is checked again every minute and when
+ * on the last verdict on the commit it offers, the newest the stage before passed, or on the
+ * approval of an older passed commit newer than what is live, which is then deployed; a soaking run is checked again every minute and when
  * its time is over; a failed run goes back to what was live before it. A broken stage takes
  * nothing until a person approves a commit there after it broke.
  * @param {{ project: string, stages: Stage[], runs: StageRun[], approvals: import('./types.js').Approval[], merged: { commit: string, at: number }[], now: number }} view
@@ -75,8 +95,15 @@ export function releaseActions({ project, stages, runs, approvals, merged, now }
     if (busy) {
       const { life } = busy;
       if (life.state === 'awaiting-approval') {
-        const verdict = verdictOn(approvals, project, stage.name, busy.commit);
-        if (verdict) actions.push({ kind: verdict.verdict === 'approve' ? 'approved' : 'refused', stage: stage.name, seq: busy.seq, by: verdict.by });
+        const { offered: newest, may } = offerOf({ runs, stage, merged });
+        const offered = newest ?? busy.commit;
+        const verdict = verdictOn(approvals, project, stage.name, offered);
+        // an older commit a person approved since it passed: deployed in place of the offer
+        const older = may.filter((commit) => commit !== offered).map((commit) => verdictOn(approvals, project, stage.name, commit))
+          .filter((one) => one?.verdict === 'approve').toSorted((a, b) => a.at - b.at || a.request - b.request).at(-1);
+        if (verdict) actions.push({ kind: verdict.verdict === 'approve' ? 'approved' : 'refused', stage: stage.name, seq: busy.seq, by: verdict.by, commit: offered });
+        else if (older) actions.push({ kind: 'approved', stage: stage.name, seq: busy.seq, by: older.by, commit: older.commit });
+        else if (offered !== busy.commit) actions.push({ kind: 'offer', stage: stage.name, seq: busy.seq, commit: offered });
       } else if (life.state === 'soaking' && (now >= life.at + SOAK_CHECK_EVERY_MS || now >= life.until)) {
         actions.push({ kind: 'soak-check', stage: stage.name, seq: busy.seq });
       } else if (life.state === 'failed') {
@@ -103,7 +130,8 @@ export function releaseActions({ project, stages, runs, approvals, merged, now }
 
 /**
  * @typedef {{ kind: 'start', stage: string, commit: string, waitsApproval: boolean }
- *   | { kind: 'approved' | 'refused', stage: string, seq: number, by: string }
+ *   | { kind: 'approved' | 'refused', stage: string, seq: number, by: string, commit: string }
+ *   | { kind: 'offer', stage: string, seq: number, commit: string }
  *   | { kind: 'soak-check', stage: string, seq: number }
  *   | { kind: 'roll-back', stage: string, seq: number, to: string | null }} ReleaseAction
  */
@@ -158,9 +186,9 @@ export function liveStages({ merges, stages, runs }) {
 /**
  * The verdict of a named person on one commit for one stage. Refused, with the rule: from an
  * attempt; for a project or stage that is not there; from a person the stage does not name (the
- * people of the project, for a stage that names none and is broken); for a commit the stage
- * before never passed; for a commit the stage already ran, unless it waits for this verdict or the
- * stage is broken. A first stage takes merged commits, which this view does not hold: its runner
+ * people of the project, for a stage that names none and is broken); for a commit that is
+ * neither the one the stage offers nor an older one the stage before passed after what is live
+ * there, saying which commit is offered. A broken stage takes any commit the stage before passed. A first stage takes merged commits, which this view does not hold: its runner
  * starts only a merged commit whatever is approved.
  * @param {'approve' | 'refuse'} verdict
  * @returns {import('./ctl-rules.js').CtlVerb['decide']}
@@ -180,15 +208,24 @@ const judge = (verdict) => (request, view) => {
   const approvers = stage.approve.length ? stage.approve : broken ? project.people : [];
   if (!approvers.length) return no(`${stage.name} asks no approval: it is deployed without a person`);
   if (!approvers.includes(caller.name)) return no(`${caller.name} is not named to approve ${stage.name}: ${approvers.join(', ')} may`);
-  if (stage.from !== 'merges' && !runs.some((run) => run.stage === stage.from && run.commit === args.commit && run.life.state === 'passed')) {
-    return no(`${stage.from} never passed ${args.commit.slice(0, 12)}: a commit reaches ${stage.name} only after it`);
+  const short = (commit) => commit.slice(0, 12);
+  let offer = '';
+  if (stage.from !== 'merges' && !broken) {
+    // a first stage takes merged commits, which this view does not hold: its runner checks them
+    const { offered, may } = offerOf({ runs, stage });
+    if (!may.includes(args.commit)) {
+      const passed = runs.some((run) => run.stage === stage.from && run.commit === args.commit && run.life.state === 'passed');
+      const why = !passed ? `${stage.from} never passed it` : own.ran.has(args.commit) ? `${stage.name} already ran it` : `it is older than ${short(own.live)}, live in ${stage.name}`;
+      return no(`${stage.name} offers ${offered ? short(offered) : 'nothing now'}; ${short(args.commit)} is not one to approve: ${why}`);
+    }
+    if (offered !== args.commit) offer = `; ${short(offered)} is offered after it`;
+  } else if (stage.from !== 'merges') {
+    if (!runs.some((run) => run.stage === stage.from && run.commit === args.commit && run.life.state === 'passed')) return no(`${stage.from} never passed ${short(args.commit)}: a commit reaches ${stage.name} only after it`);
+  } else if (own.ran.has(args.commit) && !broken && !(own.busy?.commit === args.commit && own.busy.life.state === 'awaiting-approval')) {
+    return no(`${stage.name} already ran ${short(args.commit)}: a verdict is given before a run`);
   }
-  const waiting = own.busy?.commit === args.commit && own.busy.life.state === 'awaiting-approval';
-  if (own.ran.has(args.commit) && !waiting && !broken) return no(`${stage.name} already ran ${args.commit.slice(0, 12)}: a verdict is given before a run`);
   const approval = { project: project.project, stage: stage.name, commit: args.commit, verdict, by: caller.name, at: view.now, request: request.seq };
-  // a verdict may come before its run; said when the stage waits for another commit first
-  const first = own.busy?.life.state === 'awaiting-approval' && !waiting ? `; ${stage.name} awaits ${own.busy.commit.slice(0, 12)} first` : '';
-  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} ${verdict === 'approve' ? 'approved' : 'refused'} ${args.commit.slice(0, 12)} for ${stage.name}${first}` };
+  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} ${verdict === 'approve' ? 'approved' : 'refused'} ${short(args.commit)} for ${stage.name}${offer}` };
 };
 
 /**

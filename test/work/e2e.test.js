@@ -240,13 +240,13 @@ test('an approval by a person the stage does not name, by an attempt, or of anot
   assert.equal(agent.code, 1);
   assert.match(agent.out, /an attempt never acts/);
   const other = await w.ctl(approve('f'.repeat(40)), 'maya');
-  assert.match(other.out, /staging never passed ffffffffffff/);
+  assert.match(other.out, new RegExp(`production offers ${waiting.commit.slice(0, 12)}; ffffffffffff is not one to approve: staging never passed it`));
   for (let i = 0; i < 3; i += 1) await w.round();
   assert.ok(!w.deploys().some((d) => d.stage === 'production'), 'nothing reached production');
   const log = await w.ctl(['log'], 'maya');
   assert.match(log.out, /sam approve --project atlas --stage production --commit \w{40}: refused, sam is not named/);
   assert.match(log.out, /attempt atlas\/billing\/1\.2\/a1 approve .*: refused, an attempt never acts/);
-  assert.match(log.out, /maya approve --project atlas --stage production --commit f{40}: refused, staging never passed/);
+  assert.match(log.out, /maya approve --project atlas --stage production --commit f{40}: refused, production offers \w{12}; f{12} is not one to approve: staging never passed it/);
   await finish(w);
 });
 

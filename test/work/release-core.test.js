@@ -50,20 +50,25 @@ test('newer commit in between: production can be given only what staging passed'
   assert.equal(releaseActions(v)[0].waitsApproval, true, 'production names approvers');
 });
 
-test('a stage with approvers moves only on a verdict for that exact commit', () => {
+test('a stage that waits for approval offers the newest commit the stage before passed', () => {
   const waiting = runs(['development', B, passed()], ['staging', A, passed()], ['staging', B, passed(40)], ['production', A, { state: 'awaiting-approval' }]);
-  // an approval of B, the newer commit, does not move the run of A
-  assert.deepEqual(releaseActions(view({ stageRuns: waiting, approvals: [approval('production', B)] })), []);
-  assert.deepEqual(releaseActions(view({ stageRuns: waiting, approvals: [approval('production', A)] })), [{ kind: 'approved', stage: 'production', seq: 1, by: 'maya' }]);
-  assert.deepEqual(releaseActions(view({ stageRuns: waiting, approvals: [approval('production', A), approval('production', A, 'refuse', 'sam', 60)] })), [{ kind: 'refused', stage: 'production', seq: 1, by: 'sam' }]);
+  assert.deepEqual(releaseActions(view({ stageRuns: waiting })), [{ kind: 'offer', stage: 'production', seq: 1, commit: B }], 'the run moves its offer to B');
+  const offered = runs(['development', B, passed()], ['staging', A, passed()], ['staging', B, passed(40)], ['production', B, { state: 'awaiting-approval' }]);
+  assert.deepEqual(releaseActions(view({ stageRuns: offered })), [], 'nothing newer: it waits');
+  assert.deepEqual(releaseActions(view({ stageRuns: offered, approvals: [approval('production', B)] })), [{ kind: 'approved', stage: 'production', seq: 1, by: 'maya', commit: B }]);
+  assert.deepEqual(releaseActions(view({ stageRuns: waiting, approvals: [approval('production', B)] })), [{ kind: 'approved', stage: 'production', seq: 1, by: 'maya', commit: B }], 'an approval of the newest moves a run that still showed the older one');
+  assert.deepEqual(releaseActions(view({ stageRuns: offered, approvals: [approval('production', B), approval('production', B, 'refuse', 'sam', 60)] })), [{ kind: 'refused', stage: 'production', seq: 1, by: 'sam', commit: B }]);
 });
 
-test('approval of an older commit: A is deployed, and B waits for its own approval', () => {
-  const v = view({
-    stageRuns: runs(['development', B, passed()], ['staging', A, passed()], ['staging', B, passed(40)], ['production', A, passed(60)]),
-    approvals: [approval('production', A)],
-  });
-  assert.deepEqual(releaseActions(v), [{ kind: 'start', stage: 'production', commit: B, waitsApproval: true }]);
+test('approval of an older commit: a person may approve a passed commit newer than what is live, and that one is deployed', () => {
+  // production is live on A; staging passed B then C; C is offered; maya approves B
+  const waiting = runs(['development', C, passed()], ['staging', A, passed()], ['staging', B, passed(30)], ['staging', C, passed(40)], ['production', A, passed(20)], ['production', C, { state: 'awaiting-approval' }]);
+  assert.deepEqual(releaseActions(view({ stageRuns: waiting, merges: merged(A, B, C), approvals: [approval('production', B)] })), [{ kind: 'approved', stage: 'production', seq: 2, by: 'maya', commit: B }]);
+  // not one older than what is live: an approval of A changes nothing
+  assert.deepEqual(releaseActions(view({ stageRuns: waiting, merges: merged(A, B, C), approvals: [approval('production', A, 'approve', 'maya', 70)] })), []);
+  // once B passed, C is offered again, by a run of its own
+  const after = runs(['development', C, passed()], ['staging', A, passed()], ['staging', B, passed(30)], ['staging', C, passed(40)], ['production', A, passed(20)], ['production', B, passed(60)]);
+  assert.deepEqual(releaseActions(view({ stageRuns: after, merges: merged(A, B, C), approvals: [approval('production', B)] })), [{ kind: 'start', stage: 'production', commit: C, waitsApproval: true }]);
 });
 
 test('soak: the check runs again every minute, and once more when the soak time is over', () => {
@@ -158,7 +163,7 @@ test('an agent, a person the stage does not name, and another commit are refused
   assert.match(rule(ask('approve', A, { kind: 'attempt', attempt: 'harbour/billing/1.1/a1' })), /^an attempt never approves/);
   assert.match(rule(ask('refuse', A, { kind: 'attempt', attempt: 'harbour/billing/1.1/a1' })), /^an attempt never approves/);
   assert.match(rule(ask('approve', A, { kind: 'person', name: 'sam' })), /^sam is not named to approve production/);
-  assert.match(rule(ask('approve', B)), /^staging never passed bbbbbbbbbbbb/, 'skipped stage: another commit than the one staging passed');
+  assert.match(rule(ask('approve', B)), /^production offers aaaaaaaaaaaa; bbbbbbbbbbbb is not one to approve: staging never passed it/, 'skipped stage: another commit than the one staging passed');
   assert.match(rule(ask('approve', 'not-a-commit')), /^takes a full commit id/);
   assert.match(rule(ask('approve', A, undefined, 'preview')), /^harbour has no stage preview/);
   assert.match(rule({ ...ask('approve', A), args: { project: 'atlas', stage: 'production', commit: A } }), /^no project atlas/);
@@ -167,7 +172,7 @@ test('an agent, a person the stage does not name, and another commit are refused
 
 test('a commit that already ran in the stage is not approved again; a broken stage is approved by its people', () => {
   const done = runs(['development', A, passed()], ['staging', A, passed(20)], ['production', A, passed(30)]);
-  assert.match(RELEASE_VERBS.approve.decide(ask('approve', A), CTL_VIEW(done)).rule, /^production already ran aaaaaaaaaaaa/);
+  assert.match(RELEASE_VERBS.approve.decide(ask('approve', A), CTL_VIEW(done)).rule, /^production offers nothing now; aaaaaaaaaaaa is not one to approve: production already ran it/);
   const broken = runs(['development', A, passed()], ['development', B, { state: 'broken', at: 40, why: 'the way back failed' }]);
   const acted = RELEASE_VERBS.approve.decide(ask('approve', A, { kind: 'person', name: 'sam' }, 'development'), CTL_VIEW(broken));
   assert.equal(acted.ok, true, acted.rule);
@@ -187,4 +192,20 @@ test('where is my task: the furthest stage that holds it, and since when; a way 
   const back = [...history, { project: 'harbour', stage: 'staging', commit: D, seq: 3, life: { state: 'rolled-back', at: 60, to: A } }];
   assert.deepEqual(where(B, back), { stage: 'development', since: 20 }, 'staging went back to A, which does not hold B');
   assert.deepEqual(where(A, back), { stage: 'staging', since: 30 }, 'A stayed live in staging the whole time');
+});
+
+test('approve takes the offered commit, or a passed one newer than what is live; any other is refused, naming the offered one', () => {
+  const live = runs(['development', D, passed()], ['staging', A, passed()], ['staging', B, passed(30)], ['staging', C, passed(40)], ['production', A, passed(20)], ['production', B, { state: 'awaiting-approval' }]);
+  const decide = (commit, verb = 'approve') => RELEASE_VERBS[verb].decide(ask(verb, commit), CTL_VIEW(live));
+  assert.equal(decide(C).ok, true, 'C, the newest staging passed, is offered');
+  assert.equal(decide(C).result, 'maya approved cccccccccccc for production');
+  assert.equal(decide(B).ok, true, 'B passed staging after A, which is live');
+  assert.equal(decide(B).result, 'maya approved bbbbbbbbbbbb for production; cccccccccccc is offered after it');
+  assert.match(decide(A).rule, /^production offers cccccccccccc; aaaaaaaaaaaa is not one to approve: production already ran it/);
+  assert.match(decide(D).rule, /^production offers cccccccccccc; dddddddddddd is not one to approve: staging never passed it/);
+  assert.equal(decide(C, 'refuse').ok, true);
+  // older than what is live, and never run here: staging passed E before A, which is live
+  const E = SHA('e');
+  const older = runs(['staging', E, passed(5)], ['staging', A, passed(10)], ['staging', C, passed(40)], ['production', A, passed(20)]);
+  assert.match(RELEASE_VERBS.approve.decide(ask('approve', E), CTL_VIEW(older)).rule, /^production offers cccccccccccc; eeeeeeeeeeee is not one to approve: it is older than aaaaaaaaaaaa, live in production/);
 });

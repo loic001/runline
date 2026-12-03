@@ -1,7 +1,7 @@
 // What `runline work ctl` may do (part D, tasks 5.3, 5.4; part E adds its verbs, 5b.4). Pure:
 // a request and a view in, a verdict out. The coordinator applies the effects.
 
-import { RELEASE_VERBS, liveStages } from './release.js';
+import { RELEASE_VERBS, liveStages, offerOf } from './release.js';
 import { hasControl, hasUnseen, printable } from './secret.js';
 import { nearest } from './words.js';
 import { parseItemId } from './types.js';
@@ -103,7 +103,12 @@ function liveByStage(view) {
 function awaiting(view) {
   return view.projects.flatMap(({ project, stages }) => view.stageRuns
     .filter((run) => run.project === project && run.life.state === 'awaiting-approval')
-    .map((run) => ({ project, stage: run.stage, commit: run.commit, by: stages.find((s) => s.name === run.stage)?.approve ?? [] })));
+    .map((run) => {
+      const stage = stages.find((s) => s.name === run.stage);
+      // the newest commit the stage before passed: what an approval now deploys (a first stage's merges are not in this view)
+      const offered = stage && stage.from !== 'merges' ? offerOf({ runs: view.stageRuns.filter((one) => one.project === project), stage }).offered : null;
+      return { project, stage: run.stage, commit: offered ?? run.commit, by: stage?.approve ?? [] };
+    }));
 }
 
 function status(request, view) {

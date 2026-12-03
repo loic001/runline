@@ -283,3 +283,29 @@ test('the release record: each commit and stage has its times, its verdicts and 
   // the stage branches: forward to each commit deployed, and staging back to c1 by its recorded way back only
   assert.deepEqual([s.remoteHead('development'), s.remoteHead('staging'), s.remoteHead('production')], [c2, c1, c1]);
 });
+
+test('production offers the newest commit staging passed; an approval of an older one deploys that one, then the newest is offered', async () => {
+  const s = setup();
+  const runner = s.runner();
+  const c1 = s.merge('first');
+  await settle(runner);
+  assert.deepEqual(s.lifeOf('production', c1), ['awaiting-approval']);
+  const c2 = s.merge('second');
+  await settle(runner, T0 + 2000);
+  assert.deepEqual([s.lifeOf('staging', c2), s.lifeOf('production', c1), s.lifeOf('production', c2)], [['passed'], [], ['awaiting-approval']], 'the run that awaited c1 now offers c2');
+  assert.equal(s.runs().filter((run) => run.stage === 'production').length, 1, 'one run, its offer moved');
+  // maya approves c1, older than the offer and newer than what is live (nothing): c1 is deployed
+  s.state.put('approvals', { id: `atlas/production/${c1}/maya`, project: 'atlas', stage: 'production', commit: c1, verdict: 'approve', by: 'maya', at: T0 + 2500, request: 1 });
+  await settle(runner, T0 + 3000);
+  assert.deepEqual([s.lifeOf('production', c1), s.lifeOf('production', c2)], [['passed'], ['awaiting-approval']]);
+  assert.equal(s.remoteHead('production'), c1);
+  s.state.put('approvals', { id: `atlas/production/${c2}/maya`, project: 'atlas', stage: 'production', commit: c2, verdict: 'approve', by: 'maya', at: T0 + 3500, request: 2 });
+  await settle(runner, T0 + 4000);
+  assert.deepEqual(s.lifeOf('production', c2), ['passed']);
+  const events = s.state.list('events').filter((e) => e.stage === 'production').map((e) => [e.state, e.commit.slice(0, 7), e.by ?? null]);
+  assert.deepEqual(events, [
+    ['awaiting-approval', c1.slice(0, 7), null], ['awaiting-approval', c2.slice(0, 7), null],
+    ['deploying', c1.slice(0, 7), 'maya'], ['checking', c1.slice(0, 7), null], ['passed', c1.slice(0, 7), null],
+    ['awaiting-approval', c2.slice(0, 7), null], ['deploying', c2.slice(0, 7), 'maya'], ['checking', c2.slice(0, 7), null], ['passed', c2.slice(0, 7), null],
+  ]);
+});

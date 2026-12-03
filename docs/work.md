@@ -119,7 +119,7 @@ release:
       from: staging
       deploy: npm run deploy:prod
       check: npm run check:prod
-      approve: [maya]             # maya approves each commit before it is deployed
+      approve: [maya]             # maya approves the commit before it is deployed
 ```
 
 | Key | Takes | Without it |
@@ -130,7 +130,7 @@ release:
 | `branch` | `true`: the project's pipeline deploys the branch `env/<name>` | `deploy` instead |
 | `check` | the command that ends 0 when the commit works in the stage | refused: every stage is checked |
 | `soak` | a time with its unit: the check runs again until it has passed | none: the commit passes with its check |
-| `approve` | people of `people`; one of them approves each commit, that exact commit | nobody: deployed without a person |
+| `approve` | people of `people`; one of them approves one exact commit before it is deployed | nobody: deployed without a person |
 | `rollback` | the command of the way back | the way back deploys the last commit that passed |
 
 `runline work check` tells the stages in order:
@@ -145,7 +145,7 @@ The first stage follows the merges without a person: one deployment at a time, a
 
 After the deployment, the check runs; with a `soak`, it runs again until that time has passed, and the commit passes only if every check was green. When the deployment or a check fails, the stage goes back to the last commit that passed it and stops: it promotes nothing to the stages after it until a newer commit passes it. When the way back fails too, the stage is broken: nothing is deployed to it until a person named for it approves a commit there.
 
-`runline work ctl approve --project harbour --stage production --commit <sha>` approves one commit, and `refuse` refuses it. Only a person the stage names may, never an attempt; a commit the stage before never passed is refused, and every request is logged with its caller.
+`runline work ctl approve --project harbour --stage production --commit <sha>` approves one commit, and `refuse` refuses it. Only a person the stage names may, never an attempt, and every request is logged with its caller. A stage that waits for approval offers the newest commit the stage before passed, and `runline work ctl status` names it: with frequent merges, one approval takes the newest, not every commit in turn. A person may still approve an older commit the stage before passed, if it is newer than the one live in the stage: that one is deployed, and the newest is offered after it. Any other commit is refused, and the refusal says which commit is offered.
 
 Every stage moves the branch `env/<name>` forward to the commit deployed there, and back only by its recorded way back. The deployment and check commands run on the release machine, which `.runline/fleet.yaml` names (by default the coordinator), outside every attempt, with an environment no attempt reads. A project never names a machine.
 

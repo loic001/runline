@@ -185,8 +185,15 @@ export function createStageRunner(deps) {
       resume(move(run, action.waitsApproval ? { state: 'awaiting-approval' } : { state: 'deploying', at: now }, { at: now }));
       return;
     }
-    const run = runsOf().find((one) => one.stage === action.stage && one.seq === action.seq);
-    if (action.kind === 'approved') resume(move(run, { state: 'deploying', at: now }, { by: action.by }));
+    const found = runsOf().find((one) => one.stage === action.stage && one.seq === action.seq);
+    // a run awaiting approval stands for the commit it offers, or the older one a person approved
+    const run = action.commit && action.commit !== found.commit ? { ...found, commit: action.commit } : found;
+    if (action.kind === 'offer') {
+      state.transaction(() => {
+        state.put('stageRuns', { ...run, id: id(run) });
+        state.append('events', { at: now, item: null, project, stage: run.stage, commit: run.commit, seq: run.seq, state: run.life.state, cause: 'offered: the newest commit the stage before passed' });
+      });
+    } else if (action.kind === 'approved') resume(move(run, { state: 'deploying', at: now }, { by: action.by }));
     else if (action.kind === 'refused') {
       // nothing was deployed: the way back is to stay where the stage is
       const to = wayBack(runsOf(), action.stage, run.seq);

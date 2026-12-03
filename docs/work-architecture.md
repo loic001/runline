@@ -99,8 +99,9 @@ Tasks that wait for a person never become items. They are listed apart as `Perso
 | --- | --- | --- |
 | (new) | `awaiting-approval` | the stage names approvers |
 | (new) | `deploying` | the stage names none |
-| `awaiting-approval` | `deploying` | a named person approves this commit |
-| `awaiting-approval` | `failed` | a named person refuses this commit |
+| `awaiting-approval` | `awaiting-approval` | the stage before passed a newer commit: the run offers it (not a move of `STAGE_MOVES`, the run's commit changes) |
+| `awaiting-approval` | `deploying` | a named person approves the offered commit, or an older one the stage before passed after what is live, which is deployed |
+| `awaiting-approval` | `failed` | a named person refuses the offered commit |
 | `deploying` | `checking` | the deploy command ended 0, or the branch moved |
 | `deploying` | `failed` | the deploy command failed |
 | `checking` | `soaking` or `passed` | the check passed, with or without a soak time |
