@@ -1,7 +1,7 @@
 // What an attempt is told and what follows it (part C, src/work/core/attempts.js). Pure.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attemptEnv, instructions, isTicked, protectedFiles, specOf, verdict } from '../../src/work/core/attempts.js';
+import { attemptEnv, findingsOf, instructions, isTicked, nextRun, protectedFiles, specOf, verdict } from '../../src/work/core/attempts.js';
 import { readWork } from '../../src/work/core/work-file.js';
 import { parseOrders, encode } from '../../src/work/core/protocol.js';
 import { ORDERS } from './fakes/messages.js';
@@ -124,4 +124,56 @@ test('protect covers a folder, a file and its folder, and a glob', () => {
   const files = ['.runline/work.yaml', 'openspec/config.yaml', 'db/0015_a.sql', 'db/x/0016_b.sql', 'src/a.js'];
   assert.deepEqual(protectedFiles(files, ['.runline/', 'openspec/config.yaml', 'db/*.sql']), ['.runline/work.yaml', 'openspec/config.yaml', 'db/0015_a.sql']);
   assert.deepEqual(protectedFiles(files, ['db/**']), ['db/0015_a.sql', 'db/x/0016_b.sql']);
+});
+
+// ---------------------------------------------------------------- what follows an attempt (4.4, 4.5)
+
+const ITEM_ID = 'atlas/billing/2.2';
+const at = (n, kind, life, from = SHA('c')) => ({ id: `${ITEM_ID}/a${n}`, item: ITEM_ID, n, kind, machine: 'beta', branch: kind === 'review' ? null : `run/billing/2.2/a${n}`, from, orderedAt: n, life });
+const done = (n, kind, head, from) => at(n, kind, { state: 'done', endedAt: n, head }, from);
+const reviewed = (n, of, findings) => at(n, 'review', { state: 'reviewed', endedAt: n, findings }, of);
+const failed = (n, kind, reason, from) => at(n, kind, { state: 'failed', endedAt: n, reason }, from);
+const requeued = (n, kind, why, from) => at(n, kind, { state: 'requeued', endedAt: n, why }, from);
+const next = (attempts, control = null, allowed = 3) => nextRun(deepFreeze({ attempts, control, allowed }));
+
+test('a new item runs its work from the integration head', () => {
+  assert.deepEqual(next([]), { kind: 'run', run: 'work', n: 1, from: null });
+});
+
+test('a done work is reviewed at its head, against the commit it started from', () => {
+  assert.deepEqual(next([done(1, 'work', SHA('a'))]), { kind: 'run', run: 'review', n: 2, from: SHA('a'), base: SHA('c') });
+});
+
+test('a clean review sends the reviewed attempt to the merge', () => {
+  assert.deepEqual(next([done(1, 'work', SHA('a')), reviewed(2, SHA('a'), [])]), { kind: 'merge', attempt: `${ITEM_ID}/a1` });
+});
+
+test('a finding leads to one fix from the reviewed head, then a second review', () => {
+  const work = [done(1, 'work', SHA('a')), reviewed(2, SHA('a'), ['no index'])];
+  assert.deepEqual(next(work), { kind: 'run', run: 'fix', n: 3, from: SHA('a'), base: SHA('c'), findings: ['no index'] });
+  const fixed = [...work, done(3, 'fix', SHA('b'), SHA('a'))];
+  assert.deepEqual(next(fixed), { kind: 'run', run: 'review', n: 4, from: SHA('b'), base: SHA('c') });
+  assert.deepEqual(next([...fixed, reviewed(4, SHA('b'), [])]), { kind: 'merge', attempt: `${ITEM_ID}/a3` });
+});
+
+test('findings after the fix count one failure and a new work follows', () => {
+  const attempts = [done(1, 'work', SHA('a')), reviewed(2, SHA('a'), ['no index']), done(3, 'fix', SHA('b'), SHA('a')), reviewed(4, SHA('b'), ['still no index'])];
+  assert.deepEqual(next(attempts), { kind: 'run', run: 'work', n: 5, from: null });
+  assert.deepEqual(next(attempts, null, 1), { kind: 'stopped', reason: '1 failure, the last: findings after the fix: still no index' });
+});
+
+test('an attempt still ordered or running makes the item wait', () => {
+  assert.deepEqual(next([at(1, 'work', { state: 'running', startedAt: 1, head: null })]), { kind: 'wait' });
+  assert.deepEqual(next([done(1, 'work', SHA('a')), at(2, 'review', { state: 'ordered' }, SHA('a'))]), { kind: 'wait' });
+});
+
+test('a failed review is run again on the same head, after counting its failure', () => {
+  const attempts = [done(1, 'work', SHA('a')), failed(2, 'review', { kind: 'time-limit' }, SHA('a'))];
+  assert.deepEqual(next(attempts), { kind: 'run', run: 'review', n: 3, from: SHA('a'), base: SHA('c') });
+});
+
+test('a review answers for what it read: findings is all a review can say', () => {
+  assert.deepEqual(findingsOf(['thinking', 'review: clean']), []);
+  assert.deepEqual(findingsOf([JSON.stringify({ type: 'assistant', message: { content: 'finding: not this one' } }), JSON.stringify({ type: 'result', result: 'Read it.\nfinding: no index on the table\n  Finding:  the tick has no work  ' })]), ['no index on the table', 'the tick has no work']);
+  assert.deepEqual(findingsOf(['looks good to me']), ['the review ended without a verdict: no "finding: " line and no "review: clean" line']);
 });

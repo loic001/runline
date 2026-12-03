@@ -147,8 +147,95 @@ export function verdict(facts) {
  *   | { kind: 'stopped', reason: string }}
  *   from null: the item's start commit, the integration head
  */
-export function nextRun(input) {
-  throw new Error('not built: 4.4');
+export function nextRun({ attempts, control, allowed }) {
+  const sorted = attempts.toSorted((a, b) => a.n - b.n);
+  const n = (sorted.at(-1)?.n ?? 0) + 1;
+  if (control?.kind === 'hold') return { kind: 'wait' };
+  if (control?.kind === 'stop') return { kind: 'stopped', reason: `stopped by ${control.by}: ${control.reason}` };
+  if (sorted.some((a) => a.life.state === 'ordered' || a.life.state === 'running')) return { kind: 'wait' };
+
+  // Fold the attempts in order into what the item wants next. A review of another head than the
+  // one wanted is stale and changes nothing.
+  const since = control?.kind === 'clear' ? control.afterAttempt : 0;
+  let failures = 0;
+  let last = null;
+  let want = { run: 'work', from: null, base: null };
+  const fail = (attempt, reason) => {
+    if (attempt.n > since) {
+      failures += 1;
+      last = reason;
+    }
+  };
+  for (const a of sorted) {
+    const { life } = a;
+    if (a.kind === 'review') {
+      if (want.run !== 'review' || a.from !== want.from) continue;
+      if (life.state === 'failed') fail(a, life.reason);
+      if (life.state !== 'reviewed') continue;
+      if (!life.findings.length) want = { merge: want.of };
+      else if (want.round === 1) want = { run: 'fix', from: want.from, base: want.base, findings: [...life.findings] };
+      else {
+        fail(a, { kind: 'findings-after-fix', findings: life.findings });
+        want = { run: 'work', from: null, base: null };
+      }
+    } else if (life.state === 'done') {
+      want = { run: 'review', from: life.head, base: a.kind === 'work' ? want.base ?? a.from : want.base, round: a.kind === 'fix' ? 2 : 1, of: a.id };
+    } else if (life.state === 'failed') {
+      fail(a, life.reason);
+      want = { run: 'work', from: null, base: null };
+    } else if (life.state === 'requeued' && a.kind === 'work') {
+      // A lost work resumes from its last pushed commit when the coordinator kept it.
+      want = { run: 'work', from: life.head ?? want.from, base: want.base ?? a.from };
+    }
+  }
+  if (failures >= allowed) return { kind: 'stopped', reason: `${failures} failure${failures === 1 ? '' : 's'}, the last: ${failWords(last)}` };
+  if (want.merge) return { kind: 'merge', attempt: want.merge };
+  if (want.run === 'work') return { kind: 'run', run: 'work', n, from: want.from };
+  if (want.run === 'review') return { kind: 'run', run: 'review', n, from: want.from, base: want.base };
+  return { kind: 'run', run: 'fix', n, from: want.from, base: want.base, findings: want.findings };
+}
+
+/** A failure's reason in words, for the status and the stopped item. */
+export function failWords(reason) {
+  switch (reason?.kind) {
+    case 'time-limit': return 'time limit';
+    case 'exit': return `the agent ended with code ${reason.code}`;
+    case 'no-commit': return 'no commit';
+    case 'not-ticked': return 'a commit without the task ticked';
+    case 'tests-not-run': return 'the tests did not run';
+    case 'tests-red': return 'the tests were red';
+    case 'checks-red': return `the checks were red: ${reason.output}`;
+    case 'findings-after-fix': return `findings after the fix: ${reason.findings.join('; ')}`;
+    case 'red-merge': return 'red after the merge';
+    default: return 'unknown';
+  }
+}
+
+const NO_VERDICT = 'the review ended without a verdict: no "finding: " line and no "review: clean" line';
+
+/**
+ * What a review said, from the lines of its output: the `result` text of a stream-json agent, or
+ * the plain lines of another. Each "finding: " line is a finding; "review: clean" alone is none;
+ * neither is a finding of its own, so a silent review never passes. 4.4.
+ * @param {string[]} lines
+ * @returns {string[]}
+ */
+export function findingsOf(lines) {
+  const said = [];
+  for (const line of lines) {
+    let value;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      value = undefined;
+    }
+    if (value && typeof value === 'object') {
+      if (value.type === 'result' && typeof value.result === 'string') said.push(...value.result.split('\n'));
+    } else said.push(line);
+  }
+  const findings = said.map((line) => line.match(/^\s*finding:\s*(.*?)\s*$/i)?.[1]).filter(Boolean);
+  if (findings.length) return findings;
+  return said.some((line) => /^\s*review:\s*clean\s*$/i.test(line)) ? [] : [NO_VERDICT];
 }
 
 /**

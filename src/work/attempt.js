@@ -13,7 +13,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git as nodeGit } from './git.js';
-import { attemptEnv, instructions, isTicked, ownedTests, protectedFiles, verdict } from './core/attempts.js';
+import { attemptEnv, findingsOf, instructions, isTicked, ownedTests, protectedFiles, verdict } from './core/attempts.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
 import { redact } from '../redact.js';
 
@@ -210,13 +210,17 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     writeFileSync(file, text);
     const agentEnv = { ...attemptEnv(env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
     const polling = spec.branch ? pollPushes(rec) : null;
-    const agent = await runProgram(rec, agentArgs(spec.command, { file, text }), { cwd: tree, env: agentEnv, deadline });
+    const said = [];
+    const agent = await runProgram(rec, agentArgs(spec.command, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: (line) => said.push(line) });
     rec.wake.abort();
     await polling;
     if (agent.error) note(rec, `runline: the agent did not start: ${agent.error.message}\n`);
     if (rec.stopWhy) return finish(rec, {});
     if (agent.timedOut) return finish(rec, { state: 'failed', reason: { kind: 'time-limit' } });
-    if (agent.code !== 0) return finish(rec, { state: 'failed', reason: { kind: 'exit', code: agent.code ?? -1 } });
+    if (spec.kind === 'review') {
+      if (agent.code !== 0) return finish(rec, { state: 'failed', reason: { kind: 'exit', code: agent.code ?? -1 } });
+      return finish(rec, { state: 'reviewed', findings: findingsOf(said) });
+    }
     return finish(rec, verdict(await proof(rec, agent, deadline, agentEnv)));
   }
 

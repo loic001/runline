@@ -171,3 +171,38 @@ test('a change to a protected file fails the checks, and the tests ran in the at
   assert.equal(testEnv.PAYMENT_KEY, undefined);
   assert.equal(testEnv.RUNLINE_ATTEMPT, spec.id);
 });
+
+test('a review runs on the head it was given, pushes nothing, and reports its findings', async () => {
+  const repo = fakeRepo();
+  const work = specOn(repo);
+  const { runner } = runnerFor({ commit: true, tick: true });
+  runner.start(work);
+  const { head } = await ended(runner, work.id);
+  const review = { ...work, id: 'atlas/billing/2.2/a2', kind: 'review', branch: null, from: head, base: work.from };
+  const { runner: reviewer } = runnerFor({ stream: [{ type: 'result', result: 'finding: the table has no index' }] });
+  reviewer.start(review);
+  const got = await ended(reviewer, review.id);
+  assert.deepEqual([got.state, got.findings], ['reviewed', ['the table has no index']]);
+  assert.deepEqual(repo.git('ls-remote', repo.remote, 'refs/heads/run/*').split('\n').map((l) => l.split('\t')[1]), [`refs/heads/${work.branch}`]);
+  const { runner: clean } = runnerFor({ stream: ['review: clean'] });
+  clean.start({ ...review, id: 'atlas/billing/2.2/a4' });
+  assert.deepEqual(await ended(clean, 'atlas/billing/2.2/a4').then((r) => [r.state, r.findings]), ['reviewed', []]);
+});
+
+test('a fix starts from the reviewed head on its own branch and is told the findings', async () => {
+  const repo = fakeRepo();
+  const work = specOn(repo);
+  const { runner } = runnerFor({ commit: true, tick: true });
+  runner.start(work);
+  const { head } = await ended(runner, work.id);
+  const seen = join(temp('seen'), 'seen.json');
+  const fix = { ...work, id: 'atlas/billing/2.2/a3', kind: 'fix', branch: 'run/billing/2.2/a3', from: head, base: work.from, folders: ['packages/fix'], findings: ['the table has no index'] };
+  const { runner: fixer } = runnerFor({ report: seen, commit: true });
+  fixer.start(fix);
+  const got = await ended(fixer, fix.id);
+  assert.equal(got.state, 'done', JSON.stringify(got));
+  repo.git('fetch', '-q', 'origin');
+  assert.equal(repo.git('rev-parse', `origin/${fix.branch}`), got.head);
+  assert.equal(repo.git('rev-parse', `${got.head}^`), head);
+  assert.match(readFileSync(JSON.parse(readFileSync(seen, 'utf8')).env.RUNLINE_INSTRUCTIONS, 'utf8'), /- the table has no index/);
+});
