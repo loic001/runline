@@ -36,7 +36,7 @@ The measured runs ran at a0e1595, before these three fixes. The fixes change onl
 
 ## `npm test`
 
-At a0e1595, whole, twice in a row: 1465 tests, 1465 pass, 0 fail, both times. At the head: see the last section.
+At a0e1595, whole, twice in a row: 1465 tests, 1465 pass, 0 fail, both times. At f298405 (the three recording fixes and their tests): 1467 tests, 1467 pass, 0 fail, both times.
 
 ## The measurement
 
@@ -98,4 +98,3 @@ They do not show:
 - Linux: nothing here ran on Linux.
 - The page with a live status.json from a demo run was not opened in a browser in this integration; its tests pass.
 - The fix and red-merge paths, a lost machine and the way back did not occur in these runs (6b.4 is still open).
-- `npm test` at the head: see the final report of this integration.
