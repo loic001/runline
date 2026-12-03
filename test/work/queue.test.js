@@ -1,7 +1,7 @@
 // The queue (tasks 2.1 to 2.4): items from tasks.md, tasks that wait for a person, order, owners.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readTasks, buildQueue } from '../../src/work/core/queue.js';
+import { readTasks, buildQueue, personReason } from '../../src/work/core/queue.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tasksMd } from './fakes/repo.js';
@@ -73,4 +73,108 @@ test('a fixture store: ticked, archived and unlisted changes give nothing, a ful
     active: [],
   });
   assert.deepEqual(ids(queue), ['atlas/billing/1.2', 'atlas/billing/1.3', 'atlas/billing/2.1', 'atlas/billing/2.2']);
+});
+
+// ---------------------------------------------------------------- 2.2
+
+const task = (over) => ({ change: 'search', task: '2.1', group: '2', title: 'Tune the weights', heading: '2. Tune', done: false, ...over });
+
+test('personReason: a heading ending "(a person)", a person of the list named in the task, a block the project marks', () => {
+  assert.equal(personReason(task({ heading: '2. Review (a person)' }), []), 'its group is for a person: "2. Review (a person)"');
+  assert.equal(personReason(task({ heading: '2. Review (A Person)  ' }), []) !== null, true);
+  assert.equal(personReason(task({ title: 'Ask maya to confirm the date' }), ['maya', 'sam']), 'names maya');
+  assert.equal(personReason(task({ title: 'Ask Maya to confirm the date' }), ['maya']), 'names maya', 'case does not matter');
+  assert.equal(personReason(task({ title: 'Wait for the vendor [blocked: contract not signed]' }), []), 'blocked: contract not signed');
+  assert.equal(personReason(task({ title: 'Tune the weights' }), ['maya']), null);
+});
+
+test('personReason does not take a name inside another word, and a heading that merely mentions a person', () => {
+  assert.equal(personReason(task({ title: 'Move the mayabook to samsung' }), ['maya', 'sam']), null);
+  assert.equal(personReason(task({ title: 'Samples of the report' }), ['sam']), null);
+  assert.equal(personReason(task({ heading: '2. A person reviews it later' }), []), null, 'only the ending counts');
+});
+
+test('a task for a person is listed apart with its reason and is not an item; the tasks after it wait for it', () => {
+  const input = {
+    work: workOf({ run: run('search'), people: ['maya'], owners: { search: { 1: ['src/index'], 2: ['src/rank'], 3: ['src/launch'] } } }),
+    tasks: { search: readFileSync(join(import.meta.dirname, '../fixtures/work-queue/atlas/openspec/changes/search/tasks.md'), 'utf8') },
+    active: [],
+  };
+  const queue = buildQueue(input);
+  assert.deepEqual(queue.persons.map((p) => [p.change, p.task, p.reason]), [
+    ['search', '2.1', 'its group is for a person: "2. Review (a person)"'],
+    ['search', '2.2', 'its group is for a person: "2. Review (a person)"'],
+    ['search', '3.1', 'names maya'],
+  ]);
+  assert.equal(queue.persons[0].title, 'Check the ranking by hand');
+  assert.deepEqual(ids(queue), ['atlas/search/1.1', 'atlas/search/3.2']);
+  assert.deepEqual(queue.items[1].wait, { kind: 'order', after: 'atlas/search/3.1' }, 'the task after a task for a person waits for it');
+});
+
+test('answered: once the person ticks it or the block is removed, the tasks after it come back as ready items', () => {
+  const tasks = (ticked, extra = '') => ({ billing: tasksMd([['1. A', ['1.1 First', false]], ['2. Check (a person)', ['2.1 Look at it', ticked]], ['3. B', ['3.1 After' + extra, false]]]) });
+  const state = (text) => buildQueue({ work: workOf(), tasks: text, active: [] });
+  const waiting = state(tasks(false));
+  assert.equal(waiting.persons.length, 1);
+  assert.equal(waiting.items.find((i) => i.task === '3.1').wait.kind, 'order');
+  const answered = state(tasks(true));
+  assert.deepEqual(answered.persons, []);
+  assert.deepEqual(answered.items.map((i) => i.task), ['1.1', '3.1']);
+  assert.equal(state({ billing: tasksMd([['1. A', ['1.1 First', true]], ['3. B', ['3.1 After [blocked: waiting for the vendor]', false], ['3.2 Next', false]]]) }).persons.length, 1);
+  assert.equal(state({ billing: tasksMd([['1. A', ['1.1 First', true]], ['3. B', ['3.1 After', false], ['3.2 Next', false]]]) }).persons.length, 0, 'block removed');
+});
+
+// ---------------------------------------------------------------- 2.3
+
+const open = (...titles) => tasksMd([['1. A', ...titles.map((t) => [t, false])]]);
+const waitOf = (queue, id) => queue.items.find((i) => i.id === id)?.wait;
+
+test('default order: 2.3 waits for 2.2 until it is ticked, and ranks follow run order then task order', () => {
+  const queue = buildQueue({ work: workOf(), tasks: { billing: tasksMd([['1. A', ['1.1 One', true]], ['2. B', ['2.1 Two', true], ['2.2 Three', false], ['2.3 Four', false]]]) }, active: [] });
+  assert.equal(waitOf(queue, 'atlas/billing/2.2'), null);
+  assert.deepEqual(waitOf(queue, 'atlas/billing/2.3'), { kind: 'order', after: 'atlas/billing/2.2' });
+  assert.deepEqual(queue.items.map((i) => i.rank), [0, 1]);
+});
+
+test('an unlisted order in the file does not matter: tasks are ordered by their numbers', () => {
+  const queue = buildQueue({ work: workOf(), tasks: { billing: tasksMd([['1. A', ['1.10 Ten', false], ['1.2 Two', false], ['1.9 Nine', false]]]) }, active: [] });
+  assert.deepEqual(ids(queue), ['atlas/billing/1.2', 'atlas/billing/1.9', 'atlas/billing/1.10']);
+  assert.deepEqual(waitOf(queue, 'atlas/billing/1.10'), { kind: 'order', after: 'atlas/billing/1.9' });
+});
+
+test('independent groups: the groups owners lists for a change run together, each keeping its own order', () => {
+  const work = workOf({ run: run('billing'), owners: { billing: { 3: ['packages/api'], 4: ['packages/web'] } } });
+  const queue = buildQueue({ work, tasks: { billing: tasksMd([['3. Api', ['3.1 A one', false], ['3.2 A two', false]], ['4. Web', ['4.1 W one', false], ['4.2 W two', false]]]) }, active: [] });
+  assert.equal(waitOf(queue, 'atlas/billing/3.1'), null);
+  assert.equal(waitOf(queue, 'atlas/billing/4.1'), null, 'the first open task of each group can run at once');
+  assert.deepEqual(waitOf(queue, 'atlas/billing/3.2'), { kind: 'order', after: 'atlas/billing/3.1' });
+  assert.deepEqual(waitOf(queue, 'atlas/billing/4.2'), { kind: 'order', after: 'atlas/billing/4.1' });
+});
+
+test('a change that owners does not name is one line of work, task after task, across its groups', () => {
+  const work = workOf({ run: run('billing', 'search'), owners: { search: { 1: ['src/a'] } } });
+  const queue = buildQueue({ work, tasks: { billing: tasksMd([['1. A', ['1.1 One', false]], ['2. B', ['2.1 Two', false]]]), search: open('1.1 S') }, active: [] });
+  assert.deepEqual(waitOf(queue, 'atlas/billing/2.1'), { kind: 'order', after: 'atlas/billing/1.1' });
+  assert.equal(waitOf(queue, 'atlas/search/1.1'), null, 'another change does not wait by default');
+});
+
+test('cross-change dependency: search 4.2 waits for billing 2.4 until it is ticked or its change is archived', () => {
+  const work = workOf({ run: [{ change: 'billing', waits: [] }, { change: 'search', waits: [{ task: '4.2', after: { change: 'billing', task: '2.4' } }] }] });
+  const search = tasksMd([['4. S', ['4.2 Needs billing', false]]]);
+  const state = (billing) => buildQueue({ work, tasks: { billing, search }, active: [] });
+  assert.deepEqual(waitOf(state(tasksMd([['2. B', ['2.4 Billing', false]]])), 'atlas/search/4.2'), { kind: 'depends', after: 'atlas/billing/2.4' });
+  assert.equal(waitOf(state(tasksMd([['2. B', ['2.4 Billing', true]]])), 'atlas/search/4.2'), null);
+  assert.equal(waitOf(state(null), 'atlas/search/4.2'), null, 'an archived change is done');
+});
+
+test('a dependency on a task for a person waits for the person', () => {
+  const work = workOf({ run: [{ change: 'billing', waits: [] }, { change: 'search', waits: [{ task: '1.1', after: { change: 'billing', task: '1.1' } }] }] });
+  const queue = buildQueue({ work, tasks: { billing: tasksMd([['1. A (a person)', ['1.1 Decide', false]]]), search: open('1.1 S') }, active: [] });
+  assert.deepEqual(waitOf(queue, 'atlas/search/1.1'), { kind: 'depends', after: 'atlas/billing/1.1' });
+});
+
+test('B 4.2 waits for A 2.4 even when A 2.4 is itself waiting for 2.3', () => {
+  const work = workOf({ run: [{ change: 'a', waits: [] }, { change: 'b', waits: [{ task: '4.2', after: { change: 'a', task: '2.4' } }] }] });
+  const queue = buildQueue({ work, tasks: { a: tasksMd([['2. A', ['2.3 x', false], ['2.4 y', false]]]), b: tasksMd([['4. B', ['4.2 z', false]]]) }, active: [] });
+  assert.deepEqual(waitOf(queue, 'atlas/b/4.2'), { kind: 'depends', after: 'atlas/a/2.4' });
 });

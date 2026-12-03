@@ -55,7 +55,11 @@ export function readTasks(text, change) {
  * @returns {string | null}
  */
 export function personReason(task, people) {
-  throw new Error('not built: 2.2');
+  if (/\(a person\)\s*$/i.test(task.heading)) return `its group is for a person: "${task.heading.trim()}"`;
+  const blocked = task.title.match(/[[(]blocked:\s*([^\])]*\S)\s*[\])]/i);
+  if (blocked) return `blocked: ${blocked[1]}`;
+  const named = people.find((name) => name && new RegExp(`(^|[^\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(task.title));
+  return named ? `names ${named}` : null;
 }
 
 /**
@@ -64,16 +68,50 @@ export function personReason(task, people) {
  * @returns {Queue}
  */
 export function buildQueue({ work, tasks, active = [] }) {
+  const { project } = work;
+  const lines = work.run.map(({ change, waits }) => ({
+    change, waits, open: readTasks(tasks[change] ?? '', change).filter((t) => !t.done).sort(byNumber),
+  }));
+  const isOpen = new Set(lines.flatMap(({ change, open }) => open.map((t) => `${change} ${t.task}`)));
+
   const items = [];
-  for (const { change } of work.run) {
-    for (const task of readTasks(tasks[change] ?? '', change).filter((t) => !t.done)) {
+  const persons = [];
+  for (const { change, waits, open } of lines) {
+    const chains = new Map(); // the line of work a task is in -> the open task before it
+    for (const task of open) {
+      const chain = chainOf(work.owners[change], task);
+      const before = chains.get(chain);
+      chains.set(chain, task);
+      const reason = personReason(task, work.people);
+      if (reason) {
+        persons.push({ change, task: task.task, title: task.title, reason });
+        continue;
+      }
+      const needs = waits.find((w) => w.task === task.task)?.after;
       items.push({
-        id: itemId(work.project, change, task.task), project: work.project, change, task: task.task,
-        group: task.group, title: task.title, folders: [], numbered: [], rank: items.length, wait: null,
+        id: itemId(project, change, task.task), project, change, task: task.task, group: task.group, title: task.title,
+        folders: [], numbered: [], rank: items.length,
+        wait: before ? { kind: 'order', after: itemId(project, change, before.task) }
+          : needs && isOpen.has(`${needs.change} ${needs.task}`) ? { kind: 'depends', after: itemId(project, needs.change, needs.task) } : null,
       });
     }
   }
-  return { project: work.project, items, persons: [], refused: [] };
+  return { project, items, persons, refused: [] };
+}
+
+const numbers = (task) => task.split('.').map(Number);
+function byNumber(a, b) {
+  const [x, y] = [numbers(a.task), numbers(b.task)];
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) if ((x[i] ?? -1) !== (y[i] ?? -1)) return (x[i] ?? -1) - (y[i] ?? -1);
+  return 0;
+}
+
+/** The groups a change lists in `owners` are independent lines of work; any other task is on the one line of its change. */
+function chainOf(owners, task) {
+  if (!owners) return '';
+  const keys = Object.keys(owners);
+  const two = task.task.split('.').slice(0, 2).join('.');
+  return keys.includes(two) ? two : keys.includes(task.group) ? task.group : '';
 }
 
 /**
