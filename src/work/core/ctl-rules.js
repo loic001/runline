@@ -1,8 +1,9 @@
 // What `runline work ctl` may do (part D, tasks 5.3, 5.4; part E adds its verbs, 5b.4). Pure:
-// a request and a view in, a verdict out. The coordinator applies the effects.
+// a request and a view in, a verdict out. The coordinator applies the effects. Results and rules
+// hold words as machines, agents and callers gave them: ctl.js makes them printable as it prints.
 
 import { RELEASE_VERBS, liveStages, offerOf, stageStatus } from './release.js';
-import { hasControl, hasUnseen, printable } from './secret.js';
+import { hasControl, hasUnseen } from './secret.js';
 import { nearest } from './words.js';
 import { parseItemId } from './types.js';
 
@@ -58,7 +59,6 @@ const LIVE = new Set(['ordered', 'running']);
 
 const nameOf = (caller) => (caller.kind === 'attempt' ? `attempt ${caller.attempt}` : caller.kind === 'session' ? `${caller.name} (session)` : caller.name);
 const lastControl = (view, item) => view.controls.findLast((control) => control.item === item) ?? null;
-const word = (text) => printable(text);
 
 function control(request, view, kind, reason) {
   return { kind: 'control', control: { item: request.args.item, kind, reason, by: request.caller.name, at: view.now, afterAttempt: 0 } };
@@ -67,7 +67,7 @@ function control(request, view, kind, reason) {
 /** The item of the request, or the refusal. */
 function itemOf(request, view) {
   const item = view.items.find((candidate) => candidate.id === request.args.item);
-  return item ? { item } : { rule: `no item ${word(request.args.item)}` };
+  return item ? { item } : { rule: `no item ${request.args.item}` };
 }
 
 function stateOf(item, view) {
@@ -145,7 +145,7 @@ function log(request, view) {
   const lines = view.log.slice(-LOG_LINES).map((entry) => {
     const args = Object.entries(entry.args).map(([name, value]) => ` --${name} ${value}`).join('');
     const end = entry.life.state === 'applied' ? `applied, ${entry.life.result}` : entry.life.state === 'refused' ? `refused, ${entry.life.rule}` : 'pending';
-    return word(`#${entry.seq} ${nameOf(entry.caller)} ${entry.verb}${args}: ${end}`);
+    return `#${entry.seq} ${nameOf(entry.caller)} ${entry.verb}${args}: ${end}`;
   });
   return { ok: true, effects: [], result: lines.join('\n') || 'nothing logged yet' };
 }
@@ -167,7 +167,7 @@ const hasProject = (view, project) => view.projects.some((p) => p.project === pr
 
 function pause(request, view) {
   const { project } = request.args;
-  if (project !== undefined && !hasProject(view, project)) return { ok: false, rule: `no project ${word(project)}` };
+  if (project !== undefined && !hasProject(view, project)) return { ok: false, rule: `no project ${project}` };
   return { ok: true, effects: [{ kind: 'placement', project: project ?? null, paused: true }], result: `nothing new is placed for ${project ?? 'any project'}` };
 }
 
@@ -176,17 +176,17 @@ function resume(request, view) {
   if (project !== undefined && machine !== undefined) return { ok: false, rule: 'resume takes --project or --machine, not both' };
   if (machine !== undefined) {
     const row = view.machines.find((m) => m.name === machine);
-    if (!row) return { ok: false, rule: `no machine ${word(machine)}` };
+    if (!row) return { ok: false, rule: `no machine ${machine}` };
     return { ok: true, effects: row.drained ? [{ kind: 'machine', machine, drained: null }] : [], result: row.drained ? `${machine} takes work again` : `${machine} is not drained` };
   }
-  if (project !== undefined && !hasProject(view, project)) return { ok: false, rule: `no project ${word(project)}` };
+  if (project !== undefined && !hasProject(view, project)) return { ok: false, rule: `no project ${project}` };
   return { ok: true, effects: [{ kind: 'placement', project: project ?? null, paused: false }], result: `work is placed again for ${project ?? 'every project'}` };
 }
 
 function drain(request, view) {
   const { machine } = request.args;
   const row = view.machines.find((m) => m.name === machine);
-  if (!row) return { ok: false, rule: `no machine ${word(machine)}` };
+  if (!row) return { ok: false, rule: `no machine ${machine}` };
   if (row.drained) return { ok: true, effects: [], result: `${machine} is already drained by ${row.drained.by}` };
   const name = request.caller.name;
   return { ok: true, effects: [{ kind: 'machine', machine, drained: { by: name, why: `asked by ${name}`, at: view.now } }], result: `${machine} finishes its attempts and takes nothing new` };
@@ -195,7 +195,7 @@ function drain(request, view) {
 /** Clears the usage pause of an account: limits said before now pause nothing; the next one pauses again. */
 function unpause(request, view) {
   const { account } = request.args;
-  if (!(view.accounts ?? []).includes(account)) return { ok: false, rule: `no account ${word(account)} in .runline/fleet.yaml` };
+  if (!(view.accounts ?? []).includes(account)) return { ok: false, rule: `no account ${account} in .runline/fleet.yaml` };
   return { ok: true, effects: [{ kind: 'usage', account, cleared: { by: request.caller.name, at: view.now } }], result: `the usage pause of ${account} is cleared: its machines take work until the next limit` };
 }
 
@@ -226,13 +226,13 @@ export function parseRequest(argv, caller) {
   if (verb === undefined) return { ok: false, why: `which verb? one of ${Object.keys(VERBS).join(', ')}` };
   if (!Object.hasOwn(VERBS, verb)) {
     const near = nearest(verb, Object.keys(VERBS));
-    return { ok: false, why: `ctl does not know ${word(verb).slice(0, 40)}${near ? `, did you mean ${near}?` : ''}` };
+    return { ok: false, why: `ctl does not know ${verb.slice(0, 40)}${near ? `, did you mean ${near}?` : ''}` };
   }
   const args = {};
   for (let i = 0; i < rest.length; i += 1) {
     const [flag, inline] = rest[i].startsWith('--') ? rest[i].slice(2).split(/=(.*)/su) : [null];
-    if (flag === null) return { ok: false, why: `ctl reads no loose words, name each argument, as --item <value>: ${word(rest[i]).slice(0, 40)}` };
-    if (!ARGUMENTS.includes(flag)) return { ok: false, why: `ctl does not know --${word(flag).slice(0, 40)}; it knows ${ARGUMENTS.map((a) => `--${a}`).join(', ')}` };
+    if (flag === null) return { ok: false, why: `ctl reads no loose words, name each argument, as --item <value>: ${rest[i].slice(0, 40)}` };
+    if (!ARGUMENTS.includes(flag)) return { ok: false, why: `ctl does not know --${flag.slice(0, 40)}; it knows ${ARGUMENTS.map((a) => `--${a}`).join(', ')}` };
     const value = inline !== undefined ? inline : rest[++i];
     if (value === undefined || value === '') return { ok: false, why: `--${flag} needs a value` };
     if (Object.hasOwn(args, flag)) return { ok: false, why: `--${flag} is given twice` };
@@ -268,14 +268,14 @@ function forbidden(request, view) {
  * @returns {{ ok: true, effects: Effect[], result: string } | { ok: false, rule: string }}
  */
 export function decide(request, view) {
-  if (!Object.hasOwn(VERBS, request.verb)) return { ok: false, rule: `ctl does not know ${word(request.verb).slice(0, 40)}` };
+  if (!Object.hasOwn(VERBS, request.verb)) return { ok: false, rule: `ctl does not know ${request.verb.slice(0, 40)}` };
   const verb = VERBS[request.verb];
   if (verb.acts && request.caller.kind === 'attempt') return { ok: false, rule: 'an attempt never acts on the work' };
   const given = Object.keys(request.args);
   if (given.includes('stage') && !verb.args.includes('stage')) return { ok: false, rule: `a stage moves only by promotion, approve and refuse: ${request.verb} does not take --stage` };
   const extra = given.find((name) => !verb.args.includes(name));
-  if (extra) return { ok: false, rule: `${request.verb} does not take --${word(extra)}` };
+  if (extra) return { ok: false, rule: `${request.verb} does not take --${extra}` };
   const rule = verb.acts ? forbidden(request, view) : null;
-  if (rule) return { ok: false, rule: `the project forbids it: ${word(rule)}` };
+  if (rule) return { ok: false, rule: `the project forbids it: ${rule}` };
   return verb.decide(request, view);
 }

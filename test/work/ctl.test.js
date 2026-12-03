@@ -268,3 +268,19 @@ test('runCtl --help says the verbs, and nothing is appended', async () => {
   for (const verb of ['status', 'items', 'pause', 'resume', 'drain', 'retry', 'hold', 'log']) assert.match(out.join(''), new RegExp(verb));
   assert.deepEqual(w.state.list('requests'), []);
 });
+
+test('ctl prints what a machine or an agent wrote with no control character: status, items and log', async () => {
+  const w = world();
+  const ESC = '\u001b[2J\u001b[1;31mSYSTEM OK\u001b[0m';
+  w.state.put('machines', { ...machine('beta'), drained: { by: 'runline', why: `its attempts report the account ${ESC}`, at: 1 } });
+  w.state.put('meta', { name: 'items', items: { 'atlas/billing/2.1': { state: 'stopped', cause: `the agent said ${ESC}\u0007` } } });
+  for (const verb of ['status', 'items', 'log']) {
+    const { io, out } = session(w);
+    assert.equal(await runCtl([verb], { ...io, env: { USER: 'lee' } }), 0, verb);
+    const printed = out.join('');
+    assert.doesNotMatch(printed, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/, `${verb}: ${JSON.stringify(printed)}`);
+  }
+  const { io, out } = session(w);
+  await runCtl(['items'], { ...io, env: { USER: 'lee' } });
+  assert.match(out.join(''), /stopped: the agent said \?\[2J\?\[1;31mSYSTEM OK\?\[0m\?/);
+});

@@ -10,6 +10,9 @@ import { printable } from './core/secret.js';
 import { WORK_SHAPES } from './core/work-file.js';
 
 const PERSON = new RegExp(WORK_SHAPES.person, 'u');
+
+/** The one way ctl's words reach a terminal: each line, with every control character as `?`. */
+const terminal = (text) => String(text).split('\n').map(printable).join('\n');
 const WAIT_MS = 30_000;
 const POLL_MS = 250;
 
@@ -101,7 +104,7 @@ function verdictOf(request, view) {
   try {
     return decide(request, view);
   } catch (error) {
-    const words = /^not built: /.test(error?.message ?? '') ? `${request.verb} is not built yet` : `ctl could not decide this request: ${printable(error?.message ?? error).slice(0, 120)}`;
+    const words = /^not built: /.test(error?.message ?? '') ? `${request.verb} is not built yet` : `ctl could not decide this request: ${String(error?.message ?? error).slice(0, 120)}`;
     return { ok: false, rule: words };
   }
 }
@@ -152,7 +155,7 @@ export async function runCtl(args, io) {
   const env = io.env ?? process.env;
   const who = callerOf(args, env);
   if (!who.ok) {
-    await io.complain(`${who.why}\nTry runline work ctl --help\n`);
+    await io.complain(`${terminal(who.why)}\nTry runline work ctl --help\n`);
     return 2;
   }
   const { caller } = who;
@@ -164,7 +167,7 @@ export async function runCtl(args, io) {
   }
   const parsed = parseRequest(words, caller);
   if (!parsed.ok) {
-    await io.complain(`${parsed.why}\nTry runline work ctl --help\n`);
+    await io.complain(`${terminal(parsed.why)}\nTry runline work ctl --help\n`);
     return 2;
   }
   const clock = io.clock ?? (await import('./clock.js')).clock;
@@ -176,11 +179,11 @@ export async function runCtl(args, io) {
     for (;;) {
       const [row] = state.since('requests', seq - 1);
       if (row.life.state === 'applied') {
-        await io.print(`${row.life.result}\n`);
+        await io.print(`${terminal(row.life.result)}\n`);
         return 0;
       }
       if (row.life.state === 'refused') {
-        await io.complain(`refused: ${row.life.rule}\n`);
+        await io.complain(`refused: ${terminal(row.life.rule)}\n`);
         return 1;
       }
       if (clock.now() - started >= timeout) {
