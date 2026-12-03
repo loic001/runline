@@ -61,7 +61,8 @@ const ANSWER = { text: need(long), at: need(time) };
 const OPENED = { input: maybe(long), output: maybe(long) };
 const SHAPES = {
   runs: { id: need(id), title: need(short), phases: maybe(listOf(object(PHASE)), []), startedAt: maybe(time), endedAt: maybe(time), outcome: maybe(oneOf(RUN_OUTCOMES)), project: optional(project) },
-  agents: { id: need(id), label: need(short), runId: maybe(id), phaseId: maybe(short), taskId: maybe(id), lane: maybe(short), project: optional(project) },
+  // `machine`: where the agent runs when that is not the machine that reads it (the work of a fleet).
+  agents: { id: need(id), label: need(short), runId: maybe(id), phaseId: maybe(short), taskId: maybe(id), lane: maybe(short), project: optional(project), machine: optional(short) },
   attempts: {
     id: need(id), agentId: need(id), startedAt: maybe(time), lastSignAt: maybe(time), evidence: maybe(listOf((v) => v), []),
     unread: maybe(count, 0), asked: maybe(long), doing: maybe(short), files: maybe(listOf(short), []), project: optional(project),
@@ -77,6 +78,31 @@ const SHAPES = {
     choices: maybe(listOf(short), []), answer: maybe(object(ANSWER)), rank: maybe(count), question: maybe(short), project: optional(project),
   },
   events: { id: need(id), kind: need(short), title: need(short), at: need(time), runId: maybe(id), agentId: maybe(id), project: optional(project) },
+};
+
+// The work of a fleet, as `runline work` says it in status.json (docs/contract.md, "The work of a fleet").
+const percent = (v) => (Number.isFinite(v) && v >= 0 && v <= 1000 ? v : BAD);
+const PACES = {
+  free: {}, unread: {},
+  half: { percent: need(percent), window: need(short) },
+  none: { percent: need(percent), window: need(short), resetAt: maybe(time) },
+  paused: { resetAt: maybe(time) },
+};
+const pace = (v) => {
+  const shape = isObject(v) && Object.hasOwn(PACES, v.kind) ? PACES[v.kind] : null;
+  if (!shape) return BAD;
+  const { value, problem } = readShape({ kind: need(short), ...shape }, v, '');
+  return problem ? BAD : value;
+};
+const WORK = { answering: need(bool), at: maybe(time), coordinator: maybe(short) };
+const WORK_LISTS = {
+  machines: {
+    name: need(short), account: maybe(short), slots: need(count), running: need(count), free: need(count), answering: need(bool),
+    away: maybe(short), drained: maybe(object({ by: need(short), why: need(short) })), pace: need(pace),
+    items: maybe(listOf(short), []), leases: maybe(listOf(object({ attempt: need(short), item: need(short), expiresAt: need(time) })), []),
+  },
+  items: { id: need(short), title: need(short), state: need(short), cause: maybe(short), machine: maybe(short), attempt: maybe(short), failures: need(count) },
+  merged: { item: need(short), at: need(time), live: maybe(short) },
 };
 
 const PARENT = { agents: ['runs', 'runId'], attempts: ['agents', 'agentId'], tasks: ['plans', 'planId'] };
@@ -145,8 +171,28 @@ export function readSnapshot(raw) {
     });
   }
   for (const attempt of out.attempts) readEvidence(attempt, problems);
+  if (raw.work !== undefined) {
+    const work = readWork(raw.work, problems);
+    if (work) out.work = work;
+  }
   source.skipped += problems.length;
   return out;
+}
+
+/** The work of a fleet: what cannot be read is left and counted, and never hides the rest of the snapshot. */
+function readWork(raw, problems) {
+  const head = readShape(WORK, raw, 'work');
+  if (head.problem) {
+    problems.push(head.problem);
+    return null;
+  }
+  const work = head.value;
+  for (const [kind, shape] of Object.entries(WORK_LISTS)) {
+    const list = raw[kind] ?? [];
+    if (!Array.isArray(list)) problems.push(`work.${kind} is not a list`);
+    work[kind] = readAll(shape, Array.isArray(list) ? list : [], `work.${kind}`, problems);
+  }
+  return work;
 }
 
 /** The list shown by default in an agent's activity. Never commands or outputs. */

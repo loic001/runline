@@ -47,7 +47,7 @@ export function merge(snapshots, options) {
   const linked = (e) => ({ ...e, agentId: link('agents', e.agentId), ...('runId' in e && { runId: link('runs', e.runId) }) });
 
   const state = {
-    sources: reads.map((r) => r.source), runs, agents, attempts, plans, tasks: all.tasks,
+    sources: reads.map((r) => (r.work ? { ...r.source, work: r.work } : r.source)), runs, agents, attempts, plans, tasks: all.tasks,
     needs: all.needs.map(linked), events: all.events.map(linked), interruptions: interruptions(attempts),
   };
   for (const list of Object.values(state)) list.sort(byTime);

@@ -51,6 +51,7 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 | claude | `~/.claude/projects` of the last 7 days (an agent asked `Task 2.3 of <change>` gets `taskId` `openspec:<change>:2.3`): workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. An agent is of this folder when it works in it or in one of its worktrees (`claude/work.js`: files written, folders gone to, then where it was started). Under a run that ended nobody is at work: who has no end there is cut, or unknown when a line of the journal is not understood. The name Claude gives to a folder is shared by several, so it counts only when no agent of the group tells where it works. A run that lost agents this way has no outcome. |
 | superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. A plan is known by its folder, its file and its title. A task is done when its last line is one of the two complete lines of the tool. |
 | ralph | `.claude/ralph-loop.local.md`, `loop/BLOCKED.md`, `loop/PROGRESS.md` | One agent per loop, needs, activity. |
+| work | `.runline/status.json` (see below), and `.runline/fleet.yaml` to know whether this machine is the coordinator | The work of a fleet in `source.work`, and one agent for each item with a live attempt, linked to its OpenSpec task. |
 | needs | `runline.needs.md`, and `runline.answers.md` beside it | Needs: each list item not ticked, or a heading with a text. Lines `? A \| B \| C` below it give its `choices`. `rank` is its place in the file. `question` is a hash of the title, the detail and the choices as shown, and of the place of the need among the needs that say exactly the same and of their number. `answer` is `{ text, at }`, the last block of its `question` in `runline.answers.md`, or null: an answer never passes to another question that took its id. A block that misses a field is counted in `skipped`. |
 
 - Claude records that an agent ended, rarely how well. A result without `status` gives `unknown`, reason `no-outcome`: show it as ended with nothing claimed, not as a problem.
@@ -60,6 +61,26 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 `git` never starts a filter program: a file that a filter changes may then count as changed.
 
 Check yours with `runline/testing` and load it with `start()` from `runline/start`: the README has a whole example.
+
+## The work of a fleet
+
+The `work` adapter reads `<root>/.runline/status.json` (below) and nothing else of `runline work`. A snapshot may carry `work`; the state keeps it on the source (`source.work`), and the page shows it. Fields the schema does not know are dropped, an entry it refuses is counted in `source.skipped`, and a `work` that cannot be read at all is left out: it never hides the agents of the snapshot.
+
+| Field | What it holds |
+| --- | --- |
+| `answering` | false when the file is older than 60 seconds (`STATUS_STALE_MS`, by the clock of the machine that reads it, 60 s either way), or when it is missing and `.runline/fleet.yaml` names this machine as its coordinator; the page then says the coordinator is not answering |
+| `at` | when the coordinator wrote the file, ms; null when it is missing |
+| `coordinator` | its machine |
+| `machines[]` | `name`, `account`, `slots`, `running`, `free`, `answering`, `away`, `drained` (`{ by, why }` or null), `pace` (as in status.json), `items` (ids), `leases` (`{ attempt, item, expiresAt }`) |
+| `items[]` | the open items, 400 at most, in queue order: `id`, `title`, `state`, `cause`, `machine`, `attempt`, `failures` |
+| `merged[]` | `item`, `at`, `live`: the stage the merge is live in, or null |
+
+When `answering` is false the lists are empty: what an old file said is not shown as if it were true now, and nobody of the work is at work. A missing file when no fleet.yaml names this machine is not a fault: the source is absent.
+
+- An attempt that is live in a lease gives an agent `work:<project>.<change>.<task>` and an attempt `work:<project>.<change>.<task>.a<n>`. The agent's `taskId` is `openspec:<change>:<task>`, the id the openspec adapter gives that task; it links when this folder reads the change, and is dropped by the core when it does not. `lane` is the change.
+- `machine` of an agent: where it runs, when that is not the machine that reads it. The page shows it there, in its chips and its filter.
+- `lastSignAt` of an attempt is the last sync of its machine: the machine, not the agent, says it is alive. A machine that stops syncing leaves its attempts quiet, then unknown, never done. No `startedAt` is known.
+- It reads this file only. The page and `runline --json` start, stop and move nothing; only `runline work` does.
 
 ## Machines
 
