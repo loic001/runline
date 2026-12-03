@@ -1,0 +1,26 @@
+version: 1
+project: harbour
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+release:
+  stages:
+    - name: development
+      branch: true
+      check: npm run check:dev
+    - name: staging
+      from: production   #! release.stages.staging.from | names a stage written after it
+      deploy: npm run deploy:staging
+      check: npm run check:staging
+    - name: production
+      from: development
+      deploy: npm run deploy:prod
+      check: npm run check:prod
+    - name: qa
+      from: preview   #! release.stages.qa.from | is not a stage of release.stages
+      branch: true
+      check: npm run check:qa
+    - name: qa   #! release.stages[5].name | is listed twice
+      from: staging
+      branch: true
+      check: npm run check:qa

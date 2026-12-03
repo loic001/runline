@@ -62,10 +62,12 @@ Every code task starts with a failing test. Machines and agents are fakes until 
 ## 5b. Release cycle
 
 - [ ] 5b.1 Read the `release` section of `.runline/work.yaml` (stages in order, from, deploy or branch, check, soak, approve, rollback, runner), test first, and verify a stage without a check, an unknown approver and a cycle are refused with their line, and the schema agrees
-- [ ] 5b.2 Write the pure release decisions (what each stage may take next, promotion only of a passed commit, newest wins in the first stage, stop and resume of a stage), test first, and verify the scenarios of work-release on snapshots
-- [ ] 5b.3 Write the stage runner on the release machine (deploy, check, soak, way back, one at a time per stage, environment kept from attempts), test first with fake commands, and verify a failed check goes back and stops promotions, and a failed way back marks the stage broken
+  - Open: all but `runner` read and tested (test/work/work-file.test.js, schemas.test.js); the release machine is fleet.yaml's `release:` (Open points settled 3), not built by E.
+- [x] 5b.2 Write the pure release decisions (what each stage may take next, promotion only of a passed commit, newest wins in the first stage, stop and resume of a stage), test first, and verify the scenarios of work-release on snapshots
+- [x] 5b.3 Write the stage runner on the release machine (deploy, check, soak, way back, one at a time per stage, environment kept from attempts), test first with fake commands, and verify a failed check goes back and stops promotions, and a failed way back marks the stage broken
 - [ ] 5b.4 Add approvals to `runline work ctl` (approve, refuse, by a named person, for one commit), test first, and verify an agent's request, an unnamed person and another commit are refused and logged
-- [ ] 5b.5 Move the stage branches forward only and keep the release record, test first with a fixture repository, and verify "where is my task" names the furthest stage and a stage branch never moves back except by the recorded way back
+  - Open: the refusals are tested (test/work/release-core.test.js); the log of the request with its caller is D's applyRequests, not built in this branch.
+- [x] 5b.5 Move the stage branches forward only and keep the release record, test first with a fixture repository, and verify "where is my task" names the furthest stage and a stage branch never moves back except by the recorded way back
 - [ ] 5b.6 Let the project replace the agent command (`agents.command`), test first, and verify a scripted agent runs through the same runner, limits and checks as the real one
   - Open: the runner side is built and tested (`test/work/attempt.test.js`: the same five outcomes through a scripted command and the default `claude`); reading `agents.command` from work.yaml is E's key.
 

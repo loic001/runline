@@ -71,10 +71,71 @@ guard:                          # enforced by the runner and the merge, not only
 | `tests` | `full`, the command of the whole suite, on one line; `folders`, the suite of one folder | `full` is required; without `folders` only the full suite is known |
 | `owners` | by change, then by group of tasks, the folders that group may change. `./a`, `a/` and `a` are one folder, and a folder has one owner in the file: written once, in one group of one change. `Db` and `db` are two folders | no folder is owned |
 | `numbered` | by name, a `folder` and the `name` of its files, with `NN` where the number goes | nothing is numbered |
-| `agents` | `rules`, a file of the project given word for word to every agent; `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10 | no rules, `2h`, `3` |
+| `agents` | `rules`, a file of the project given word for word to every agent; `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10; `command`, the agent an attempt runs (below) | no rules, `2h`, `3`, the default agent |
 | `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `blockHosts`, hosts agents and tests cannot reach; `protect`, files and folders an agent cannot change | nothing removed, no host blocked, `.runline/` protected. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
 
+| `release` | `stages`, where merged work goes live, in order (below) | nothing is deployed: work is merged and stays there |
+
+`agents.command` is the agent an attempt runs, on one line, split on spaces, with no shell: `{file}` becomes the path of the instructions file and `{text}` its text; with neither, the path is added last. Without it, an attempt runs `claude -p {text} --output-format stream-json --verbose`. A scripted agent goes through the same runner, the same time limit and the same checks.
+
 Folders and files are paths from the root of the project, never absolute, never with `..`, and no part of them begins with a dash. A change that `waits` or `owners` name must be listed in `run`, and a change is listed once. `attempts` is a whole number, written without a decimal point.
+
+## Where merged work goes live: `release`
+
+`release.stages` lists the stages one commit goes through, in order. The commit that reaches the last stage is the one that passed every stage before it, byte for byte.
+
+```yaml
+# .runline/work.yaml
+version: 1
+project: harbour
+integration: integ/main
+run: [billing]
+people: [maya, sam]
+tests: { full: npm test }
+release:
+  stages:
+    - name: development           # takes the newest merged commit, no person
+      branch: true                # the pipeline deploys env/development
+      check: npm run check:dev
+    - name: staging
+      from: development
+      deploy: npm run deploy:staging
+      check: npm run check:staging
+      soak: 10m                   # checked again until 10 minutes have passed
+      rollback: npm run rollback:staging
+    - name: production
+      from: staging
+      deploy: npm run deploy:prod
+      check: npm run check:prod
+      approve: [maya]             # maya approves each commit before it is deployed
+```
+
+| Key | Takes | Without it |
+| --- | --- | --- |
+| `name` | lower case letters, digits and dashes, 24 at most, not `merges`; written once | refused |
+| `from` | `merges`, or a stage written before it. No stage takes from itself or in a cycle | the stage before; `merges` for the first |
+| `deploy` | the command that deploys the commit | `branch: true` instead: one of them, not both |
+| `branch` | `true`: the project's pipeline deploys the branch `env/<name>` | `deploy` instead |
+| `check` | the command that ends 0 when the commit works in the stage | refused: every stage is checked |
+| `soak` | a time with its unit: the check runs again until it has passed | none: the commit passes with its check |
+| `approve` | people of `people`; one of them approves each commit, that exact commit | nobody: deployed without a person |
+| `rollback` | the command of the way back | the way back deploys the last commit that passed |
+
+`runline work check` tells the stages in order:
+
+```text
+  release    development: the newest merge, deployed by its branch env/development, checked by npm run check:dev
+             staging: what development passed, deployed by npm run deploy:staging, checked by npm run check:staging for 10m, back by npm run rollback:staging
+             production: what staging passed, approved by maya, deployed by npm run deploy:prod, checked by npm run check:prod
+```
+
+The first stage follows the merges without a person: one deployment at a time, and when several items merged meanwhile, the next deployment takes the newest. A later stage takes only the last commit the stage before passed. Each stage runs one deployment at a time.
+
+After the deployment, the check runs; with a `soak`, it runs again until that time has passed, and the commit passes only if every check was green. When the deployment or a check fails, the stage goes back to the last commit that passed it and stops: it promotes nothing to the stages after it until a newer commit passes it. When the way back fails too, the stage is broken: nothing is deployed to it until a person named for it approves a commit there.
+
+`runline work ctl approve --project harbour --stage production --commit <sha>` approves one commit, and `refuse` refuses it. Only a person the stage names may, never an attempt; a commit the stage before never passed is refused, and every request is logged with its caller.
+
+Every stage moves the branch `env/<name>` forward to the commit deployed there, and back only by its recorded way back. The deployment and check commands run on the release machine, which `.runline/fleet.yaml` names (by default the coordinator), outside every attempt, with an environment no attempt reads. A project never names a machine.
 
 ## The fleet: `.runline/fleet.yaml`
 

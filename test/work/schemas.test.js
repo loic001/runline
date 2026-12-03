@@ -29,6 +29,12 @@ const BETWEEN = [
   /^is not a machine of this file/,
   /^is not an account of this file/,
   /^only one machine can be local, /,
+  // the release (5b.1): stages between themselves and the people of the file
+  /^is listed twice: it is already stage \d+ of release\.stages$/,
+  /^is not a stage of release\.stages$/,
+  /^is in a cycle of stages: /,
+  /^names a stage written after it: /,
+  /^is not a person of people: /,
   // how a number is written is lost before a schema sees it: 3.0 is 3
   /^takes a whole number written without a decimal point: /,
 ];

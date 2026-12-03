@@ -1,0 +1,25 @@
+version: 1
+project: harbour
+integration: integ/main
+run: [billing]
+people: [maya]
+tests: { full: npm test }
+agents:
+  command: [node, agent.mjs]   #! agents.command | takes a command on one line
+release:
+  runner: alpha   #! release.runner | machines go in .runline/fleet.yaml
+  stages:
+    - name: merges   #! release.stages[1].name | takes the name of a stage
+      branch: true
+      check: npm run check:dev
+    - name: staging   #! release.stages.staging | takes deploy, a command, or branch: true, not both
+      deploy: npm run deploy:staging
+      branch: true
+      check: npm run check:staging
+    - name: production   #! release.stages.production | takes deploy, a command, or branch: true
+      check: npm run check:prod
+      soak: 10   #! release.stages.production.soak | a number alone has no unit
+      approve: maya   #! release.stages.production.approve | takes a list of names
+    - name: qa
+      branch: false   #! release.stages.qa.branch | takes true
+      check: npm run check:qa

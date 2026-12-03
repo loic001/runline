@@ -1,0 +1,7 @@
+version: 1
+project: harbour
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+release:   #! release.stages | is missing
+  stages_: []   #! release.stages_ | did you mean stages?

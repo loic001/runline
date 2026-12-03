@@ -1,0 +1,15 @@
+version: 1
+project: harbour
+integration: integ/main
+run: [billing]
+people: [maya]
+tests: { full: npm test }
+release:
+  stages:
+    - name: development
+      branch: true
+      check: npm run check:dev
+    - name: production
+      deploy: npm run deploy:prod
+      check: npm run check:prod
+      approve: [maya, sam]   #! release.stages.production.approve[2] | is not a person of people
