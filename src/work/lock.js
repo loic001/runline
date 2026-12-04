@@ -4,6 +4,9 @@
 // machine is stale and taken over; a lock of another machine, or one that cannot be read, is held.
 import { linkSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 
+/** Where the coordinator's lock sits, beside its state. */
+export const LOCK_FILE = '.runline/coordinator.lock';
+
 /** Thrown when another coordinator holds the lock. */
 export class Held extends Error {
   /** @param {{ machine: string, pid: number, startedAt: number }} holder */
@@ -50,6 +53,18 @@ function create(path, text, pid) {
 const removeIf = (path, text) => {
   if (read(path)?.text === text) unlinkSync(path);
 };
+
+/**
+ * Whether a coordinator holds the lock at `path` now: a lock that cannot be read, or of a process
+ * alive on this machine, holds; no lock, or one whose process is gone, does not.
+ * @param {string} path
+ * @param {{ alive?: (pid: number) => boolean }} [options]
+ */
+export function isHeld(path, { alive = isAlive } = {}) {
+  const found = read(path);
+  if (!found) return false;
+  return found.holder === UNKNOWN || alive(found.holder.pid);
+}
 
 /**
  * @param {string} path

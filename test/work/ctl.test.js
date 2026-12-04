@@ -6,7 +6,7 @@ import { openFakeState } from './fakes/state.js';
 import { fakeClock } from './fakes/clock.js';
 import { REQUEST_KEEP_MS } from '../../src/work/core/types.js';
 import { SHA } from './contracts/harness.js';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sshd } from './fakes/sshd.js';
@@ -252,13 +252,33 @@ test('runCtl inside an attempt is an attempt: it may read and never acts', async
   assert.match(out.join(''), /2 items/);
 });
 
+/** A folder whose coordinator lock is held by a live process (this one), or by none. */
+function rootWithLock(pid) {
+  const root = mkdtempSync(join(tmpdir(), 'runline-ctl-'));
+  mkdirSync(join(root, '.runline'));
+  if (pid) writeFileSync(join(root, '.runline/coordinator.lock'), JSON.stringify({ machine: 'alpha', pid, startedAt: 1 }));
+  return root;
+}
+
 test('runCtl gives up waiting when the coordinator does not answer, says the request stays queued, and exits 1', async () => {
   const w = world();
   const clock = fakeClock(0);
-  const { io, err } = session(w, { clock: { now: clock.now, sleep: async (ms) => { await clock.advance(ms); } }, timeoutMs: 3000 });
+  const { io, err } = session(w, { cwd: rootWithLock(process.pid), clock: { now: clock.now, sleep: async (ms) => { await clock.advance(ms); } }, timeoutMs: 3000 });
   assert.equal(await runCtl(['status'], io), 1);
   assert.match(err.join(''), /stays queued/);
   assert.equal(w.state.list('requests')[0].life.state, 'pending');
+});
+
+test('with no coordinator running, runCtl says at once that the request is queued for the next start, and exits 1', async () => {
+  for (const pid of [null, 2 ** 22 + 12345]) {
+    const w = world();
+    let slept = 0;
+    const { io, err } = session(w, { cwd: rootWithLock(pid), clock: { now: () => slept, sleep: async (ms) => { slept += ms; } } });
+    assert.equal(await runCtl(['--as', 'maya'], { ...io, env: { SSH_ORIGINAL_COMMAND: 'runline work ctl hold --item atlas/billing/2.1' } }), 1);
+    assert.ok(slept <= 250, `answered after ${slept} ms of waiting, not 30 s`);
+    assert.equal(err.join(''), 'no coordinator runs here: request #1 is queued and is applied at the next start of runline work coordinator or runline work local; see runline work ctl log\n');
+    assert.equal(w.state.list('requests')[0].life.state, 'pending');
+  }
 });
 
 test('runCtl --help says the verbs, and nothing is appended', async () => {

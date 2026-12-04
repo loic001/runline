@@ -179,7 +179,8 @@ export async function runCtl(args, io) {
     // the loop applies it at its next tick: ring, so that tick is now
     await ringAt(join(root, WAKE_FILE));
     const timeout = io.timeoutMs ?? WAIT_MS;
-    for (;;) {
+    const { LOCK_FILE, isHeld } = await import('./lock.js');
+    for (let polls = 0; ; polls += 1) {
       const [row] = state.since('requests', seq - 1);
       if (row.life.state === 'applied') {
         await io.print(`${terminal(row.life.result)}\n`);
@@ -187,6 +188,11 @@ export async function runCtl(args, io) {
       }
       if (row.life.state === 'refused') {
         await io.complain(`refused: ${terminal(row.life.rule)}\n`);
+        return 1;
+      }
+      // no coordinator runs: say so after one poll rather than wait for none
+      if (polls === 1 && !isHeld(join(root, LOCK_FILE))) {
+        await io.complain(`no coordinator runs here: request #${seq} is queued and is applied at the next start of runline work coordinator or runline work local; see runline work ctl log\n`);
         return 1;
       }
       if (clock.now() - started >= timeout) {
