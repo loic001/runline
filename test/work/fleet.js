@@ -41,7 +41,7 @@ export function fakeSpecOf({ item, run, project, numbers, account }) {
   };
 }
 
-export const fakeWrongAccounts = (machines) => machines.flatMap(({ machine, declared, seen }) => seen.filter((s) => s && declared && s !== declared).slice(0, 1).map((s) => ({ machine, why: `its attempts report account ${s}, ${declared} is declared` })));
+export const fakeWrongAccounts = (machines) => machines.flatMap(({ machine, held, seen }) => seen.filter((s) => s.account && held[s.runner] && s.account !== held[s.runner]).slice(0, 1).map((s) => ({ machine, why: `its attempts report account ${s.account}, ${held[s.runner]} is declared` })));
 
 export function fakeStoreLogs(state, machine, chunks, now) {
   for (const chunk of chunks) state.append('logs', { ...chunk, machine, at: now });
@@ -74,7 +74,7 @@ export function snapshotOf({ tasks = ATLAS_TASKS, head = SHA('1'), remote = '/fi
 export const FLEET = {
   version: 1, coordinator: 'alpha',
   accounts: { main: { kind: 'subscription', monthlyCap: null } },
-  machines: ['alpha', 'beta', 'gamma'].map((name) => ({ name, local: name === 'alpha', account: 'main', slots: 1, work: true, limits: { load: null, freeMemory: null, freeDisk: null }, only: [] })),
+  machines: ['alpha', 'beta', 'gamma'].map((name) => ({ name, local: name === 'alpha', accounts: ['main'], slots: 1, work: true, limits: { load: null, freeMemory: null, freeDisk: null }, only: [] })),
 };
 
 /**

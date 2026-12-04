@@ -2,7 +2,7 @@
 // provisional shapes until task 4.1 records a real one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_PAUSE_MS, pace, readStreamLine, totals, wrongAccounts } from '../../src/work/core/usage.js';
+import { MAX_PAUSE_MS, limitIn, pace, readStreamLine, totals, wrongAccounts } from '../../src/work/core/usage.js';
 import { deepFreeze } from './contracts/harness.js';
 
 const NOW = Date.UTC(2026, 0, 7, 12); // a Wednesday
@@ -126,14 +126,38 @@ test('an API key takes the same steps on its monthly cap, and pauses at the cap 
 // ---------------------------------------------------------------- one account per machine (4.10)
 
 test('a machine whose attempts report another account than its declared one is drained, and the status says why', () => {
+  const claude = (account) => ({ runner: 'claude', account });
   const machines = deepFreeze([
-    { machine: 'alpha', declared: 'main', seen: ['main', null, 'main'] },
-    { machine: 'beta', declared: 'main', seen: [null, 'spare', 'main', 'spare'] },
-    { machine: 'laptop', declared: null, seen: ['main'] },
-    { machine: 'viewer', declared: null, seen: [] },
+    { machine: 'alpha', held: { claude: 'main' }, seen: [claude('main'), claude(null), claude('main')] },
+    { machine: 'beta', held: { claude: 'main' }, seen: [claude(null), claude('spare'), claude('main'), claude('spare')] },
+    { machine: 'laptop', held: {}, seen: [claude('main')] },
+    { machine: 'viewer', held: {}, seen: [] },
   ]);
   assert.deepEqual(wrongAccounts(machines), [
     { machine: 'beta', why: 'its attempts report the account spare, fleet.yaml declares main: drained, no account changed' },
     { machine: 'laptop', why: 'its attempts report the account main, fleet.yaml declares none: drained, no account changed' },
   ]);
+});
+
+test('2.4: an account is compared with the machine\'s account of the runner its attempt ran', () => {
+  const machines = deepFreeze([
+    { machine: 'alpha', held: { claude: 'main', codex: 'team' }, seen: [{ runner: 'claude', account: 'main' }, { runner: 'codex', account: 'team' }] },
+    { machine: 'beta', held: { claude: 'main', codex: 'team' }, seen: [{ runner: 'codex', account: 'main' }] },
+  ]);
+  assert.deepEqual(wrongAccounts(machines), [
+    { machine: 'beta', why: 'its codex attempts report the account main, fleet.yaml declares team: drained, no account changed' },
+  ]);
+});
+
+test('2.3: the limit words of the design are a limit; the reset is the one said, else none', () => {
+  for (const words of ['Claude AI usage limit reached', 'session limit', 'Weekly limit reached', 'daily limit', 'monthly limit', "You've hit your limit", 'you’ve hit your weekly usage limit', 'Rate limit exceeded', 'rate limit reached', 'rate-limited', 'rate limited by the server', 'limit resets at 5pm', 'Quota exceeded', 'HTTP 429 Too Many Requests']) {
+    assert.ok(limitIn(words, NOW), words);
+  }
+  for (const words of ['the rate limiter is done', 'a limit of 20 rows', 'no quota here', 'requests: too many to list']) assert.equal(limitIn(words, NOW), null, words);
+  assert.deepEqual(limitIn('usage limit reached|1767790800', NOW), { resetAt: 1767790800000 });
+  const at305 = new Date(NOW);
+  at305.setHours(15, 5, 0, 0);
+  const expected = at305.getTime() >= NOW ? at305.getTime() : at305.getTime() + 86_400_000;
+  assert.deepEqual(limitIn('usage limit, try again at 3:05 PM.', NOW), { resetAt: expected });
+  assert.deepEqual(limitIn('quota exceeded', NOW), { resetAt: null });
 });

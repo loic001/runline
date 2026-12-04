@@ -5,6 +5,7 @@
 import { LEASE_MS, parseAttemptId } from './types.js';
 import { foldersOverlap } from './queue.js';
 import { PROTOCOL } from './protocol.js';
+import { DEFAULT_RUNNER, RUNNERS } from './runners.js';
 
 /** @typedef {import('./types.js').MachineRow} MachineRow */
 /** @typedef {import('./types.js').Placement} Placement */
@@ -135,18 +136,20 @@ const age = (attempt) => attempt.life.startedAt ?? attempt.orderedAt ?? 0;
 export const UNACKNOWLEDGED_SYNCS = 3;
 
 /**
- * What to do at one tick. Ready runs, the longest chain behind first, then in queue order, go to the machine with the most headroom
- * (byRoom); two runs whose folders overlap never start in the same tick. A lost lease stops
- * every attempt of its machine (`lost`), a paused account every attempt of its machines
- * (`usage`), and a machine under its memory floor its youngest attempt (`drain`), one for each
- * reading: `row.running`, the attempts its last report ran, tells which stops are already made.
- * A person's drain stops nothing; the machine takes nothing new. 3.4 to 3.6.
+ * What to do at one tick. Ready runs, the longest chain behind first, then in queue order, go to
+ * the machine with the most headroom (byRoom) among those that hold an account of the run's
+ * runner, any machine for a runner that needs none (a script); two runs whose folders overlap
+ * never start in the same tick. A lost lease stops every attempt of its machine (`lost`), a paused
+ * account every attempt of its runner on its machines (`usage`), and a machine under its memory
+ * floor its youngest attempt (`drain`), one for each reading: `row.running`, the attempts its last
+ * report ran, tells which stops are already made. A person's drain stops nothing; the machine
+ * takes nothing new. 3.4 to 3.6; runline-runners 2.4.
  * @param {{
  *   now: number, startedAt: number, coordinator: string,
- *   machines: { row: MachineRow & { running?: number }, slots: number, limits: object | null, account: string | null, pace: import('./types.js').Pace }[],
+ *   machines: { row: MachineRow & { running?: number }, slots: number, limits: object | null, paces: Partial<Record<import('./types.js').RunnerName, import('./types.js').Pace>> }[],
  *   live: import('./types.js').Attempt[],
  *   runs: { spec: import('./types.js').AttemptSpec, folders: string[], behind?: number }[],
- * }} view  `runs`: what core/attempts.js nextRun asks for, in queue order, specs built; `behind`: the item's, the longest first
+ * }} view  `paces`: the pace of the machine's account of each runner it holds; `runs`: what core/attempts.js nextRun asks for, in queue order, specs built; `behind`: the item's, the longest first
  * @param {{ overlap?: (a: string[], b: string[]) => string | null }} [parts]
  * @returns {Placement[]}
  */
@@ -161,15 +164,26 @@ export function place(view, { overlap = foldersOverlap } = {}) {
     const item = parseAttemptId(spec.id)?.item;
     if (!item || busyItems.has(item)) continue;
     if (folders.length && startedFolders.some((other) => overlap(folders, other) !== null)) continue;
-    const best = rooms.filter((r) => r.room > 0).sort(byRoom(coordinator))[0];
-    if (!best) break;
+    const runner = runnerOf(spec);
+    const best = rooms.map((r) => ({ r, name: r.name, busy: r.busy, room: roomFor(r, runner) })).filter((r) => r.room > 0).sort(byRoom(coordinator))[0]?.r;
+    if (!best) continue;
     out.push({ kind: 'start', spec, machine: best.name });
     best.room -= 1;
+    if (runner in best.caps) best.caps[runner] -= 1;
     busyItems.add(item);
     if (folders.length) startedFolders.push(folders);
   }
   return out;
 }
+
+/** The runner of an order; a v1 order, or a spec with no agent, runs the default runner's line. */
+export const runnerOf = (spec) => spec?.agent?.runner ?? DEFAULT_RUNNER;
+/** A machine's paces by runner. The view of a one-runner fleet may give one `pace`: its default runner's. */
+const pacesOf = (machine) => machine.paces ?? { [DEFAULT_RUNNER]: machine.pace };
+/** Whether a machine that holds accounts of these runners (any record keyed by runner) can run `runner`: a script needs none. */
+const canRun = (byRunner, runner) => !RUNNERS[runner].account || runner in byRunner;
+/** Room for a run of `runner`: the machine's, within what its account of that runner allows. */
+const roomFor = (room, runner) => (!canRun(room.caps, runner) ? 0 : runner in room.caps ? Math.min(room.room, room.caps[runner]) : room.room);
 
 /**
  * Runs by the longest chain of open tasks behind each, the given order (the queue's) kept for a
@@ -182,10 +196,11 @@ const criticalFirst = (runs) => runs.toSorted((a, b) => (b.behind ?? 0) - (a.beh
 
 /**
  * The stops of a tick and the room of each machine after them, as `place` reads them: a lost
- * lease stops every attempt of its machine, a paused account every attempt of its machines, a
- * machine under its memory floor its youngest attempt. A lost machine has no room.
+ * lease stops every attempt of its machine, a paused account every attempt of its runner on its
+ * machines, a machine under its memory floor its youngest attempt. A lost machine has no room.
+ * `room` is what the machine can take, `caps` what its account of each runner allows besides.
  * @param {Parameters<typeof place>[0]} view
- * @returns {{ stops: { attempt: string, why: import('./types.js').RequeueWhy }[], rooms: { name: string, busy: boolean, room: number, running: number, slots: number }[] }}
+ * @returns {{ stops: { attempt: string, why: import('./types.js').RequeueWhy }[], rooms: { name: string, busy: boolean, room: number, caps: Record<string, number>, running: number, slots: number }[] }}
  */
 function machineRooms({ now, startedAt, machines, live }) {
   const stops = [];
@@ -199,51 +214,64 @@ function machineRooms({ now, startedAt, machines, live }) {
   for (const attempt of live) if (!known.has(attempt.machine)) stop(attempt, 'lost');
 
   const rooms = [];
-  for (const { row, slots, limits, pace } of machines) {
+  for (const machine of machines) {
+    const { row, slots, limits } = machine;
+    const paces = pacesOf(machine);
     const mine = live.filter((a) => a.machine === row.name);
     if (now > renewedAt(row, startedAt) + LEASE_MS) {
       for (const attempt of mine) stop(attempt, 'lost');
-      rooms.push({ name: row.name, busy: true, room: 0, running: 0, slots });
+      rooms.push({ name: row.name, busy: true, room: 0, caps: Object.fromEntries(Object.keys(paces).map((runner) => [runner, 0])), running: 0, slots });
       continue;
     }
     for (const attempt of mine) if (attempt.life.state === 'ordered' && (attempt.unnamed ?? 0) >= UNACKNOWLEDGED_SYNCS) stop(attempt, 'lost');
-    if (pace.kind === 'paused') for (const attempt of mine) stop(attempt, 'usage');
-    else if (ramFree(row.metrics) !== null && row.metrics.ram.available < memoryFloor(row.metrics, limits)) {
+    const pausedRunner = (attempt) => paces[runnerOf(attempt.spec)]?.kind === 'paused';
+    for (const attempt of mine) if (pausedRunner(attempt)) stop(attempt, 'usage');
+    if (!mine.some(pausedRunner) && ramFree(row.metrics) !== null && row.metrics.ram.available < memoryFloor(row.metrics, limits)) {
       const keep = (row.running ?? mine.length) - 1;
       const youngest = mine.toSorted((a, b) => age(b) - age(a));
       youngest.slice(0, Math.max(0, mine.length - keep)).forEach((attempt) => stop(attempt, 'drain'));
     }
-    const running = mine.filter((a) => !stopped.has(a.id)).length;
-    const room = headroom({ slots, running, limits, metrics: row.metrics, measured: row.measured, pace, drained: Boolean(row.drained), away: Boolean(row.away), reachable: true });
-    rooms.push({ name: row.name, busy: isBusy(row.metrics), room, running, slots });
+    const running = mine.filter((a) => !stopped.has(a.id));
+    const room = headroom({ slots, running: running.length, limits, metrics: row.metrics, measured: row.measured, pace: { kind: 'free' }, drained: Boolean(row.drained), away: Boolean(row.away), reachable: true });
+    const caps = Object.fromEntries(Object.entries(paces).map(([runner, pace]) => [runner,
+      (PACED_SLOTS[pace?.kind] ?? PACED_SLOTS.none)(slots) - running.filter((a) => runnerOf(a.spec) === runner).length]));
+    rooms.push({ name: row.name, busy: isBusy(row.metrics), room, caps, running: running.length, slots });
   }
   return { stops, rooms };
 }
 
 /**
  * Why each run of a tick that `place` did not start waits, for the record of the run (6b.2):
- * `owner` when a run started in the same tick owns one of its folders; else no machine had room
- * left, and the cause is what took the room: `usage` when the accounts' pace withheld room the
- * machines had, `machine` when slots were free but no machine could take work (lost, drained,
- * away, saturated), `slots` when every slot was taken.
+ * `owner` when a run started in the same tick owns one of its folders; `runner` when no machine
+ * of the fleet holds an account of its runner; else no machine had room left for it, and the cause
+ * is what took the room: `usage` when it would have started had every account been free, `machine`
+ * when slots were free on machines that could run it but none could take work (lost, drained,
+ * away, saturated), `slots` when every such slot was taken.
  * @param {Parameters<typeof place>[0]} view  the view `place` was given
  * @param {Placement[]} placements  what `place` decided on it
  * @param {{ overlap?: (a: string[], b: string[]) => string | null }} [parts]
- * @returns {Map<string, 'slots' | 'machine' | 'usage' | 'owner'>}  item to cause, for each run not started
+ * @returns {Map<string, 'slots' | 'machine' | 'usage' | 'owner' | 'runner'>}  item to cause, for each run not started
  */
 export function whyNotStarted(view, placements, { overlap = foldersOverlap } = {}) {
-  const started = new Set(placements.filter((p) => p.kind === 'start').map((p) => parseAttemptId(p.spec.id).item));
+  const starts = placements.filter((p) => p.kind === 'start');
+  const started = new Set(starts.map((p) => parseAttemptId(p.spec.id).item));
   const startedFolders = view.runs.filter((r) => started.has(parseAttemptId(r.spec.id).item) && r.folders.length).map((r) => r.folders);
-  const total = (rooms) => rooms.reduce((sum, r) => sum + r.room, 0);
-  const paced = total(machineRooms(view).rooms);
-  const unpaced = total(machineRooms({ ...view, machines: view.machines.map((m) => ({ ...m, pace: { kind: 'free' } })) }).rooms);
-  const freeSlots = machineRooms(view).rooms.reduce((sum, r) => sum + Math.max(0, r.slots - r.running), 0);
-  const roomless = unpaced > Math.max(paced, started.size) ? 'usage' : freeSlots > started.size ? 'machine' : 'slots';
+  const free = { kind: 'free' };
+  const unpaced = place({ ...view, machines: view.machines.map((m) => ({ ...m, paces: Object.fromEntries(Object.keys(pacesOf(m)).map((runner) => [runner, free])) })) }, { overlap });
+  const startsUnpaced = new Set(unpaced.filter((p) => p.kind === 'start').map((p) => parseAttemptId(p.spec.id).item));
+  const { rooms } = machineRooms(view);
   const out = new Map();
   for (const { spec, folders } of view.runs) {
     const item = parseAttemptId(spec.id)?.item;
     if (!item || started.has(item)) continue;
-    out.set(item, folders.length && startedFolders.some((other) => overlap(folders, other) !== null) ? 'owner' : roomless);
+    const runner = runnerOf(spec);
+    const able = rooms.filter((r) => canRun(r.caps, runner));
+    const freeSlots = able.reduce((sum, r) => sum + Math.max(0, r.slots - r.running), 0);
+    const startedThere = starts.filter((p) => able.some((r) => r.name === p.machine)).length;
+    out.set(item, folders.length && startedFolders.some((other) => overlap(folders, other) !== null) ? 'owner'
+      : !view.machines.some((m) => canRun(pacesOf(m), runner)) ? 'runner'
+        : startsUnpaced.has(item) ? 'usage'
+          : freeSlots > startedThere ? 'machine' : 'slots');
   }
   return out;
 }

@@ -78,6 +78,25 @@ export async function firstLine(stream, most = MAX_LINE) {
   return text.length <= most ? text : null;
 }
 
+/**
+ * Why a line of an older version than PROTOCOL is refused on the wire, or null. The state still
+ * reads a v1 row kept across an upgrade (READS); a machine that speaks v1 now runs an order it
+ * cannot read whole, so it is told to update and given no work (2.2).
+ * @param {string} line
+ * @param {string} machine
+ * @returns {string | null}
+ */
+export function olderThanThis(line, machine) {
+  let v;
+  try {
+    v = JSON.parse(line)?.v;
+  } catch {
+    return null; // not JSON: receive refuses it, with its own words
+  }
+  // a later version is an older coordinator: receive says the version it does not know
+  return Number.isInteger(v) && v < PROTOCOL ? `this coordinator speaks v${PROTOCOL}: update runline on ${machine}` : null;
+}
+
 /** Reads one line on stdin, writes one on stdout. Gives the exit code: 0 orders, 1 refused, 2 misused. */
 export async function runSync(args, io) {
   const { print, complain, cwd = process.cwd(), stdin = process.stdin, now = Date.now, holdMs = HOLD_MS } = io;
@@ -92,6 +111,11 @@ export async function runSync(args, io) {
   const line = await firstLine(stdin);
   if (line === null) {
     await print(`${refusal(`not one line of ${MAX_LINE} characters at most`)}\n`);
+    return 1;
+  }
+  const old = olderThanThis(line, machine);
+  if (old) {
+    await print(`${refusal(old)}\n`);
     return 1;
   }
   const { STATE_FILE, openState } = await import('./state.js');

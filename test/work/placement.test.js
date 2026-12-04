@@ -16,15 +16,20 @@ const metrics = ({ cores = 32, load = 2, ram = 64, free = 60, disk = 0.8, pressu
 });
 const room = (more) => headroom({ slots: 4, running: 0, limits: null, metrics: metrics(), measured: MEASURED, pace: { kind: 'free' }, drained: false, away: false, reachable: true, ...more });
 
-/** A machine of the view: its row as the coordinator keeps it, its slots, limits, account and pace. */
-const machine = (name, { slots = 4, m = {}, limits = null, pace = { kind: 'free' }, row = {} } = {}) => ({
-  row: { name, lastSyncAt: NOW - 5_000, metrics: metrics(m), accountSeen: 'main', away: null, drained: null, measured: MEASURED, ...row },
-  slots, limits, account: 'main', pace,
+/** A machine of the view: its row as the coordinator keeps it, its slots, limits, and the pace of its account of each runner it holds (Claude's by default). */
+const machine = (name, { slots = 4, m = {}, limits = null, pace = { kind: 'free' }, paces = { claude: pace }, row = {} } = {}) => ({
+  row: { name, lastSyncAt: NOW - 5_000, metrics: metrics(m), away: null, drained: null, measured: MEASURED, ...row },
+  slots, limits, paces,
 });
-const run = (task, folders = []) => ({ spec: { ...ORDERS.run[0], id: `atlas/billing/${task}/a1`, task, branch: `run/billing/${task}/a1`, folders }, folders });
-const live = (id, on, startedAt, state = 'running') => ({
+const AGENTS = {
+  careful: { name: 'careful', runner: 'claude', model: 'opus', effort: 'high', argv: ['claude', '-p', '{text}'] },
+  quick: { name: 'quick', runner: 'codex', model: 'gpt-5-codex', effort: 'low', argv: ['codex', 'exec', '{text}'] },
+  codegen: { name: 'codegen', runner: 'script', model: null, effort: null, argv: ['npm', 'run', 'db:generate'] },
+};
+const run = (task, folders = [], agent = null) => ({ spec: { ...ORDERS.run[0], id: `atlas/billing/${task}/a1`, task, branch: `run/billing/${task}/a1`, folders, ...(agent && { agent: AGENTS[agent] }) }, folders });
+const live = (id, on, startedAt, state = 'running', agent = null) => ({
   id, item: id.replace(/\/a\d+$/, ''), n: 1, kind: 'work', machine: on, branch: null, from: 'c'.repeat(40), orderedAt: startedAt,
-  life: state === 'running' ? { state, startedAt, head: null } : { state },
+  life: state === 'running' ? { state, startedAt, head: null } : { state }, ...(agent && { spec: { ...ORDERS.run[0], id, agent: AGENTS[agent] } }),
 });
 const view = (more) => ({ now: NOW, startedAt: NOW - 3_600_000, coordinator: 'alpha', machines: [], live: [], runs: [], ...more });
 const starts = (decisions) => decisions.filter((d) => d.kind === 'start').map((d) => [d.spec.task, d.machine]);
@@ -241,4 +246,52 @@ test('on a snapshot of a plan, the queue and placement agree: the chain takes th
     assert.deepEqual(starts(place(v)).map(([task]) => task), ['1.2']);
     assert.deepEqual(notStarted(v), { 'atlas/billing/3.2': 'owner' });
   }
+});
+
+// ---------------------------------------------------------------- accounts per runner (2.4, work-agents "Accounts per runner")
+
+const FREE = { kind: 'free' };
+/** alpha holds main (claude) and team (codex); beta holds main only. */
+const twoRunners = (alpha = {}, beta = {}) => [machine('alpha', { paces: { claude: FREE, codex: FREE, ...alpha } }), machine('beta', { paces: { claude: FREE, ...beta } })];
+const by = (decisions) => Object.fromEntries(decisions.filter((d) => d.kind === 'start').map((d) => [d.spec.task, d.machine]));
+
+test('2.4: items on quick (codex) go to alpha only; careful and codegen (script) to either', () => {
+  const runs = [run('1.1', [], 'quick'), run('1.2', [], 'careful'), run('1.3', [], 'quick'), run('1.4', [], 'codegen'), run('1.5', [], 'quick'), run('1.6', [], 'careful')];
+  const placed = by(place(view({ machines: twoRunners(), runs })));
+  assert.deepEqual(placed, { 1.1: 'alpha', 1.2: 'beta', 1.3: 'alpha', 1.4: 'beta', 1.5: 'alpha', 1.6: 'beta' });
+  const full = by(place(view({ machines: twoRunners(), live: ['2.1', '2.2', '2.3', '2.4'].map((t) => live(`atlas/search/${t}/a1`, 'alpha', NOW - 60_000, 'running', 'careful')), runs })));
+  assert.deepEqual(full, { 1.2: 'beta', 1.4: 'beta', 1.6: 'beta' }, 'alpha full: the codex items wait, the others take beta');
+  assert.deepEqual(notStarted(view({ machines: twoRunners(), live: ['2.1', '2.2', '2.3', '2.4'].map((t) => live(`atlas/search/${t}/a1`, 'alpha', NOW - 60_000, 'running', 'careful')), runs })),
+    { 'atlas/billing/1.1': 'slots', 'atlas/billing/1.3': 'slots', 'atlas/billing/1.5': 'slots' });
+});
+
+test('2.4: with no machine holding an account of codex, a ready item on quick is not started, its cause runner', () => {
+  const v = view({ machines: [machine('alpha'), machine('beta')], runs: [run('1.1', [], 'quick'), run('1.2', [], 'careful'), run('1.3', [], 'codegen')] });
+  assert.deepEqual(by(place(v)), { 1.2: 'alpha', 1.3: 'beta' });
+  assert.deepEqual(notStarted(v), { 'atlas/billing/1.1': 'runner' });
+});
+
+test('2.4: a script needs no account: it runs on a machine that holds only another runner\'s', () => {
+  const codexOnly = machine('gamma', { paces: { codex: FREE } });
+  assert.deepEqual(by(place(view({ machines: [codexOnly], runs: [run('1.1', [], 'codegen'), run('1.2', [], 'careful')] }))), { 1.1: 'gamma' });
+  assert.deepEqual(notStarted(view({ machines: [codexOnly], runs: [run('1.2', [], 'careful')] })), { 'atlas/billing/1.2': 'runner' });
+});
+
+test('2.4: the codex account of alpha at its limit: alpha starts no codex item until the reset, still claude and script items, and stops only its codex attempts', () => {
+  const paused = { kind: 'paused', resetAt: NOW + 3_600_000 };
+  const lives = [live('atlas/search/2.1/a1', 'alpha', NOW - 60_000, 'running', 'quick'), live('atlas/search/2.2/a1', 'alpha', NOW - 60_000, 'running', 'careful'), live('atlas/search/2.3/a1', 'alpha', NOW - 60_000, 'running', 'codegen')];
+  const v = view({ machines: [machine('alpha', { paces: { claude: FREE, codex: paused } })], live: lives, runs: [run('1.1', [], 'quick'), run('1.2', [], 'careful'), run('1.3', [], 'codegen')] });
+  const decisions = place(v);
+  assert.deepEqual(stops(decisions), [['atlas/search/2.1/a1', 'usage']]);
+  assert.deepEqual(by(decisions), { 1.2: 'alpha', 1.3: 'alpha' });
+  assert.deepEqual(notStarted(v), { 'atlas/billing/1.1': 'usage' });
+  const after = view({ ...v, machines: [machine('alpha', { paces: { claude: FREE, codex: FREE } })], live: [] });
+  assert.deepEqual(by(place(after)), { 1.1: 'alpha', 1.2: 'alpha', 1.3: 'alpha' }, 'its pace free again after the reset');
+});
+
+test('2.4: each account paces its own runner: claude at half pace halves the claude items only', () => {
+  const half = { kind: 'half', percent: 85, window: 'week' };
+  const v = view({ machines: [machine('alpha', { slots: 4, paces: { claude: half, codex: FREE } })], runs: [run('1.1', [], 'careful'), run('1.2', [], 'careful'), run('1.3', [], 'careful'), run('1.4', [], 'quick'), run('1.5', [], 'quick')] });
+  assert.deepEqual(by(place(v)), { 1.1: 'alpha', 1.2: 'alpha', 1.4: 'alpha', 1.5: 'alpha' });
+  assert.deepEqual(notStarted(v), { 'atlas/billing/1.3': 'usage' });
 });

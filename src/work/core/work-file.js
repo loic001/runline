@@ -6,7 +6,7 @@
 
 import { named, open } from './shape.js';
 import { nearest } from './words.js';
-import { DEFAULT_RUNNER, EFFORTS, RUNNERS, RUNNER_NAMES } from './runners.js';
+import { DEFAULT_RUNNER, EFFORTS, RUNNERS, RUNNER_NAMES, argvOf } from './runners.js';
 import { FIXES_DEFAULT } from './types.js';
 
 export const WORK_FILE = '.runline/work.yaml';
@@ -82,7 +82,7 @@ function openQuote(command) {
 }
 
 /** The agent an attempt runs when `agents.command` is not written (docs/work-architecture.md). */
-export const AGENT_COMMAND_DEFAULT = 'claude -p {text} --output-format stream-json --verbose';
+export const AGENT_COMMAND_DEFAULT = argvOf({ name: 'default', runner: DEFAULT_RUNNER, model: null, effort: null, command: null }).join(' ');
 const STAGE_DEFAULTS = {
   from: 'merges: the first stage takes the newest merged commit',
   soak: 'none: the commit passes when its check passes',

@@ -3,7 +3,7 @@
 // machine agent, and only the outside world faked: ssh (a transport that runs the forced
 // command `runline work sync --machine <name>`), the agent (a scripted command, agent.mjs),
 // the machines' readings, and the clock, which moves only when a round moves it.
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -35,7 +35,7 @@ export const SEARCH = tasksMd([
 export const ITEMS = ['billing/1.1', 'billing/1.2', 'billing/2.1', 'billing/2.2', 'search/1.1', 'search/1.2', 'search/1.3', 'search/2.1'].map((t) => `atlas/${t}`);
 export const ORDER = [['billing/1.1', 'billing/1.2'], ['billing/2.1', 'billing/2.2'], ['search/1.1', 'search/1.2'], ['search/1.2', 'search/1.3'], ['search/1.3', 'search/2.1'], ['billing/2.1', 'search/1.2']].map((pair) => pair.map((t) => `atlas/${t}`));
 
-const workYaml = ({ small, search, forbid = [] }) => `version: 1
+const workYaml = ({ small, search, forbid = [], runners = false }) => `version: 1
 project: atlas
 integration: integ/main
 run:
@@ -57,8 +57,12 @@ agents:
   rules: .runline/rules.md
   timeLimit: 30m
   attempts: 3
-  command: node ${AGENT} {file}
-guard:
+${runners ? `  use:
+    careful: { runner: claude, model: opus, effort: high }
+    quick: { runner: codex, model: gpt-5-codex, effort: low }
+  default: careful
+` : `  command: node ${AGENT} {file}
+`}guard:
   mergeEnv: [FAULTS, E2E_PLAN, E2E_DIR]
 ${forbid.length ? `  forbid: [${forbid.join(', ')}]\n` : ''}release:
   stages:
@@ -98,14 +102,14 @@ const FILES = {
   ].join('\n'),
 };
 
-const FLEET = `version: 1
+const fleetYaml = ({ runners }) => `version: 1
 coordinator: alpha
 accounts:
   main: subscription
-machines:
+${runners ? '  team: { kind: subscription, runner: codex }\n' : ''}machines:
   alpha:
     local: true
-    account: main
+    account: ${runners ? '[main, team]' : 'main'}
     slots: 2
   beta:
     ssh: dev@10.0.0.12
@@ -118,16 +122,20 @@ machines:
  * @param {{ small?: boolean, search?: boolean, plan?: Record<string, object>, faults?: string[], forbid?: string[], check?: string }} [options]
  *   small: billing group 1 alone (two tasks); search: the change search too (by default, unless small);
  *   plan: the agent's faults (agent.mjs); faults: stages whose check is red; forbid: the work file's guard.forbid;
- *   check: a task of billing tagged `[check: lint]`
+ *   check: a task of billing tagged `[check: lint]`;
+ *   runners: two runners, careful (claude, the default) and quick (codex), each task of billing named here tagged
+ *   `[agent: quick]`; alpha holds main (claude) and team (codex), beta main only; `claude` and `codex` on the
+ *   path are runner-bin.cjs, which records each argument list in E2E_DIR/argv
  */
-export function world({ small = false, search = !small, plan = {}, faults = [], forbid = [], check = null } = {}) {
+export function world({ small = false, search = !small, plan = {}, faults = [], forbid = [], check = null, runners = null } = {}) {
   const tasks = small ? tasksMd([['1. Store', ['1.1 Add the accounts table', false], ['1.2 Add the invoices table', false]]]) : BILLING;
-  const billing = check ? tasks.replace(new RegExp(`^(- \\[ \\] ${check.replace('.', '\\.')} .*)$`, 'm'), '$1 [check: lint]') : tasks;
-  const repo = fakeRepo({ files: { ...FILES, '.runline/work.yaml': workYaml({ small, search, forbid }), 'openspec/changes/billing/tasks.md': billing, ...(search ? { 'openspec/changes/search/tasks.md': SEARCH } : {}) } });
+  const tag = (text, task, words) => text.replace(new RegExp(`^(- \\[ \\] ${task.replace('.', '\\.')} .*)$`, 'm'), `$1 ${words}`);
+  const billing = [...(check ? [[check, '[check: lint]']] : []), ...(runners ?? []).map((task) => [task, '[agent: quick]'])].reduce((text, [task, words]) => tag(text, task, words), tasks);
+  const repo = fakeRepo({ files: { ...FILES, '.runline/work.yaml': workYaml({ small, search, forbid, runners: Boolean(runners) }), 'openspec/changes/billing/tasks.md': billing, ...(search ? { 'openspec/changes/search/tasks.md': SEARCH } : {}) } });
   const top = join(repo.folder, '..');
   // the person's checkout is the coordinator's folder: fleet.yaml and the state sit beside the project
   const root = repo.folder;
-  writeFileSync(join(root, '.runline/fleet.yaml'), FLEET);
+  writeFileSync(join(root, '.runline/fleet.yaml'), fleetYaml({ runners: Boolean(runners) }));
   writeFileSync(join(root, '.runline/notes.txt'), 'a file of the person, never tracked\n');
   const dirs = { deploys: join(top, 'deploys'), faults: join(top, 'faults'), agent: join(top, 'agent') };
   for (const dir of [dirs.faults, dirs.agent]) mkdirSync(dir, { recursive: true });
@@ -135,7 +143,17 @@ export function world({ small = false, search = !small, plan = {}, faults = [], 
   for (const stage of faults) writeFileSync(join(dirs.faults, `check-${stage}`), '');
   const planFile = join(top, 'plan.json');
   writeFileSync(planFile, JSON.stringify(plan));
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME ?? tmpdir(), DEPLOY_LOG: dirs.deploys, FAULTS: dirs.faults, E2E_PLAN: planFile, E2E_DIR: dirs.agent };
+  // two runners: their commands are runner-bin.cjs, first on the path of the machines and of the coordinator's merge review
+  const bin = join(top, 'bin');
+  if (runners) {
+    mkdirSync(bin, { recursive: true });
+    for (const name of ['claude', 'codex']) {
+      writeFileSync(join(bin, name), `#!/bin/sh\nexec '${process.execPath}' '${join(import.meta.dirname, 'runner-bin.cjs')}' ${name} "$@"\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+  }
+  const PATH = runners ? `${bin}:${process.env.PATH}` : process.env.PATH;
+  const env = { PATH, HOME: process.env.HOME ?? tmpdir(), DEPLOY_LOG: dirs.deploys, FAULTS: dirs.faults, E2E_PLAN: planFile, E2E_DIR: dirs.agent };
   const clock = fakeClock();
   const said = [];
   const violations = [];
@@ -166,7 +184,7 @@ export function world({ small = false, search = !small, plan = {}, faults = [], 
   const machines = {};
   for (const name of ['alpha', 'beta']) {
     const folder = join(top, name);
-    const runner = createRunner({ clock, folder, env: { PATH: env.PATH, HOME: env.HOME, E2E_PLAN: planFile, E2E_DIR: dirs.agent } });
+    const runner = createRunner({ clock, folder, env: { PATH, HOME: env.HOME, E2E_PLAN: planFile, E2E_DIR: dirs.agent } });
     const transport = forcedSync(name);
     const agent = createMachine({ clock, machine: name, transport, runner, measure: async () => ROOMY, folder });
     machines[name] = { runner, transport, agent, folder };

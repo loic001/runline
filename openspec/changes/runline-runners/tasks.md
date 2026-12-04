@@ -13,10 +13,10 @@ Every code task starts with a failing test. Agents are fakes except in 2.5, 6.4 
 
 ## 2. Runners and one contract
 
-- [ ] 2.1 Write the runner table in `src/work/core/runners.js` (command line, model, effort, last-message reader, usage reader), test first, and verify the argument vector of each row for an agent with and without model and effort, and that no other file of `src` names a runner
-- [ ] 2.2 Carry the agent in the orders line as `agent: { name, runner, model, effort, argv }` and move the protocol to `v: 2`, test first in `test/work/contracts/protocol.test.js`, and verify a `v: 1` line is refused with a reason naming the version and the machine runs `argv` only
-- [ ] 2.3 Read the last message, usage and limits with the runner's readers in `src/work/attempt.js` and `src/work/core/usage.js`, test first with fake streams of each runner, and verify a Claude review still gives its findings, a Codex "try again at 3:05 PM." pauses until then, and "quota exceeded" is a limit
-- [ ] 2.4 Place an item only on a machine with an account of its runner, a script anywhere, and add the cause `runner` to `whyNotStarted` and the report, test first in `test/work/placement.test.js`, and verify the scenarios of work-agents "Accounts per runner"
+- [x] 2.1 Write the runner table in `src/work/core/runners.js` (command line, model, effort, last-message reader, usage reader), test first, and verify the argument vector of each row for an agent with and without model and effort, and that no other file of `src` names a runner
+- [x] 2.2 Carry the agent in the orders line as `agent: { name, runner, model, effort, argv }` and move the protocol to `v: 2`, test first in `test/work/contracts/protocol.test.js`, and verify a `v: 1` line is refused with a reason naming the version and the machine runs `argv` only
+- [x] 2.3 Read the last message, usage and limits with the runner's readers in `src/work/attempt.js` and `src/work/core/usage.js`, test first with fake streams of each runner, and verify a Claude review still gives its findings, a Codex "try again at 3:05 PM." pauses until then, and "quota exceeded" is a limit
+- [x] 2.4 Place an item only on a machine with an account of its runner, a script anywhere, and add the cause `runner` to `whyNotStarted` and the report, test first in `test/work/placement.test.js`, and verify the scenarios of work-agents "Accounts per runner"
 - [ ] 2.5 Run one small task with `codex` and one with `opencode` on a real account, record the usage, limit and last-message fields, and verify the rows of the runner table against a redacted sample in `docs/work.md`, changing a row that differs
   - Note: as 4.1 of `runline-work` for Claude. Until a row passes here, its usage is `unread`.
 

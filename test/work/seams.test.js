@@ -128,8 +128,8 @@ test('a machine whose attempts report another account is drained, no account cha
   const { why } = fleet.state.get('machines', 'beta').drained;
   assert.match(why, /spare/);
   assert.match(fleet.state.list('requests').at(-1).life.result, new RegExp(`beta drained by runline \\(${why.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`));
-  assert.deepEqual(FLEET.machines.find((m) => m.name === 'beta').account, 'main', 'the declared account is not changed');
-  assert.equal(fleet.state.get('machines', 'beta').accountSeen, 'spare');
+  assert.deepEqual(FLEET.machines.find((m) => m.name === 'beta').accounts, ['main'], 'the declared account is not changed');
+  assert.deepEqual(fleet.state.get('machines', 'beta').accountsSeen, { claude: 'spare' });
   await fleet.round();
   assert.equal(fleet.state.list('attempts', (a) => a.machine === 'beta' && a.n > 1).length, 0, 'a drained machine takes nothing new');
 });

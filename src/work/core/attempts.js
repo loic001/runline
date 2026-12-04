@@ -1,7 +1,8 @@
 // What one attempt is told and what it proved (part C, tasks 4.2 to 4.5). Pure.
 
 import { FOUND_LINES, WANTING, attemptBranch, attemptId } from './types.js';
-import { agentsOf } from './work-file.js';
+import { agentsOf, reviewerOf } from './work-file.js';
+import { RUNNERS, argvOf } from './runners.js';
 
 /** @typedef {import('./types.js').Attempt} Attempt */
 /** @typedef {import('./types.js').AttemptSpec} AttemptSpec */
@@ -344,28 +345,35 @@ export function failWords(reason) {
 const NO_VERDICT = 'the review ended without a verdict: no "finding: " line and no "review: clean" line';
 
 /**
- * What a review said, from the lines of its output: the `result` text of a stream-json agent, or
- * the plain lines of another. Each "finding: " line is a finding; "review: clean" alone is none;
- * neither is a finding of its own, so a silent review never passes. 4.4.
- * @param {string[]} lines
+ * What a review said, from the messages its runner's reader gives (core/runners.js `readLine`):
+ * Claude's result, Codex's agent messages, the plain lines of another. Each "finding: " line is a
+ * finding; "review: clean" alone is none; neither is a finding of its own, so a silent review
+ * never passes. 4.4; runline-runners 2.3.
+ * @param {string[]} messages
  * @returns {string[]}
  */
-export function findingsOf(lines) {
-  const said = [];
-  for (const line of lines) {
-    let value;
-    try {
-      value = JSON.parse(line);
-    } catch {
-      value = undefined;
-    }
-    if (value && typeof value === 'object') {
-      if (value.type === 'result' && typeof value.result === 'string') said.push(...value.result.split('\n'));
-    } else said.push(line);
-  }
+export function findingsOf(messages) {
+  const said = messages.flatMap((message) => message.split('\n'));
   const findings = said.map((line) => line.match(/^\s*finding:\s*(.*?)\s*$/i)?.[1]).filter(Boolean);
   if (findings.length) return findings;
   return said.some((line) => /^\s*review:\s*clean\s*$/i.test(line)) ? [] : [NO_VERDICT];
+}
+
+/**
+ * The agent an order names: the task's, or for a review one of another runner when the project
+ * declares two (reviewerOf); a script's work is reviewed by the reviewer of the default agent.
+ * Null when no agent can read a review (a project of scripts only). 2.2.
+ * @param {import('./types.js').AgentPlan} plan
+ * @param {string | undefined} name  the item's agent; none: the default
+ * @param {import('./types.js').AttemptKind} kind
+ * @returns {import('./types.js').AgentOrder | null}
+ */
+function agentOrder(plan, name, kind) {
+  const worker = name ?? plan.default;
+  const chosen = kind !== 'review' ? worker : reviewerOf(plan, RUNNERS[plan.use[worker]?.runner]?.line ? worker : plan.default);
+  const agent = plan.use[chosen];
+  if (!agent) return null;
+  return { name: chosen, runner: agent.runner, model: agent.model ?? null, effort: agent.effort ?? null, argv: argvOf(agent) };
 }
 
 /**
@@ -389,6 +397,7 @@ export function specOf({ item, run, project, numbers, account }) {
     rules: project.rules ?? '',
     tests: { full: work.tests.full, folders: { ...work.tests.folders } },
     command: work.agents.command ?? null,
+    agent: agentOrder(agentsOf(work), item.agent, run.run),
     timeLimitMs: work.agents.timeLimit.ms,
     removeEnv: [...work.guard.removeEnv], mergeEnv: [...work.guard.mergeEnv], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
     account,

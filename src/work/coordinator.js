@@ -18,12 +18,13 @@ import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
 import { REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId, stageBranch } from './core/types.js';
 import { encode, parseReport } from './core/protocol.js';
 import { releaseElsewhere } from './core/report.js';
-import { adoptable, attemptAfter, fleetLimits, isLive, itemState, ordersFor, place, sameOrders, whyNotStarted } from './core/placement.js';
+import { adoptable, attemptAfter, fleetLimits, isLive, itemState, ordersFor, place, runnerOf, sameOrders, whyNotStarted } from './core/placement.js';
 import { buildQueue } from './core/queue.js';
 import { highestPresent, numberedName, reserve } from './core/numbers.js';
 import { nextRun, specOf } from './core/attempts.js';
 import { agentsOf } from './core/work-file.js';
 import { pace, wrongAccounts } from './core/usage.js';
+import { DEFAULT_RUNNER, accountsOf } from './core/runners.js';
 import { printable } from './core/secret.js';
 import { git as realGit } from './git.js';
 import { storeLogs, pruneLogs } from './logs.js';
@@ -109,7 +110,7 @@ export function createCoordinator(deps) {
     }
     if (!state.get('meta', 'branches') && allRead) await rebuildFrom(snapshots, now);
 
-    applyInbox(state, parts, now, { declared: new Map(fleet.machines.map((m) => [m.name, m.account ?? null])), say });
+    applyInbox(state, parts, now, { held: new Map(fleet.machines.map((m) => [m.name, accountsOf(fleet, m)])), say });
     const queues = snapshots.map((snapshot) => ({ snapshot, queue: parts.buildQueue({ work: snapshot.work, tasks: snapshot.tasks, active: activeItems(state, snapshot.work.project) }) }));
     parts.applyRequests(state, (at) => ctlView(state, queues, fleet, at), now);
     if (state.get('meta', 'branches')) decide(fleet, queues, now);
@@ -160,12 +161,14 @@ export function createCoordinator(deps) {
 
   function decide(fleet, queues, now) {
     const machines = fleet.machines.map((m) => ({ m, row: state.get('machines', m.name) ?? emptyMachine(m.name) }));
-    const declared = new Map(fleet.machines.map((m) => [m.name, m.account]));
-    const wrong = parts.wrongAccounts(machines.map(({ m, row }) => ({ machine: m.name, declared: m.account, seen: row.accountSeen ? [row.accountSeen] : [] })));
+    const held = new Map(fleet.machines.map((m) => [m.name, accountsOf(fleet, m)]));
+    const wrong = parts.wrongAccounts(machines.map(({ m, row }) => ({
+      machine: m.name, held: held.get(m.name), seen: Object.entries(row.accountsSeen ?? {}).map(([runner, account]) => ({ runner, account })),
+    })));
     const usage = state.list('usage', (u) => u.at > now - USAGE_READ_MS);
     const cleared = clearedOf(state);
     const paces = new Map(Object.entries(fleet.accounts ?? {}).map(([label, account]) => [label, parts.pace({
-      samples: usage.filter((u) => u.account === label || (u.account === null && declared.get(u.machine) === label)),
+      samples: usage.filter((u) => u.account === label || (u.account === null && held.get(u.machine)?.[DEFAULT_RUNNER] === label)),
       account: { label, kind: account.kind, monthlyCapUsd: account.monthlyCap ?? null }, now, clearedAt: cleared[label] ?? null,
     })]));
     const attempts = state.list('attempts');
@@ -216,9 +219,10 @@ export function createCoordinator(deps) {
       const numbersOf = (item) => reservations.filter((r) => r.item === item.id && r.state === 'held')
         .map((r) => ({ resource: r.resource, number: r.number, name: parts.numberedName(work.numbered[r.resource].name, r.number) }));
       // a spec that cannot be built (an attempt number past a999) stops its item alone, said, and the tick goes on
-      const specFor = (item, run, account) => {
+      // the account is the machine's account of the spec's runner, set where the machine is known
+      const specFor = (item, run) => {
         try {
-          return parts.specOf({ item, run, project: snapshot, numbers: numbersOf(item), account });
+          return parts.specOf({ item, run, project: snapshot, numbers: numbersOf(item), account: null });
         } catch (error) {
           states.set(item.id, { state: 'stopped', cause: `its next attempt cannot be ordered: ${error.message}` });
           return null;
@@ -227,26 +231,26 @@ export function createCoordinator(deps) {
       for (const { item, next, rows } of wanted) {
         const n = Math.max(next.n, (rows.at(-1)?.n ?? 0) + 1, (branches[item.id]?.n ?? 0) + 1);
         const from = next.from ?? snapshot.integrationHead;
-        const spec = from ? specFor(item, { ...next, n, from }, null) : null;
+        const spec = from ? specFor(item, { ...next, n, from }) : null;
         if (spec) runs.push({ spec, folders: item.folders, behind: item.behind });
       }
       // an attempt adopted after a rebuild gets its spec back, so its orders name it
       for (const { item, row } of adopted) {
-        const spec = specFor(item, { run: row.kind, n: row.n, from: row.from }, declared.get(row.machine) ?? null);
-        if (spec) filled.push({ id: row.id, spec });
+        const spec = specFor(item, { run: row.kind, n: row.n, from: row.from });
+        if (spec) filled.push({ id: row.id, spec: { ...spec, account: held.get(row.machine)?.[runnerOf(spec)] ?? null } });
       }
     }
 
     const view = {
       now, startedAt, coordinator: me, live, runs,
       machines: machines.map(({ m, row }) => ({
-        row: { ...row, drained: row.drained ?? drainOf(wrong, m.name, now) }, slots: m.slots ?? 0, limits: fleetLimits(m.limits), account: m.account ?? null,
-        pace: paces.get(m.account) ?? { kind: 'none', percent: 100, window: 'no account', resetAt: null },
+        row: { ...row, drained: row.drained ?? drainOf(wrong, m.name, now) }, slots: m.slots ?? 0, limits: fleetLimits(m.limits),
+        paces: Object.fromEntries(Object.entries(held.get(m.name)).map(([runner, label]) => [runner, paces.get(label) ?? { kind: 'none', percent: 100, window: 'no account', resetAt: null }])),
       })),
     };
     const decisions = place(view);
     for (const [item, cause] of whyNotStarted(view, decisions)) states.set(item, { ...states.get(item), cause });
-    const slots = Object.fromEntries(fleet.machines.map((m) => [m.name, { slots: m.work === false ? 0 : m.slots ?? 0, account: m.account ?? null }]));
+    const slots = Object.fromEntries(fleet.machines.map((m) => [m.name, { slots: m.work === false ? 0 : m.slots ?? 0, accounts: held.get(m.name) }]));
 
     state.transaction(() => {
       for (const r of reserved) state.put('reservations', { ...r, id: `${r.project}/${r.resource}/${r.number}` });
@@ -261,7 +265,7 @@ export function createCoordinator(deps) {
           const { item, n } = parseAttemptId(spec.id);
           state.put('attempts', {
             id: spec.id, item, n, kind: spec.kind, machine, branch: spec.branch, from: spec.from, orderedAt: now,
-            life: { state: 'ordered' }, pushed: null, spec: { ...spec, account: declared.get(machine) ?? null },
+            life: { state: 'ordered' }, pushed: null, spec: { ...spec, account: held.get(machine)?.[runnerOf(spec)] ?? null },
           });
           states.set(item, { state: 'running', cause: spec.kind, machine, attempt: spec.id });
         } else if (decision.kind === 'stop') {
@@ -306,7 +310,7 @@ export function createCoordinator(deps) {
   return { tick, run };
 }
 
-const emptyMachine = (name) => ({ name, lastSyncAt: null, metrics: null, accountSeen: null, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1e9 } });
+const emptyMachine = (name) => ({ name, lastSyncAt: null, metrics: null, accountsSeen: {}, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1e9 } });
 const drainOf = (wrong, machine, now) => {
   const found = wrong.find((w) => w.machine === machine);
   return found ? { by: 'runline', why: found.why, at: now } : null;
@@ -325,23 +329,24 @@ function activeItems(state, project) {
 
 /**
  * Step 2: each inbox row after the last applied, in its own transaction with the mark of the
- * last applied seq, so a crash applies it again whole or not at all. `declared`: the account
- * fleet.yaml gives each machine; a usage sample naming another is dropped and said.
- * @param {{ declared?: Map<string, string | null>, say?: (line: string) => void }} [fleet]
+ * last applied seq, so a crash applies it again whole or not at all. `held`: the account of each
+ * runner fleet.yaml gives each machine (accountsOf); a usage sample naming another account than
+ * the machine's of its attempt's runner is dropped and said.
+ * @param {{ held?: Map<string, Partial<Record<import('./core/types.js').RunnerName, string>>>, say?: (line: string) => void }} [fleet]
  */
-export function applyInbox(state, parts, now, { declared = new Map(), say = () => {} } = {}) {
+export function applyInbox(state, parts, now, { held = new Map(), say = () => {} } = {}) {
   const after = state.get('meta', 'inbox')?.seq ?? 0;
   const branches = state.get('meta', 'branches');
   for (const row of state.since('inbox', after)) {
     state.transaction(() => {
       const got = parseReport(row.line, row.machine);
-      if (got.ok) applyReport(state, parts, row, got.report, branches, now, { account: declared.get(got.report.machine) ?? null, say });
+      if (got.ok) applyReport(state, parts, row, got.report, branches, now, { held: held.get(got.report.machine) ?? {}, say });
       state.put('meta', { name: 'inbox', seq: row.seq });
     });
   }
 }
 
-function applyReport(state, parts, received, report, branches, now, { account, say }) {
+function applyReport(state, parts, received, report, branches, now, { held, say }) {
   const machine = report.machine;
   const before = state.get('machines', machine) ?? emptyMachine(machine);
   // an ordered attempt this report does not name: one more report its machine has not taken it in
@@ -369,20 +374,25 @@ function applyReport(state, parts, received, report, branches, now, { account, s
     // the end on the coordinator's clock, beside the one the machine said: the report reads this one
     if (next) state.put('attempts', isLive(next) ? next : { ...next, endSeenAt: received.at });
   }
-  // a machine speaks for its own account only: a sample naming another is dropped, and said
+  // a machine speaks for its own account of each runner only: a sample naming another is dropped, and said
+  const runnerOfSample = (u) => runnerOf(state.get('attempts', u.attempt)?.spec);
+  const own = (u) => held[runnerOfSample(u)] ?? null;
   const fresh = report.usage.filter((u) => u.at > (before.usageUpTo ?? 0));
-  const others = fresh.filter((u) => u.account !== null && u.account !== account);
+  const others = fresh.filter((u) => u.account !== null && u.account !== own(u));
   for (const sample of fresh) if (!others.includes(sample)) state.append('usage', { ...sample, machine });
-  for (const [other, n] of Map.groupBy(others, (u) => u.account)) say(`${machine} reported ${n.length} usage sample${n.length === 1 ? '' : 's'} for the account ${printable(other)}, not its own ${account ?? 'none'}: dropped`);
+  for (const [, n] of Map.groupBy(others, (u) => `${u.account} ${own(u)}`)) say(`${machine} reported ${n.length} usage sample${n.length === 1 ? '' : 's'} for the account ${printable(n[0].account)}, not its own ${own(n[0]) ?? 'none'}: dropped`);
   const logAcks = report.logs.length ? parts.storeLogs(state, machine, report.logs, now) : [];
-  // the account its attempts run under: another than its own, when one says so, drains the machine
-  const seen = report.usage.findLast((u) => u.account && u.account !== account)?.account ?? report.usage.findLast((u) => u.account)?.account ?? before.accountSeen;
+  // the account its attempts of each runner run under: another than its own, when one says so, drains the machine
+  const seen = { ...before.accountsSeen };
+  for (const [runner, said] of Map.groupBy(report.usage.filter((u) => u.account), runnerOfSample)) {
+    seen[runner] = said.findLast((u) => u.account !== (held[runner] ?? null))?.account ?? said.at(-1).account;
+  }
   state.put('machines', {
     ...before,
     lastSyncAt: received.at,
     metrics: report.metrics,
     away: report.away,
-    accountSeen: seen,
+    accountsSeen: seen,
     running: report.attempts.filter((a) => a.state === 'running').length,
     reported: report.attempts.filter((a) => a.state === 'running').map((a) => a.id).sort(),
     ackAttempts: report.attempts.filter((a) => a.state !== 'running').map((a) => a.id).sort(),

@@ -70,7 +70,8 @@ test('the spec of a first work attempt starts at the integration head and carrie
   assert.deepEqual(spec, {
     id: 'atlas/billing/2.2/a1', kind: 'work', project: 'atlas', repo: 'git@git.example:atlas.git', change: 'billing', task: '2.2', title: 'Fill the table',
     branch: 'run/billing/2.2/a1', from: SHA('c'), folders: ['packages/db'], numbers: NUMBERS,
-    rules: 'Never deploy.', tests: { full: 'npm test', folders: { 'packages/db': 'npm test -w db' } }, command: null, timeLimitMs: 1_800_000,
+    rules: 'Never deploy.', tests: { full: 'npm test', folders: { 'packages/db': 'npm test -w db' } }, command: null,
+    agent: { name: 'default', runner: 'claude', model: null, effort: null, argv: ['claude', '-p', '{text}', '--output-format', 'stream-json', '--verbose'] }, timeLimitMs: 1_800_000,
     removeEnv: ['PAYMENT_*'], mergeEnv: [], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'], account: 'main',
     base: null, findings: [], checks: [], found: null,
   });
@@ -174,7 +175,7 @@ test('a failed review is run again on the same head, after counting its failure'
 
 test('a review answers for what it read: findings is all a review can say', () => {
   assert.deepEqual(findingsOf(['thinking', 'review: clean']), []);
-  assert.deepEqual(findingsOf([JSON.stringify({ type: 'assistant', message: { content: 'finding: not this one' } }), JSON.stringify({ type: 'result', result: 'Read it.\nfinding: no index on the table\n  Finding:  the tick has no work  ' })]), ['no index on the table', 'the tick has no work']);
+  assert.deepEqual(findingsOf(['Read it.\nfinding: no index on the table\n  Finding:  the tick has no work  ']), ['no index on the table', 'the tick has no work'], 'a message of several lines: what readLine gives of a result');
   assert.deepEqual(findingsOf(['looks good to me']), ['the review ended without a verdict: no "finding: " line and no "review: clean" line']);
 });
 

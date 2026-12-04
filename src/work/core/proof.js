@@ -9,6 +9,8 @@
 // is the wait for the next tick. The pieces add up to the item's time by construction, and
 // `unbalanced` lists any item for which they do not.
 
+import { DEFAULT_RUNNER } from './runners.js';
+
 /** Causes of the time from ready to merged, in the order they are told when equal. */
 export const CAUSES = Object.freeze({
   work: 'agents at work',
@@ -17,6 +19,7 @@ export const CAUSES = Object.freeze({
   tick: 'waiting for the next tick',
   slots: 'no free slot',
   machine: 'no machine could take it',
+  runner: 'no machine has an account of its runner',
   usage: 'usage pacing',
   owner: 'a folder owned by another item',
   order: 'order after another task',
@@ -34,7 +37,7 @@ const AGENT = new Set(['work', 'review', 'fix']);
 /** Two runs of one setting agree when each headline number is within a tenth of the other. */
 export const REPEATABLE = 0.1;
 
-const READY = new Set(['slots', 'machine', 'usage', 'owner', 'person']);
+const READY = new Set(['slots', 'machine', 'runner', 'usage', 'owner', 'person']);
 const WAITING = { order: 'order', depends: 'order', owner: 'owner' };
 const STAGE_ACTIVE = { deploying: 'stage-work', checking: 'stage-work', soaking: 'stage-work', 'awaiting-approval': 'approval', failed: 'stopped-stage', 'rolling-back': 'stopped-stage' };
 
@@ -107,7 +110,7 @@ function stageCauses({ start, reach, runs, stageEvents, holds }) {
 }
 
 /**
- * @typedef {{ name: 'fleet', history: { at: number, machines: Record<string, { slots: number, account: string | null }> }[] } | null} FleetRecord
+ * @typedef {{ name: 'fleet', history: { at: number, machines: Record<string, { slots: number, accounts: Partial<Record<import('./types.js').RunnerName, string>> }> }[] } | null} FleetRecord
  * @typedef {{ events: object[], attempts: import('./types.js').Attempt[], merges: import('./types.js').Merge[], stageRuns?: object[], usage: object[], fleet: FleetRecord }} RunRecord
  */
 
@@ -213,7 +216,8 @@ export function reportOf(record, window = {}) {
   // a fix round is a fix attempt that ended; its cause is what it was told (runline-runners 3.5)
   const fixes = count(ended.filter((a) => a.kind === 'fix' && a.life.state !== 'requeued'), (a) => a.spec?.found?.cause ?? (a.spec?.findings?.length ? 'review' : 'unknown'));
 
-  const accountOf = (sample) => sample.account ?? setting[sample.machine]?.account ?? 'unknown';
+  // a record from before accounts per runner kept one account per machine
+  const accountOf = (sample) => sample.account ?? setting[sample.machine]?.accounts?.[DEFAULT_RUNNER] ?? setting[sample.machine]?.account ?? 'unknown';
   const usage = [];
   for (const sample of record.usage.filter((u) => u.at >= from && u.at <= to)) {
     let row = usage.find((u) => u.account === accountOf(sample));
