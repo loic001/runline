@@ -3,10 +3,11 @@
 // a scripted planning agent (test/work/e2e/planner.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fakeRepo, tasksMd } from './fakes/repo.js';
+import { fakeRepo, gitSync, tasksMd } from './fakes/repo.js';
+import { world } from './e2e/world.js';
 import { runPlan } from '../../src/work/plan.js';
 import { PLAN_NAME_MOST, planInstructions, planName, planProblems } from '../../src/work/core/plan.js';
 import { WORK_SHAPES, agentsOf, readWork } from '../../src/work/core/work-file.js';
@@ -199,6 +200,7 @@ agents:
     careful: { runner: claude, command: "node ${PLANNER} {file}" }
     quick: { runner: codex, model: gpt-5-codex, effort: low }
     codegen: { runner: script, command: npm run db:generate }
+    sketch: { runner: claude, command: "node ${PLANNER} {file}" }
   default: careful
 `;
 /** The PATH of the test without openspec, and a folder of programs put first when given. */
@@ -260,6 +262,16 @@ test('6.1: without --change the name is a slug of the goal', async () => {
   const { code } = await p.plan([GOAL]);
   assert.equal(code, 0);
   assert.ok(existsSync(join(p.change('let-maya-export-invoices-as-csv'), 'tasks.md')));
+});
+
+test('6.1: --agent names the agent that plans, and --root the project, from another folder', async () => {
+  const p = project();
+  const out = [];
+  const code = await runPlan([GOAL, '--change', 'invoice-export', '--agent', 'sketch', '--root', p.repo.folder], { print: (text) => out.push(text), complain: (text) => out.push(text), cwd: tmpdir(), env: { PATH: pathWithout(), HOME: tmpdir() } });
+  assert.equal(code, 0, out.join(''));
+  assert.match(out.join(''), /^Planning invoice-export with sketch, in a temporary checkout of integ\/main at [0-9a-f]{12}\.$/m);
+  assert.match(out.join(''), /^openspec\/changes\/invoice-export\/: written by sketch, and it passed every check\.$/m);
+  assert.ok(existsSync(join(p.change(), 'tasks.md')));
 });
 
 test('6.1: a planner that also writes outside the change copies nothing, names each file outside and ends with 1', async () => {
@@ -340,8 +352,42 @@ test('6.1: a wrong command line ends with 2 and starts nothing: no goal, an unkn
   const p = project();
   assert.equal((await p.plan([])).code, 2);
   const unknown = await p.plan([GOAL, '--agent', 'clever']);
-  assert.deepEqual([unknown.code, unknown.err], [2, 'clever is not an agent of agents.use: careful, quick, codegen.\nTry runline work plan --help\n']);
+  assert.deepEqual([unknown.code, unknown.err], [2, 'clever is not an agent of agents.use: careful, quick, codegen, sketch.\nTry runline work plan --help\n']);
   const script = await p.plan([GOAL, '--agent', 'codegen']);
   assert.deepEqual([script.code, script.err], [2, 'codegen is a script agent: a script cannot write a plan. Name an agent with a model.\nTry runline work plan --help\n']);
   assert.deepEqual(p.told(), []);
+});
+
+// ---------------------------------------------------------------- end to end: nothing runs before the change is listed
+
+test('e2e: a plan made while the coordinator runs places nothing until a person lists it in run on the integration branch, as the command printed', async (t) => {
+  const w = world({ small: true });
+  t.after(() => w.cleanup());
+  const out = [];
+  const code = await runPlan([GOAL, '--change', 'invoice-export'], { print: (text) => out.push(text), complain: (text) => out.push(text), cwd: w.root, env: { ...w.env, PATH: pathWithout() } });
+  assert.equal(code, 0, out.join(''));
+  const planned = (s) => s.list('attempts', (a) => a.item.startsWith('atlas/invoice-export/'));
+
+  // the coordinator runs: billing merges, the plan is never placed
+  await w.until(() => w.mergesOnBranch().length === 2);
+  assert.deepEqual(planned(w.state), []);
+
+  // a person commits the change and writes the lines the command printed, in a checkout of their own
+  const said = out.join('');
+  const person = mkdtempSync(join(tmpdir(), 'runline-person-'));
+  gitSync(person, 'clone', '-q', '--branch', 'integ/main', w.repo.remote, 'atlas');
+  const checkout = join(person, 'atlas');
+  cpSync(join(w.root, 'openspec/changes/invoice-export'), join(checkout, 'openspec/changes/invoice-export'), { recursive: true });
+  const run = said.match(/^run:\n(?: {2}.*\n)+/m)[0];
+  const owners = said.match(/^owners:\n((?: {2}.*\n)+)/m)[1];
+  const yaml = readFileSync(join(checkout, '.runline/work.yaml'), 'utf8').replace(/^run:\n(?: {2}.*\n)+/m, run).replace(/^owners:\n/m, `owners:\n${owners}`);
+  assert.deepEqual(readWork(yaml).problems, []);
+  writeFileSync(join(checkout, '.runline/work.yaml'), yaml);
+  gitSync(checkout, 'add', '-A');
+  gitSync(checkout, 'commit', '-q', '-m', 'List invoice-export');
+  gitSync(checkout, 'push', '-q', 'origin', 'integ/main');
+
+  // listed: its first task is placed, and the one that waits is not
+  await w.until(() => planned(w.state).length > 0);
+  assert.deepEqual([...new Set(planned(w.state).map((a) => a.item))], ['atlas/invoice-export/1.1']);
 });
