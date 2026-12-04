@@ -524,9 +524,11 @@ export function createMerger(deps) {
     for (const id of (result.dropped ?? []).filter(merging)) state.remove('merges', id);
     if (result.kind === 'merged') {
       alone = false;
-      for (const one of result.merged.filter(({ attempt }) => merging(attempt))) {
+      // the release reads merges in the order of `at` (the newest is the one that holds the others): one millisecond apart in the order of the branch, the top one at the end of the job
+      for (const [i, one] of result.merged.entries()) {
+        if (!merging(one.attempt)) continue;
         const row = state.get('merges', one.attempt);
-        state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: one.commit, ...(one.suite && { suite: one.suite }), ...(one.evidence && { evidence: one.evidence }) } });
+        state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt - (result.merged.length - 1 - i), commit: one.commit, ...(one.suite && { suite: one.suite }), ...(one.evidence && { evidence: one.evidence }) } });
       }
       return;
     }

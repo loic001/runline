@@ -569,7 +569,7 @@ export function statusWriter(root) {
 }
 
 /**
- * The review agent D's merger asks for: C's runner on the coordinator, one review at a time,
+ * The review agent D's merger asks for: C's runner on the coordinator, the reviews of one merge at a time (a batch asks for several at once),
  * waited for. Its verdict is kept, never forgotten: the runner starts an id once, and a merge
  * undone by a push race asks the same review again. A review the runner reports lost (the
  * coordinator died while it ran) is no verdict: it is asked again under the next id, `<id>.2`,

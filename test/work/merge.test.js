@@ -23,7 +23,7 @@ const tasksWith = (ticked, more = {}) => tasksMd([['2. Store', ...['2.1 Make the
 const itemOf = (task, rank, folders = []) => ({ id: `atlas/billing/${task}`, project: 'atlas', change: 'billing', task, group: task.split('.')[0], title: `Task ${task}`, folders, numbered: [], rank, wait: null });
 
 /** A coordinator clone of the remote, as the merger sees it, and a way to push an attempt branch the way a machine does. */
-function world({ files = {}, realPolicy = false, realShell = false, env, full = 'npm test' } = {}) {
+function world({ files = {}, realPolicy = false, realShell = false, env, full = 'npm test', batch } = {}) {
   const repo = fakeRepo({ files: { 'packages/db/migrations/0001_init.sql': 'create table a;\n', [TASKS]: tasksWith([]), ...files } });
   repo.git('push', '-q', 'origin', repo.integration);
   // laid out as the coordinator lays it out: the state in <root>/.runline, the clone two levels below it
@@ -53,7 +53,7 @@ function world({ files = {}, realPolicy = false, realShell = false, env, full = 
     return last ? { kind: 'merge', attempt: last.id } : { kind: 'wait' };
   };
   const specOf = ({ item, run }) => ({ id: `${item.id}/a${run.n}`, kind: run.run, project: 'atlas', from: run.from });
-  const read = async () => ({ work: { ...WORK, tests: { ...WORK.tests, full } }, items: [...items], project: {} });
+  const read = async () => ({ work: { ...WORK, ...(batch && { merge: { batch } }), tests: { ...WORK.tests, full } }, items: [...items], project: {} });
   const merger = createMerger({ clock, state, project: 'atlas', folder, review, ...(realShell ? {} : { shell }), env, nextRun: realPolicy ? realNextRun : nextRun, specOf, read });
 
   /** Pushes `run/billing/<task>/a<n>` from the base of the integration branch, as a machine does: its task ticked, unless `tick: false` or the files write tasks.md themselves. */
@@ -791,4 +791,216 @@ test('5.2: the merge commit carries one Tested: trailer per record of the attemp
   assert.equal(gitSync(w.repo.remote, 'log', '-1', '--format=%(trailers:key=Tested,valueonly,separator=%x7c)', merged.life.commit), 'npm test -w db, exit 0, 41s|npm run e2e, exit 0, 3s|npm test, exit 0, 3m12s', 'git reads them as trailers');
   assert.equal(gitSync(w.repo.remote, 'rev-list', '--parents', '-n', '1', merged.life.commit).split(' ')[2], head, 'still the merge of the attempt\'s head');
   assert.deepEqual(merged.life.evidence.map((e) => [e.command, e.head]), [['npm test -w db', head], ['npm run e2e', head], ['npm test', merged.life.commit]]);
+});
+
+// ---------------------------------------------------------------- merge.batch
+
+const firstParents = (w) => gitSync(w.repo.remote, 'log', '--first-parent', '--format=%H %s', w.remoteTip()).split('\n').map((line) => [line.slice(0, 40), line.slice(41)]);
+const secondParent = (w, commit) => gitSync(w.repo.remote, 'rev-list', '--parents', '-n', '1', commit).split(' ')[2];
+const message = (w, commit) => gitSync(w.repo.remote, 'log', '-1', '--format=%B', commit);
+
+test('batch 2: two finished items merge under one suite, each its own merge commit, each row merged with its own', async () => {
+  const w = world({ batch: 2 });
+  const one = w.finish('2.1', { 'a.txt': 'a\n' });
+  const two = w.finish('2.2', { 'b.txt': 'b\n' });
+  const base = w.remoteTip();
+  await w.step();
+  const [first, second] = [row(w, '2.1'), row(w, '2.2')];
+  assert.deepEqual([first.life.state, second.life.state], ['merged', 'merged']);
+  assert.equal(w.suites.length, 1, 'one suite for the two');
+  assert.deepEqual(w.reviews.map((r) => r.spec.id).sort(), ['atlas/billing/2.1/m1', 'atlas/billing/2.2/m1'], 'a review of each, with its own id');
+  assert.equal(new Set(w.reviews.map((r) => r.cwd)).size, 1, 'on one tree');
+  assert.equal(w.remoteTip(), second.life.commit, 'the top commit is the second item\'s');
+  assert.notEqual(first.life.commit, second.life.commit);
+  assert.equal(second.life.at - first.life.at, 1, 'the release orders merges by their time: the lower one is a millisecond before the top one');
+  assert.equal(second.life.startedAt, first.life.startedAt);
+  const history = firstParents(w);
+  assert.deepEqual(history.slice(0, 3).map(([commit]) => commit), [second.life.commit, first.life.commit, base]);
+  assert.deepEqual(history.slice(0, 2).map(([, subject]) => subject), ['Merge atlas/billing/2.2 (atlas/billing/2.2/a1)', 'Merge atlas/billing/2.1 (atlas/billing/2.1/a1)']);
+  assert.equal(secondParent(w, first.life.commit), one);
+  assert.equal(secondParent(w, second.life.commit), two);
+  assert.equal(w.remoteFile('a.txt'), 'a');
+  assert.equal(w.remoteFile('b.txt'), 'b');
+  assert.equal(w.remoteFile(TASKS), tasksWith(['2.1', '2.2']).trim(), 'the two ticks of one task list are both there');
+  assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
+});
+
+test('batch 2: each commit carries its own attempt\'s evidence, the suite\'s is on the top one, and the tested tree is the tree pushed', async () => {
+  const w = world({ batch: 2 });
+  const one = w.finish('2.1', { 'a.txt': 'a\n' });
+  const two = w.finish('2.2', { 'b.txt': 'b\n' });
+  for (const [task, head, command] of [['2.1', one, 'npm test -w db'], ['2.2', two, 'npm run e2e']]) {
+    const attempt = w.state.get('attempts', `atlas/billing/${task}/a1`);
+    w.state.put('attempts', { ...attempt, life: { ...attempt.life, evidence: [recordOf(command, 0, 1_000, head)] } });
+  }
+  w.config.during = () => w.clock.advance(5_000);
+  await w.step();
+  const [first, second] = [row(w, '2.1'), row(w, '2.2')];
+  assert.equal(message(w, first.life.commit), 'Merge atlas/billing/2.1 (atlas/billing/2.1/a1)\n\nTested: npm test -w db, exit 0, 1s');
+  assert.equal(message(w, second.life.commit), 'Merge atlas/billing/2.2 (atlas/billing/2.2/a1)\n\nTested: npm run e2e, exit 0, 1s\nTested: npm test, exit 0, 5s');
+  assert.deepEqual(first.life.evidence.map((e) => [e.command, e.head]), [['npm test -w db', one]]);
+  assert.deepEqual(second.life.evidence.map((e) => [e.command, e.head]), [['npm run e2e', two], ['npm test', second.life.commit]]);
+  assert.equal(second.life.evidence.at(-1).tree, gitSync(w.repo.remote, 'rev-parse', `${second.life.commit}^{tree}`), 'the suite ran on the tree that was pushed');
+  assert.equal(secondParent(w, second.life.commit), two);
+  assert.equal(gitSync(w.repo.remote, 'rev-parse', `${second.life.commit}^`), first.life.commit, 'the chain is the rewritten one');
+});
+
+test('batch 3: a later member that does not merge beside the others is left out without a failure; its own turn is a conflict as ever, and its fix merges', async () => {
+  const w = world({ batch: 3 });
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  w.finish('2.2', { d: 'a file\n' });
+  w.finish('2.3', { 'd/x.txt': 'in a folder\n' }); // no file in common with 2.2, and still a clash
+  await w.step();
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.2').life.state], ['merged', 'merged']);
+  assert.equal(w.suites.length, 1);
+  assert.equal(w.reviews.length, 2, 'it was not reviewed in the batch');
+  assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
+  assert.equal(row(w, '2.3').life.state, 'merging', 'put back in the queue, and picked again in the step that applied the batch');
+  assert.equal(w.state.get('attempts', 'atlas/billing/2.3/a1').life.state, 'done', 'not failed');
+  const onto = w.remoteTip();
+  await w.step(); // alone, first: the conflict of any merge
+  assert.equal(row(w, '2.3').life.state, 'red');
+  assert.equal(w.state.get('attempts', 'atlas/billing/2.3/a1').life.reason.kind, 'conflict');
+  assert.equal(w.remoteTip(), onto);
+  // its fix, from the new head: merged
+  w.finish('2.3', { 'folder/x.txt': 'in a folder\n' }, { n: 3 });
+  await w.step();
+  assert.equal(w.state.get('merges', 'atlas/billing/2.3/a3').life.state, 'merged');
+  assert.equal(w.remoteFile('folder/x.txt'), 'in a folder');
+});
+
+test('batch 2: a first member that does not merge is a conflict as ever, and the other is not taken down with it', async () => {
+  const w = world({ batch: 2, files: { 'shared.txt': 'one\n' } });
+  w.finish('2.1', { 'shared.txt': 'two\n' });
+  w.finish('2.2', { 'b.txt': 'b\n' });
+  const { repo } = w;
+  repo.write({ 'shared.txt': 'moved\n' }); // the integration head moves under 2.1
+  repo.commit('the integration moves');
+  repo.git('push', '-q', 'origin', repo.integration);
+  await w.step();
+  assert.equal(row(w, '2.1').life.state, 'red');
+  assert.equal(w.state.get('attempts', 'atlas/billing/2.1/a1').life.reason.kind, 'conflict');
+  assert.equal(w.state.get('attempts', 'atlas/billing/2.2/a1').life.state, 'done');
+  assert.equal(row(w, '2.2').life.state, 'merging', 'picked again at once, alone');
+  await w.step();
+  assert.equal(row(w, '2.2').life.state, 'merged');
+  assert.equal(w.remoteFile('b.txt'), 'b');
+});
+
+test('batch 2: a red suite fails no one, and the merges go one at a time until one is green, so the culprit gets its own red', async () => {
+  const four = tasksMd([['2. Store', ...['2.1 Make the table', '2.2 Fill the table', '2.3 Index it', '2.4 Drop the old one'].map((title) => [title, false])]]);
+  const w = world({ batch: 2, files: { [TASKS]: four } });
+  const before = w.remoteTip();
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  w.finish('2.2', { RED: 'x\n' });
+  await w.merger.step(w.clock.now());
+  await w.merger.idle();
+  await w.merger.step(w.clock.now()); // the red batch is applied, the next merge starts, alone
+  for (const task of ['2.1', '2.2']) assert.equal(w.state.get('attempts', `atlas/billing/${task}/a1`).life.state, 'done', `${task} is not failed`);
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.2')], ['merging', null], 'only 2.1 was taken up again');
+  assert.equal(w.remoteTip(), before, 'the batch pushed nothing');
+  await w.step(); // 2.1 green, merged alone; 2.2 starts alone
+  await w.step(); // 2.2 alone: its own red
+  assert.equal(row(w, '2.1').life.state, 'merged');
+  assert.equal(w.remoteFile('a.txt'), 'a');
+  assert.deepEqual(w.reviews.map((r) => r.spec.id), ['atlas/billing/2.1/m1'], 'the red suites were not reviewed');
+  const red = row(w, '2.2');
+  assert.equal(red.life.state, 'red');
+  assert.match(red.life.output, /suite: 1 failing/);
+  const failed = w.state.get('attempts', 'atlas/billing/2.2/a1');
+  assert.deepEqual([failed.life.state, failed.life.reason.kind], ['failed', 'red-merge']);
+  assert.equal(w.suites.length, 3);
+  // one green, and the batches are back
+  w.finish('2.3', { 'c.txt': 'c\n' });
+  w.finish('2.4', { 'd.txt': 'd\n' });
+  await w.step();
+  assert.deepEqual([row(w, '2.3').life.state, row(w, '2.4').life.state], ['merged', 'merged']);
+  assert.equal(w.suites.length, 4, 'two items, one suite');
+});
+
+test('batch 2: findings of the merge review fail no one either, and the same items then merge alone', async () => {
+  const w = world({ batch: 2 });
+  const before = w.remoteTip();
+  w.config.findings = ['the table is dropped without a way back'];
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  w.finish('2.2', { 'b.txt': 'b\n' });
+  await w.merger.step(w.clock.now());
+  await w.merger.idle();
+  assert.equal(w.reviews.length, 2, 'both were reviewed, together');
+  w.config.findings = [];
+  await w.merger.step(w.clock.now()); // the red batch is applied: no row, nothing failed, alone from here
+  assert.equal(w.remoteTip(), before);
+  for (const task of ['2.1', '2.2']) assert.equal(w.state.get('attempts', `atlas/billing/${task}/a1`).life.state, 'done');
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.2')], ['merging', null]);
+  await w.step();
+  await w.step();
+  assert.deepEqual([row(w, '2.1').life.state, row(w, '2.2').life.state], ['merged', 'merged']);
+  assert.equal(w.suites.length, 3, 'the batch, then one each');
+  assert.equal(firstParents(w).slice(0, 2).length, 2);
+});
+
+test('batch 1, written or not, is the merger as it was: one item per merge, a suite and a review each', async () => {
+  for (const batch of [undefined, 1]) {
+    const w = world({ batch });
+    w.finish('2.1', { 'a.txt': 'a\n' });
+    w.finish('2.2', { 'b.txt': 'b\n' });
+    await w.merger.step(w.clock.now());
+    assert.deepEqual([row(w, '2.1').life.state, row(w, '2.2')], ['merging', null], `batch ${batch}: the second waits`);
+    await w.merger.idle();
+    await w.merger.step(w.clock.now());
+    assert.equal(row(w, '2.1').life.state, 'merged');
+    assert.equal(row(w, '2.2').life.state, 'merging');
+    await w.step();
+    assert.equal(w.suites.length, 2);
+    assert.equal(w.reviews.length, 2);
+    assert.equal(row(w, '2.2').life.commit, w.remoteTip());
+    assert.equal(gitSync(w.repo.remote, 'rev-parse', `${w.remoteTip()}^`), row(w, '2.1').life.commit);
+  }
+});
+
+test('batch 2: after a crash with several merging rows, the remote has them: each is recorded merged with its own commit; it does not: the rows go and the items are picked again', async () => {
+  const w = world({ batch: 2 });
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  w.finish('2.2', { 'b.txt': 'b\n' });
+  await w.step();
+  const done = ['2.1', '2.2'].map((task) => row(w, task));
+  const tip = w.remoteTip();
+  for (const merged of done) w.state.put('merges', { project: 'atlas', item: merged.item, attempt: merged.attempt, life: { state: 'merging', startedAt: 5 } });
+  await w.merger.step(w.clock.now());
+  assert.deepEqual(['2.1', '2.2'].map((task) => row(w, task).life.commit), done.map((merged) => merged.life.commit), 'each its own commit');
+  assert.equal(w.remoteTip(), tip);
+  assert.equal(w.suites.length, 1);
+
+  const lost = world({ batch: 2 });
+  lost.finish('2.1', { 'a.txt': 'a\n' });
+  lost.finish('2.2', { 'b.txt': 'b\n' });
+  for (const task of ['2.1', '2.2']) lost.state.put('merges', { project: 'atlas', item: `atlas/billing/${task}`, attempt: `atlas/billing/${task}/a1`, life: { state: 'merging', startedAt: 5 } });
+  await lost.merger.step(lost.clock.now());
+  assert.deepEqual([row(lost, '2.1'), row(lost, '2.2')], [null, null]);
+  assert.equal(lost.suites.length, 0);
+  await lost.step();
+  assert.deepEqual([row(lost, '2.1').life.state, row(lost, '2.2').life.state], ['merged', 'merged']);
+  assert.equal(lost.suites.length, 1);
+});
+
+test('batch 2: a guarded head that moved while the batch ran refuses every member and pauses the project', async () => {
+  const w = world({ batch: 2 });
+  w.finish('2.1', { 'a.txt': 'a\n' });
+  w.finish('2.2', { 'b.txt': 'b\n' });
+  w.config.during = async () => {
+    w.config.during = null;
+    w.repo.git('checkout', '-q', w.repo.integration);
+    w.repo.git('pull', '-q', 'origin', w.repo.integration);
+    w.repo.write({ 'other.txt': 'o\n' });
+    w.repo.commit('someone else');
+    w.repo.git('push', '-q', 'origin', w.repo.integration);
+  };
+  await w.merger.step(w.clock.now());
+  await w.merger.idle();
+  await assert.rejects(w.merger.step(w.clock.now()), /ALARM atlas: the remote's integ\/main moved/);
+  for (const task of ['2.1', '2.2']) {
+    assert.deepEqual([row(w, task).life.state, row(w, task).life.rule], ['refused', 'remote-moved'], task);
+    assert.equal(w.state.get('attempts', `atlas/billing/${task}/a1`).life.state, 'failed', task);
+  }
+  assert.equal(w.state.get('meta', 'paused:atlas').by, 'merger');
 });
