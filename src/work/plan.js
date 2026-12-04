@@ -11,7 +11,7 @@ import { createRunner } from './attempt.js';
 import { clock } from './clock.js';
 import { git } from './git.js';
 import { readProject } from './project.js';
-import { RUNNERS, WORK_FILE, WORK_SHAPES, buildQueue, formatProblem, planInstructions, planName, planProblems } from './core/index.js';
+import { RUNNERS, WORK_FILE, argvOf, WORK_SHAPES, buildQueue, formatProblem, planInstructions, planName, planProblems } from './core/index.js';
 import { agentsOf } from './core/work-file.js';
 
 export const PLAN_HELP = `runline work plan: an agent writes one OpenSpec change for a goal; nothing runs.
@@ -216,8 +216,8 @@ export async function runPlan(args, io) {
     id: `${work.project}/${change}/plan/a1`, kind: 'plan', project: work.project, repo: project.remote, change, task: '', title: goal,
     branch: null, from: project.integrationHead, folders: [folder.slice(0, -1)], numbers: [], rules: project.rules,
     tests: { full: work.tests.full, folders: { ...work.tests.folders } },
-    // until part P's argvOf lands, the runner runs `command`: an agent's own line, else the default line
-    command: agent.command,
+    command: null,
+    agent: { name, runner: agent.runner, model: agent.model ?? null, effort: agent.effort ?? null, argv: argvOf(agent) },
     timeLimitMs: work.agents.timeLimit.ms,
     removeEnv: [...work.guard.removeEnv], mergeEnv: [], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
     account: null, base: null, findings: [], checks: [], research: null, found: null,

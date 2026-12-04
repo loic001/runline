@@ -275,6 +275,21 @@ test('6.1: --agent names the agent that plans, and --root the project, from anot
   assert.ok(existsSync(join(p.change(), 'tasks.md')));
 });
 
+test('6.1: a planner declared by its runner, model and effort runs its runner\'s line with them', async () => {
+  const p = project();
+  const bin = mkdtempSync(join(tmpdir(), 'runline-bin-'));
+  const said = join(bin, 'argv.json');
+  // `claude` on the path: it records its arguments, the instructions text as {text}, then plans
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\n'${process.execPath}' -e 'const fs = require("fs"); const text = fs.readFileSync(process.env.RUNLINE_INSTRUCTIONS, "utf8"); fs.writeFileSync(process.argv[1], JSON.stringify(process.argv.slice(2).map((a) => (a === text ? "{text}" : a))))' '${said}' "$@"\nexec '${process.execPath}' '${PLANNER}' "$RUNLINE_INSTRUCTIONS"\n`);
+  chmodSync(join(bin, 'claude'), 0o755);
+  p.repo.write({ '.runline/work.yaml': PROJECT.replace('  default: careful\n', '    deep: { runner: claude, model: opus, effort: high }\n  default: careful\n') });
+  p.repo.commit('atlas: a planner of the runner table');
+  p.repo.git('push', '-q', 'origin', 'integ/main');
+  const { code, out, err } = await p.plan([GOAL, '--change', 'invoice-export', '--agent', 'deep'], { PATH: pathWithout(bin) });
+  assert.equal(code, 0, out + err);
+  assert.deepEqual(JSON.parse(readFileSync(said, 'utf8')), ['-p', '{text}', '--model', 'opus', '--effort', 'high', '--output-format', 'stream-json', '--verbose']);
+});
+
 test('6.1: a planner that also writes outside the change copies nothing, names each file outside and ends with 1', async () => {
   const p = project();
   const { code, err } = await p.plan([GOAL, '--change', 'invoice-export'], { PLANNER: 'outside' });
