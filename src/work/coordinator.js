@@ -22,9 +22,9 @@ import { adoptable, attemptAfter, fleetLimits, isLive, itemState, ordersFor, pla
 import { buildQueue } from './core/queue.js';
 import { highestPresent, numberedName, reserve } from './core/numbers.js';
 import { nextRun, specOf } from './core/attempts.js';
-import { agentsOf } from './core/work-file.js';
+import { agentsOf, reviewsNote } from './core/work-file.js';
 import { pace, wrongAccounts } from './core/usage.js';
-import { DEFAULT_RUNNER, accountsOf } from './core/runners.js';
+import { DEFAULT_RUNNER, accountsOf, placeableRunners } from './core/runners.js';
 import { printable } from './core/secret.js';
 import { git as realGit } from './git.js';
 import { storeLogs, pruneLogs } from './logs.js';
@@ -45,7 +45,7 @@ export const TICK_MS = 3_000;
 const PRUNE_EVERY_MS = 3_600_000;
 const USAGE_READ_MS = 32 * 86_400_000;
 const INBOX_KEEP_MS = 86_400_000; // reports as received; a result not applied is sent again until acked
-export const LOCK_FILE = '.runline/coordinator.lock';
+export { LOCK_FILE } from './lock.js';
 
 /** The pure calls of the other parts, given so a test can fake each. */
 export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, reserve, nextRun, specOf, pace, wrongAccounts, storeLogs, pruneLogs, applyRequests });
@@ -162,6 +162,7 @@ export function createCoordinator(deps) {
   function decide(fleet, queues, now) {
     const machines = fleet.machines.map((m) => ({ m, row: state.get('machines', m.name) ?? emptyMachine(m.name) }));
     const held = new Map(fleet.machines.map((m) => [m.name, accountsOf(fleet, m)]));
+    const runners = placeableRunners(fleet);
     const wrong = parts.wrongAccounts(machines.map(({ m, row }) => ({
       machine: m.name, held: held.get(m.name), seen: Object.entries(row.accountsSeen ?? {}).map(([runner, account]) => ({ runner, account })),
     })));
@@ -222,7 +223,7 @@ export function createCoordinator(deps) {
       // the account is the machine's account of the spec's runner, set where the machine is known
       const specFor = (item, run) => {
         try {
-          return parts.specOf({ item, run, project: snapshot, numbers: numbersOf(item), account: null });
+          return parts.specOf({ item, run, project: snapshot, numbers: numbersOf(item), account: null, runners });
         } catch (error) {
           states.set(item.id, { state: 'stopped', cause: `its next attempt cannot be ordered: ${error.message}` });
           return null;
@@ -276,6 +277,7 @@ export function createCoordinator(deps) {
       writeOrders(state, fleet, now);
       writeEvents(state, queues, states, now);
       writeFleet(state, slots, now);
+      writeReviews(state, reviewNotes(queues, fleet));
       // the inbox rows these orders were decided from: sync answers a line once its decision is here
       const inbox = state.get('meta', 'inbox')?.seq ?? 0;
       if (state.get('meta', 'decided')?.inbox !== inbox) state.put('meta', { name: 'decided', inbox });
@@ -451,6 +453,18 @@ function writeFleet(state, machines, now) {
   state.put('meta', { name: 'fleet', history: [...history, { at: now, machines }] });
 }
 
+/** By project, why its reviews are not cross-runner on this fleet (reviewsNote); none when they are. */
+function reviewNotes(queues, fleet) {
+  const runners = placeableRunners(fleet);
+  return Object.fromEntries(queues.map(({ snapshot: { work } }) => [work.project, reviewsNote(agentsOf(work), runners)]).filter(([, note]) => note));
+}
+
+/** The notes the report reads (meta `reviews`), written when they change. */
+function writeReviews(state, notes) {
+  if (JSON.stringify(state.get('meta', 'reviews')?.notes ?? {}) === JSON.stringify(notes)) return;
+  state.put('meta', { name: 'reviews', notes });
+}
+
 /** When a person last cleared the usage pause of each account (ctl unpause), by label. */
 const clearedOf = (state) => Object.fromEntries(Object.entries(state.get('meta', 'usage-cleared')?.accounts ?? {}).map(([label, { at }]) => [label, at]));
 
@@ -465,6 +479,7 @@ function ctlView(state, queues, fleet, now) {
     approvals: state.list('approvals'),
     log: state.list('requests'),
     paused: state.list('meta').filter((row) => row.name.startsWith('paused:')),
+    reviews: fleet ? reviewNotes(queues, fleet) : {},
   };
 }
 
@@ -695,7 +710,7 @@ export async function runCoordinator(args, io) {
  * @param {(held: { state: ReturnType<typeof import('./state.js').openState>, coordinator: ReturnType<typeof coordinatorOf>, signal: AbortSignal }) => Promise<number>} body
  */
 export async function hostCoordinator({ root, projects, machine, env, complain, readProject, signal: outer }, body) {
-  const { takeLock, Held } = await import('./lock.js');
+  const { LOCK_FILE, takeLock, Held } = await import('./lock.js');
   let lock;
   try {
     lock = takeLock(join(root, LOCK_FILE), { machine, pid: process.pid, now: Date.now() });

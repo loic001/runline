@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { DEFAULT_RUNNER, RUNNERS, RUNNER_NAMES, argvOf, readLine } from '../../src/work/core/runners.js';
+import { DEFAULT_RUNNER, RUNNERS, RUNNER_NAMES, argvOf, placeableRunners, readLine } from '../../src/work/core/runners.js';
 import { AGENT_COMMAND_DEFAULT, readWork } from '../../src/work/core/work-file.js';
 import { specOf } from '../../src/work/core/attempts.js';
 
@@ -96,6 +96,15 @@ test('2.2: with two runners declared, the review runs on an agent of the other r
   assert.equal(orderOf('quick', 'review').name, 'careful', 'codex work, reviewed by agents.review on claude');
   assert.equal(orderOf('careful', 'review').name, 'quick', 'claude work, reviewed by the codex agent');
   assert.equal(orderOf('codegen', 'review').name, 'quick', 'a script\'s merge review follows the rule from the default agent');
+});
+
+test('review fallback: a fleet with no account of codex orders the review of claude work on agents.review; a machine that takes no work does not count', () => {
+  const fleet = (alpha, beta = ['main']) => ({ accounts: { main: { kind: 'subscription' }, team: { kind: 'subscription', runner: 'codex' } }, machines: [{ name: 'alpha', accounts: alpha, slots: 2 }, { name: 'beta', accounts: beta, slots: 0 }] });
+  assert.deepEqual([...placeableRunners(fleet(['main'], ['main', 'team']))].toSorted(), ['claude', 'script'], 'beta has no slots: its account of codex places nothing');
+  assert.deepEqual([...placeableRunners(fleet(['main', 'team']))].toSorted(), ['claude', 'codex', 'script']);
+  const reviewOn = (alpha) => specOf({ item: itemOn('careful'), run: { run: 'review', n: 1, from: 'a'.repeat(40), base: 'c'.repeat(40) }, project: PROJECT, numbers: [], account: null, runners: placeableRunners(fleet(alpha)) }).agent.name;
+  assert.equal(reviewOn(['main']), 'careful');
+  assert.equal(reviewOn(['main', 'team']), 'quick');
 });
 
 test('2.2: the five-line file orders the default agent, its line read from the table, and keeps its command', () => {

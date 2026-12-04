@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WORK_FILE, describeWork, formatProblem, readWork } from '../../src/work/core/index.js';
-import { AGENT_COMMAND_DEFAULT, agentsOf, reviewerOf } from '../../src/work/core/work-file.js';
+import { AGENT_COMMAND_DEFAULT, agentsOf, reviewerOf, reviewsNote } from '../../src/work/core/work-file.js';
 import { CLASSES, SECRETS, SECRET_PARTS, assertMarked, fixtures, plain } from './fixtures.js';
 
 const ALL = fixtures('work');
@@ -292,6 +292,20 @@ test('1.1: the two-runner file of the design is read, with its named checks, its
     use: { local: { name: 'local', runner: 'opencode', model: 'qwen3-coder', effort: null, command: 'opencode run --model {model} --file {file}' } }, default: 'local', review: null, fixes: 0, named: {},
   });
   assert.deepEqual(own.defaults.filter((d) => d.key.startsWith('agents.')).map((d) => d.key), ['agents.rules', 'agents.timeLimit', 'agents.attempts', 'agents.default', 'agents.review']);
+});
+
+test('review fallback: with no machine holding an account of the other runner, the review runs on agents.review, else the default, and the note says why', () => {
+  const plan = agentsOf(read('ok-agents').work);
+  const claudeOnly = new Set(['claude', 'script']);
+  assert.equal(reviewerOf(plan, 'careful', claudeOnly), 'careful', 'no account of codex: agents.review, though of the same runner');
+  assert.equal(reviewerOf({ ...plan, review: 'quick' }, 'careful', claudeOnly), 'careful', 'agents.review cannot be placed either: the default');
+  assert.equal(reviewerOf(plan, 'careful', new Set(['claude', 'codex', 'script'])), 'quick', 'an account of codex exists: the review waits for it as before, paused or busy');
+  assert.equal(reviewerOf(plan, 'careful'), 'quick', 'no fleet given: as written');
+  assert.equal(reviewsNote(plan, claudeOnly), 'reviews are not cross-runner: no machine of the fleet holds an account of codex, so the work of claude agents is reviewed by careful (claude)');
+  assert.equal(reviewsNote(plan, new Set(['claude', 'codex', 'script'])), null);
+  const one = { ...plan, use: { careful: plan.use.careful, codegen: plan.use.codegen } };
+  assert.equal(reviewsNote(one, claudeOnly), null, 'one runner declared: nothing to say');
+  assert.equal(reviewsNote(plan, new Set(['script'])), null, 'no account of either: nothing of theirs runs, the queue says so');
 });
 
 test('1.1: every refusal of agents and named checks names its file, its line and its key, all at once', () => {

@@ -401,17 +401,44 @@ export function agentsOf(work) {
  * agents of two runners or more (a script does not count), an agent of another runner than the
  * one that did the work: agents.review when it is one, else agents.default when it is, else the
  * first in the file. Otherwise agents.review, else agents.default. A script's work has no review.
+ * `placeable`, the runners the fleet holds an account of (with `script`): when no agent of another
+ * runner can be placed, the review does not wait forever, it runs on agents.review when that can
+ * be placed, else the default (reviewsNote says so). An account that exists but is paused or busy
+ * is placement's: the review waits for it. No `placeable`: every runner counts.
  * @param {import('./types.js').AgentPlan} plan
  * @param {string} name  the agent that did the work
+ * @param {ReadonlySet<import('./types.js').RunnerName>} [placeable]
  * @returns {string | null}
  */
-export function reviewerOf(plan, name) {
+export function reviewerOf(plan, name, placeable) {
   const worker = plan.use[name];
   if (!worker || !RUNNERS[worker.runner].line) return null;
-  const reviewers = Object.values(plan.use).filter((agent) => RUNNERS[agent.runner].line);
-  const others = reviewers.filter((agent) => agent.runner !== worker.runner).map((agent) => agent.name);
-  if (others.length) return [plan.review, plan.default].find((one) => others.includes(one)) ?? others[0];
+  const can = (agent) => !placeable || placeable.has(plan.use[agent]?.runner);
+  const others = Object.values(plan.use).filter((agent) => RUNNERS[agent.runner].line && agent.runner !== worker.runner).map((agent) => agent.name);
+  const placed = others.filter(can);
+  if (placed.length) return [plan.review, plan.default].find((one) => placed.includes(one)) ?? placed[0];
+  if (others.length) return [plan.review, plan.default].find((one) => one && can(one)) ?? plan.default;
   return plan.review ?? plan.default;
+}
+
+/**
+ * Why reviews are not cross-runner on this fleet, said by check, ctl status and the report: the
+ * project declares agents of two runners or more and, for the work of one runner the fleet can run,
+ * no machine holds an account of any other. Null when every review is cross-runner as written.
+ * @param {import('./types.js').AgentPlan} plan
+ * @param {ReadonlySet<import('./types.js').RunnerName>} placeable
+ * @returns {string | null}
+ */
+export function reviewsNote(plan, placeable) {
+  const agents = Object.values(plan.use).filter((agent) => RUNNERS[agent.runner].line);
+  const runners = [...new Set(agents.map((agent) => agent.runner))];
+  if (runners.length < 2) return null;
+  const said = runners.filter((runner) => placeable.has(runner) && !runners.some((other) => other !== runner && placeable.has(other))).map((runner) => {
+    const reviewer = reviewerOf(plan, agents.find((agent) => agent.runner === runner).name, placeable);
+    const missing = runners.filter((other) => other !== runner);
+    return `no machine of the fleet holds an account of ${missing.join(' or ')}, so the work of ${runner} agents is reviewed by ${reviewer} (${plan.use[reviewer].runner})`;
+  });
+  return said.length ? `reviews are not cross-runner: ${said.join('; ')}` : null;
 }
 
 /**

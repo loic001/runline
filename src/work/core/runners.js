@@ -65,6 +65,17 @@ export function accountsOf(fleet, machine) {
 }
 
 /**
+ * The runners a fleet can place an attempt of: those of the accounts its machines that take work
+ * hold, and `script`, which needs none. A paused account still counts: its work waits.
+ * @param {{ accounts: Record<string, { runner?: RunnerName }>, machines: { accounts: string[], slots?: number, work?: boolean }[] }} fleet
+ * @returns {Set<RunnerName>}
+ */
+export function placeableRunners(fleet) {
+  const working = fleet.machines.filter((m) => m.work !== false && (m.slots ?? 0) > 0);
+  return new Set([...RUNNER_NAMES.filter((runner) => !RUNNERS[runner].account), ...working.flatMap((m) => Object.keys(accountsOf(fleet, m)))]);
+}
+
+/**
  * What one line of an agent's output says, read with its runner's row: a usage sample, the text
  * of its last message when this line holds it, and a limit message with its reset when one is
  * read (Claude's `rate_limit_event`, Codex's "try again at", the limit words of design.md). A limit

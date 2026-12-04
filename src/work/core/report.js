@@ -4,8 +4,8 @@ import { printable } from './secret.js';
 import { parseItemId, stageBranch } from './types.js';
 import { byRoom } from './placement.js';
 import { buildQueue, foldersOverlap, touchingTicks } from './queue.js';
-import { agentsOf, sameFolder } from './work-file.js';
-import { RUNNERS, accountsOf } from './runners.js';
+import { agentsOf, reviewsNote, sameFolder } from './work-file.js';
+import { RUNNERS, accountsOf, placeableRunners } from './runners.js';
 
 const LABEL = 11;
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -153,6 +153,7 @@ export function describePlan(work, fleet, tasks) {
     started.push({ item, machine: best.name });
   }
   const missing = work.run.map((one) => one.change).filter((change) => tasks[change] == null);
+  const reviews = reviewsNote(agentsOf(work), placeableRunners(fleet));
   return clean([
     'What would be done now:',
     ...(work.run.length ? [] : row('queued', ['nothing: run lists no change'])),
@@ -161,6 +162,7 @@ export function describePlan(work, fleet, tasks) {
     ...row('person', queue.persons.map((p) => `${p.change} ${p.task} waits for a person: ${p.reason}`)),
     ...row('refused', queue.refused.map((r) => `${r.change}: ${r.reason}`)),
     ...row('missing', missing.map((change) => `${change} has no tasks.md in this folder`)),
+    ...row('reviews', reviews ? [`${work.project}: ${reviews}`] : []),
     ...row('machines', [why.length ? `none takes work: ${why.join(', and ')}`
       : `${and(workers.map((machine) => `${machine.name} (${many(machine.slots, 'slot')})`))} take work, ${many(slots, 'agent')} at once at most${shown.length ? `; ${and(shown)} ${shown.length > 1 ? 'are' : 'is'} shown only` : ''}`]),
     `  The tasks are read in this folder; the coordinator reads them on ${work.integration}. Here a machine`,

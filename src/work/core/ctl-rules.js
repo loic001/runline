@@ -142,6 +142,7 @@ function status(request, view) {
     ...awaiting(view).map(({ project, stage, commit, by }) => `awaiting approval: ${project} ${stage} ${commit}, by ${by.join(', ')}`),
     ...stageTroubles(view),
     ...(view.paused ?? []).filter((p) => p.paused).map(pausedLine),
+    ...Object.entries(view.reviews ?? {}).map(([project, note]) => `reviews: ${project}: ${note}`),
   ].join('\n');
   return { ok: true, effects: [], result };
 }

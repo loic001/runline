@@ -401,9 +401,9 @@ export function findingsOf(messages) {
  * @param {import('./types.js').AttemptKind} kind
  * @returns {import('./types.js').AgentOrder | null}
  */
-function agentOrder(plan, name, kind) {
+function agentOrder(plan, name, kind, runners) {
   const worker = name ?? plan.default;
-  const chosen = kind !== 'review' ? worker : reviewerOf(plan, RUNNERS[plan.use[worker]?.runner]?.line ? worker : plan.default);
+  const chosen = kind !== 'review' ? worker : reviewerOf(plan, RUNNERS[plan.use[worker]?.runner]?.line ? worker : plan.default, runners);
   const agent = plan.use[chosen];
   if (!agent) return null;
   return { name: chosen, runner: agent.runner, model: agent.model ?? null, effort: agent.effort ?? null, argv: argvOf(agent) };
@@ -415,11 +415,12 @@ function agentOrder(plan, name, kind) {
  * go beyond AttemptSpec: what a review compares against and what a fix must fix (asked of the
  * integrator in docs/work-build/c.md). 4.2.
  * `found`: what a fix is told, a review's findings included; `checks`: the task's named checks with
- * their commands. 4.2; runline-runners 3.1, 3.3.
- * @param {{ item: import('./types.js').Item, run: { run: import('./types.js').AttemptKind, n: number, from: string | null, base?: string | null, findings?: string[], found?: import('./types.js').Found }, project: import('../project.js').ProjectSnapshot, numbers: AttemptSpec['numbers'], account: string | null }} input
+ * their commands. 4.2; runline-runners 3.1, 3.3. `runners`: those the fleet can place (placeableRunners), so a
+ * review whose other runner has no account anywhere falls back (reviewerOf); none given, every runner.
+ * @param {{ item: import('./types.js').Item, run: { run: import('./types.js').AttemptKind, n: number, from: string | null, base?: string | null, findings?: string[], found?: import('./types.js').Found }, project: import('../project.js').ProjectSnapshot, numbers: AttemptSpec['numbers'], account: string | null, runners?: ReadonlySet<import('./types.js').RunnerName> }} input
  * @returns {AttemptSpec & { base: string | null, findings: string[] }}
  */
-export function specOf({ item, run, project, numbers, account }) {
+export function specOf({ item, run, project, numbers, account, runners }) {
   const { work } = project;
   const id = attemptId(item.id, run.n);
   return {
@@ -430,7 +431,7 @@ export function specOf({ item, run, project, numbers, account }) {
     rules: project.rules ?? '',
     tests: { full: work.tests.full, folders: { ...work.tests.folders } },
     command: work.agents.command ?? null,
-    agent: agentOrder(agentsOf(work), item.agent, run.run),
+    agent: agentOrder(agentsOf(work), item.agent, run.run, runners),
     timeLimitMs: work.agents.timeLimit.ms,
     removeEnv: [...work.guard.removeEnv], mergeEnv: [...work.guard.mergeEnv], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
     account,

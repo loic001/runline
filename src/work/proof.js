@@ -12,6 +12,7 @@ export function recordOf(state) {
   const rows = Object.fromEntries(RECORD_TABLES.map((table) => [table, state.list(table)]));
   rows.attempts = rows.attempts.map(({ spec, ...attempt }) => (spec?.found ? { ...attempt, spec: { found: { cause: spec.found.cause } } } : attempt));
   rows.fleet = state.get('meta', 'fleet');
+  rows.reviews = state.get('meta', 'reviews')?.notes ?? {};
   return rows;
 }
 

@@ -13,7 +13,7 @@ import { gitSync } from './fakes/repo.js';
 import { LEASE_MS } from '../../src/work/core/types.js';
 import { workMain } from '../../src/work/cli.js';
 import { recordOf } from '../../src/work/proof.js';
-import { reportOf } from '../../src/work/core/proof.js';
+import { reportLines, reportOf } from '../../src/work/core/proof.js';
 import { STATE_FILE, openState } from '../../src/work/state.js';
 import { localFolder, runLocal } from '../../src/work/local.js';
 import { runCtl } from '../../src/work/ctl.js';
@@ -523,23 +523,24 @@ test('two runners: a task tagged [agent: quick] runs codex\'s line on alpha only
   assert.ok(attemptsOf(w, 'atlas/billing/1.2').some((a) => a.kind === 'work'));
 });
 
-test('no machine holds an account of codex: the review of claude\'s work, on codex, waits with the cause runner until alpha gets one, and the report counts that time under it', async (t) => {
-  const w = world({ small: true, runners: ['1.2'] });
+test('review fallback: no machine holds an account of codex, so the review of claude\'s work runs on careful, and check, ctl status and the report say reviews are not cross-runner and why', async (t) => {
+  const w = world({ small: true, runners: [] });
   t.after(w.cleanup);
   const fleet = join(w.root, '.runline/fleet.yaml');
-  const withCodex = readFileSync(fleet, 'utf8');
-  writeFileSync(fleet, withCodex.replace('account: [main, team]', 'account: main'));
-  await w.until(() => w.state.get('meta', 'items')?.items['atlas/billing/1.1']?.cause === 'runner');
-  for (let i = 0; i < 3; i += 1) await w.round();
-  assert.deepEqual(attemptsOf(w, 'atlas/billing/1.1').map((a) => [a.kind, a.life.state, a.spec.agent.runner]), [['work', 'done', 'claude']], 'its review, on codex, never started');
-  assert.equal(w.state.get('meta', 'items').items['atlas/billing/1.1'].cause, 'runner');
-  writeFileSync(fleet, withCodex);
+  writeFileSync(fleet, readFileSync(fleet, 'utf8').replace('account: [main, team]', 'account: main'));
   await finish(w);
-  const report = reportOf(recordOf(w.state));
-  const waited = report.items.find((one) => one.item === 'atlas/billing/1.1').causes.runner;
-  assert.ok(waited >= 3 * 5_000, `its wait is counted under the runner: ${waited} ms`);
-  assert.ok(report.waits.some((one) => one.cause === 'runner'));
-  assert.deepEqual(report.unbalanced, []);
+  for (const item of SMALL) {
+    assert.deepEqual(attemptsOf(w, item).filter((a) => a.kind === 'review').map((a) => [a.spec.agent.name, a.spec.agent.runner, a.life.state]), [['careful', 'claude', 'reviewed']], `${item}: reviewed on the runner that can be placed`);
+  }
+  const ran = readFileSync(join(w.dirs.agent, 'argv'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(ran.filter((r) => r.argv[0] !== 'claude').map((r) => r.attempt), [], 'nothing ran on codex, the merge reviews included');
+  const NOTE = 'reviews are not cross-runner: no machine of the fleet holds an account of codex, so the work of claude agents is reviewed by careful (claude)';
+  const checked = [];
+  assert.equal(await workMain(['check', '--root', w.root], { print: (text) => checked.push(text), complain: (text) => checked.push(text), cwd: w.root, hostname: 'alpha' }), 0, checked.join(''));
+  assert.ok(checked.join('').includes(`atlas: ${NOTE}`), checked.join(''));
+  const status = await w.ctl(['status'], 'sam');
+  assert.ok(status.out.includes(`reviews: atlas: ${NOTE}`), status.out);
+  assert.ok(reportLines(reportOf(recordOf(w.state))).includes(`reviews: atlas: ${NOTE}`));
 });
 
 test('a Codex attempt that ends with "try again at h:mm" is requeued with no failure, alpha starts no codex item until then, and the item merges after', async (t) => {

@@ -111,7 +111,7 @@ function stageCauses({ start, reach, runs, stageEvents, holds }) {
 
 /**
  * @typedef {{ name: 'fleet', history: { at: number, machines: Record<string, { slots: number, accounts: Partial<Record<import('./types.js').RunnerName, string>> }> }[] } | null} FleetRecord
- * @typedef {{ events: object[], attempts: import('./types.js').Attempt[], merges: import('./types.js').Merge[], stageRuns?: object[], usage: object[], fleet: FleetRecord }} RunRecord
+ * @typedef {{ events: object[], attempts: import('./types.js').Attempt[], merges: import('./types.js').Merge[], stageRuns?: object[], usage: object[], fleet: FleetRecord, reviews?: Record<string, string> }} RunRecord  `reviews`: by project, why its reviews were not cross-runner (meta `reviews`)
  */
 
 /**
@@ -250,6 +250,7 @@ export function reportOf(record, window = {}) {
     merged: items.length + unrecorded.length, perHour: to > from ? (items.length + unrecorded.length) / ((to - from) / 3_600_000) : null,
     readyToMerged: quantiles(items.map((i) => i.mergedAt - i.readyAt)), toStage,
     idle, failed, requeued, fixes, tested, usage, waits, stageWaits, limiter, besideOrder, items, open, unbalanced, notes,
+    reviews: Object.entries(record.reviews ?? {}).map(([project, note]) => ({ project, note })),
   };
 }
 
@@ -285,6 +286,7 @@ export function reportLines(r) {
     ...r.idle.map((m) => `  ${m.machine}  ${m.slots === null ? '? slots' : many(m.slots, 'slot')}  ${pct(m.idleShare)} idle (${fmt(m.slotMs - m.busyMs)} of ${fmt(m.slotMs)}), ${fmt(m.lostMs)} on attempts that failed or were lost`),
     `attempts failed: ${counts(r.failed)}; requeued without a failure: ${counts(r.requeued)}`,
     `fix rounds: ${counts(r.fixes ?? [])}`,
+    ...(r.reviews ?? []).map(({ project, note }) => `reviews: ${project}: ${note}`),
     ...testedLines(r.tested ?? []),
     `usage: ${r.usage.length ? r.usage.map((u) => `${u.account} $${u.costUsd.toFixed(2)}${u.tokens ? ` and ${u.tokens} tokens` : ''} in ${many(u.samples, 'sample')}`).join('; ') : 'no agent reported usage'}`,
     `where the time went, ready to merged, over ${many(r.items.length, 'item')} (${fmt(total)}):`,
