@@ -10,8 +10,11 @@ import { Readable } from 'node:stream';
 import { COMMANDS } from '../../src/work/cli.js';
 import { STATE_FILE } from '../../src/work/coordinator.js';
 import { openState } from '../../src/work/state.js';
-import { encode } from '../../src/work/core/protocol.js';
-import { REPORT } from './fakes/messages.js';
+import { PROTOCOL, encode } from '../../src/work/core/protocol.js';
+import { REPORT as V1_REPORT } from './fakes/messages.js';
+
+/** A report of a machine of this version: the fake's, from before protocol 2, with its version moved. */
+const REPORT = { ...V1_REPORT, v: PROTOCOL };
 import { sshd } from './fakes/sshd.js';
 
 const DOC = readFileSync(join(import.meta.dirname, '../../docs/work.md'), 'utf8');
@@ -40,7 +43,7 @@ test('the key line of the docs lets only sync run, whatever its holder asks', as
 
 test('through the key of beta, a report of alpha, a second line or a line too long is refused and kept nowhere', async () => {
   const root = fleetRoot();
-  const lines = [`${encode({ ...REPORT, machine: 'alpha' })}\n`, `${encode(REPORT)}`.replace('"v":1', '"v":3'), `${'x'.repeat(4 * 1024 * 1024 + 2)}\n`];
+  const lines = [`${encode({ ...REPORT, machine: 'alpha' })}\n`, `${encode(REPORT)}`.replace('"v":2', '"v":3'), `${'x'.repeat(4 * 1024 * 1024 + 2)}\n`];
   for (const line of lines) {
     const { code, out } = await sshd(KEY_LINE, 'runline work sync --machine alpha', line, root);
     assert.equal(code, 1);
@@ -48,6 +51,16 @@ test('through the key of beta, a report of alpha, a second line or a line too lo
   }
   const state = openState(join(root, STATE_FILE));
   assert.deepEqual(state.list('inbox'), []);
+  state.close();
+});
+
+test('2.2: a report of protocol 1 on the wire is refused, naming the version and the machine to update, kept nowhere and given no work', async () => {
+  const root = fleetRoot();
+  const { code, out } = await sshd(KEY_LINE, 'runline work sync --machine beta', `${encode(V1_REPORT)}\n`, root);
+  assert.equal(code, 1);
+  assert.deepEqual(JSON.parse(out), { v: PROTOCOL, kind: 'refused', why: 'this coordinator speaks v2: update runline on beta' });
+  const state = openState(join(root, STATE_FILE));
+  assert.deepEqual([state.list('inbox'), state.get('orders', 'beta')], [[], null]);
   state.close();
 });
 

@@ -262,7 +262,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       samples.push({ ...sample, account: sample.account ?? spec.account });
       rec.limited ||= Boolean(sample.limit);
     };
-    const agent = await runProgram(rec, agentArgs(spec.command, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: heard });
+    const agent = await runProgram(rec, agentArgs(spec, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: heard });
     rec.wake.abort();
     await polling;
     if (agent.error) note(rec, `runline: the agent did not start: ${agent.error.message}\n`);
@@ -486,16 +486,17 @@ function stopLeftGroup(file) {
 }
 
 /**
- * The agent's argument list for a spec. `spec.command` null: the real agent,
- * `claude -p {text} --output-format stream-json --verbose`. A project's command is split on
- * spaces, no shell; `{file}` becomes the instructions file, `{text}` its text; with neither, the
- * file is added last. RUNLINE_INSTRUCTIONS and RUNLINE_ATTEMPT are set in its environment. 5b.6.
- * @param {string | null} command
+ * The agent's argument list for a spec: the order's `agent.argv`, built by the coordinator from the
+ * runner table (2.2); only a v1 order, with no agent, runs `spec.command`, or the default line
+ * when it has none. Split on spaces, no shell; `{file}` becomes the instructions file, `{text}`
+ * its text; with neither, the file is added last. RUNLINE_INSTRUCTIONS and RUNLINE_ATTEMPT are set
+ * in its environment. 5b.6.
+ * @param {Pick<import('./core/types.js').AttemptSpec, 'command' | 'agent'>} spec
  * @param {{ file: string, text: string }} instructions
  * @returns {string[]}
  */
-export function agentArgs(command, { file, text }) {
-  const words = (command ?? AGENT_COMMAND_DEFAULT).trim().split(/\s+/);
+export function agentArgs(spec, { file, text }) {
+  const words = spec.agent?.argv ?? (spec.command ?? AGENT_COMMAND_DEFAULT).trim().split(/\s+/);
   const placed = words.some((word) => /\{(?:file|text)\}/.test(word));
   const args = words.map((word) => word.replace(/\{(file|text)\}/g, (_, name) => (name === 'file' ? file : text)));
   return placed ? args : [...args, file];

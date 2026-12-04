@@ -1,7 +1,8 @@
 // What one attempt is told and what it proved (part C, tasks 4.2 to 4.5). Pure.
 
 import { FOUND_LINES, WANTING, attemptBranch, attemptId } from './types.js';
-import { agentsOf } from './work-file.js';
+import { agentsOf, reviewerOf } from './work-file.js';
+import { RUNNERS, argvOf } from './runners.js';
 
 /** @typedef {import('./types.js').Attempt} Attempt */
 /** @typedef {import('./types.js').AttemptSpec} AttemptSpec */
@@ -369,6 +370,23 @@ export function findingsOf(lines) {
 }
 
 /**
+ * The agent an order names: the task's, or for a review one of another runner when the project
+ * declares two (reviewerOf); a script's work is reviewed by the reviewer of the default agent.
+ * Null when no agent can read a review (a project of scripts only). 2.2.
+ * @param {import('./types.js').AgentPlan} plan
+ * @param {string | undefined} name  the item's agent; none: the default
+ * @param {import('./types.js').AttemptKind} kind
+ * @returns {import('./types.js').AgentOrder | null}
+ */
+function agentOrder(plan, name, kind) {
+  const worker = name ?? plan.default;
+  const chosen = kind !== 'review' ? worker : reviewerOf(plan, RUNNERS[plan.use[worker]?.runner]?.line ? worker : plan.default);
+  const agent = plan.use[chosen];
+  if (!agent) return null;
+  return { name: chosen, runner: agent.runner, model: agent.model ?? null, effort: agent.effort ?? null, argv: argvOf(agent) };
+}
+
+/**
  * The spec the coordinator orders, from an item, the run nextRun asked for, the project and the
  * numbers reserved for the item. `run.from` null: the integration head. `base` and `findings`
  * go beyond AttemptSpec: what a review compares against and what a fix must fix (asked of the
@@ -389,6 +407,7 @@ export function specOf({ item, run, project, numbers, account }) {
     rules: project.rules ?? '',
     tests: { full: work.tests.full, folders: { ...work.tests.folders } },
     command: work.agents.command ?? null,
+    agent: agentOrder(agentsOf(work), item.agent, run.run),
     timeLimitMs: work.agents.timeLimit.ms,
     removeEnv: [...work.guard.removeEnv], mergeEnv: [...work.guard.mergeEnv], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
     account,

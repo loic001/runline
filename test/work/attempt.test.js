@@ -43,10 +43,30 @@ const logOf = (runner, id) => runner.logs().filter((c) => c.attempt === id).map(
 
 test('the agent command: the real agent by default, a project command split on spaces with its placeholders', () => {
   const file = '/m/.runline/attempts/x/instructions.md';
-  assert.deepEqual(agentArgs(null, { file, text: 'do 2.2' }), ['claude', '-p', 'do 2.2', '--output-format', 'stream-json', '--verbose']);
-  assert.deepEqual(agentArgs('node agent.mjs --task {file}', { file, text: 't' }), ['node', 'agent.mjs', '--task', file]);
-  assert.deepEqual(agentArgs('  my-agent   --prompt={text} ', { file, text: 'a {file} b' }), ['my-agent', '--prompt=a {file} b']);
-  assert.deepEqual(agentArgs('node agent.mjs', { file, text: 't' }), ['node', 'agent.mjs', file]);
+  const v1 = (command) => ({ command });
+  assert.deepEqual(agentArgs(v1(null), { file, text: 'do 2.2' }), ['claude', '-p', 'do 2.2', '--output-format', 'stream-json', '--verbose']);
+  assert.deepEqual(agentArgs(v1('node agent.mjs --task {file}'), { file, text: 't' }), ['node', 'agent.mjs', '--task', file]);
+  assert.deepEqual(agentArgs(v1('  my-agent   --prompt={text} '), { file, text: 'a {file} b' }), ['my-agent', '--prompt=a {file} b']);
+  assert.deepEqual(agentArgs(v1('node agent.mjs'), { file, text: 't' }), ['node', 'agent.mjs', file]);
+});
+
+test('2.2: a v2 order runs its agent\'s argv only, {file} and {text} filled, never its command', () => {
+  const file = '/m/.runline/attempts/x/instructions.md';
+  const agent = (argv) => ({ name: 'quick', runner: 'codex', model: 'gpt-5-codex', effort: 'low', argv });
+  assert.deepEqual(agentArgs({ command: 'node other.mjs', agent: agent(['codex', 'exec', '--json', '-c', 'model_reasoning_effort=low', '{text}']) }, { file, text: 'do 2.1' }),
+    ['codex', 'exec', '--json', '-c', 'model_reasoning_effort=low', 'do 2.1']);
+  assert.deepEqual(agentArgs({ command: null, agent: agent(['node', 'agent.mjs']) }, { file, text: 't' }), ['node', 'agent.mjs', file], 'neither placeholder: the file last, as for a command');
+});
+
+test('2.2: the machine runs the argv of the order, not the command beside it', async () => {
+  const seen = join(temp('seen'), 'seen.json');
+  const { runner } = runnerFor({ report: seen, commit: true, tick: true });
+  const spec = specOn(fakeRepo(), { command: 'no-such-agent {file}', agent: { name: 'careful', runner: 'claude', model: 'opus', effort: 'high', argv: ['node', AGENT, '--model', 'opus', '{file}'] } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.equal(got.state, 'done', JSON.stringify(got));
+  const { env, args } = JSON.parse(readFileSync(seen, 'utf8'));
+  assert.deepEqual(args, ['--model', 'opus', env.RUNLINE_INSTRUCTIONS]);
 });
 
 test('the agent works in its own checkout of the commit, and its instructions file stays out of the commit', async () => {
