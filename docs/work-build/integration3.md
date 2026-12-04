@@ -46,4 +46,44 @@ f1, then f2, then s1, each a merge commit.
 
 Found on the way: f1's check folder (a copy of the merged code, an empty HOME and TMPDIR) stayed in the system's temporary folder after each merge, 573 of them after a day of test runs. The merge job now removes it when it ends.
 
-<!-- RESULTS -->
+One more the faults showed: docs/work.md said an alarm shows as `paused` in `runline work ctl status`, and status said nothing of any pause. Status now lists each pause row, the merger's with its why (test first in ctl-rules.test.js; seen on the demo's leak fault at `c623f8b`).
+
+## `npm test`, whole, three times
+
+| Run | Head | Machine | Tests | Pass | Fail |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 075a35a | alone (the board on port 4180 at 1 to 1.6 cores, as in every run) | 1576 | 1576 | 0 |
+| 2 | 075a35a | during a demo run (two machines of two slots, 2 s tasks) | 1576 | 1576 | 0 |
+| 3 | c87857e | alone | 1577 | 1575 | 2 |
+
+Run 3's two failures are one: the page test's step "machines: a row each, chips on agents, a row opens its machine, m filters, the address keeps both" (and its parent "the page"). It waits 8 s for the drawer of a bar clicked after a reload to say "Its log stays on beta". Alone it failed 4 runs in a row, then passed 3 in a row with only a log line added around the wait, and passed in runs 1 and 2. The test at its version before this integration's clock change failed it once in three runs alone. It is a race in that step, between the click after `location.reload()` and the page's re-render; not traced to its cause here. Every other test passed in all three runs.
+
+A fourth run at the final head is under "Results" below.
+
+## The measurement and the faults
+
+In docs/proof.md: A (two machines of two slots) 204.9 and 204.7 tasks an hour, B (one slot) 121.2 and 121.1, each pair 0.1 % apart; integration 2 had 140.9, 155.3, 74.4 and 78.5. Every fault of 6b.4 behaved as the specs say.
+
+Interleaved A1 B1 A2 B2, at runline c87857e, harbour 981df3e. A first A1 was stopped and thrown away: a harbour service left on port 4691 by the speed worktree's interrupted run (started 23:35, not stopped here, as it is not this session's) answered for development, whose first check failed, and development stayed broken. The runs moved to ports 4891 to 4893.
+
+## Choices
+
+- **A skipped suite needs the same environment, so the machine runs the full suite as the merge does.** The alternative, keeping the agent's environment on the machine and comparing it, never matches the merge's environment built from nothing, so the skip would have been dead code. A machine that runs the full suite now sees no `DEPLOY_TOKEN`-like name a project did not list in `guard.mergeEnv`, as the merge. A folder's suite keeps the agent's environment.
+- **`RUNLINE_ATTEMPT` in the merge's environment.** f1 built it from nothing, without the mark; a suite that ran `runline work ctl` was then a session, which may pause, drain or retry. Both the merge and the machine's full suite now carry the attempt's id: a ctl call from them is an attempt, which never acts.
+- **The environment's id hides HOME and TMPDIR.** Both are empty folders made for each run; their paths differ by design. Every other name and value counts, so another `PATH` on a machine runs the suite again.
+- **"Tomorrow" on the page** for a finish on the next day; the date further on.
+- **The contract tests "on the fakes only".** Every body in `test/work/contracts` already runs on the fake and on the real part (26 and 26). The tests that ran only on `test/work/fakes/cores.js` are those of the fleet harness (coordinator, seams, status): they now run on both.
+- **The demo's merge suite gets `SLOW`** through `guard.mergeEnv`: without it the suite in a merge would wait the default 600 ms a test, not the 1200 of the setting, and the runs would not compare with integration 2.
+- **Faults through `run-local.sh`**: a `FAULT_HOOK` sourced by the script, so each fault drives the real coordinator, machines and stage scripts; the hooks are in `runline-demo/tools/faults/`. Scripted faults take `only: N` so attempt N+1 is clean.
+- **6b.3 is ticked**: each same-setting pair agrees within a tenth. **6b.4 is ticked**: each fault behaved as the specs say (the status line was a documentation defect, fixed and seen). 6b.6 is not: the document is written, the scripted half only, and no second person has rerun it.
+- **Attribution.** Commits end with `Co-Authored-By: Claude Fable 5.2`, as the kickoff asks.
+
+## Unverified
+
+- Linux; real machines; real agents (6b.5).
+- The page step above: its cause.
+- The speed of the chain-first order alone (no ablation; inferred from the waits and the repeatability).
+- A suite that pushes from a work machine with the machine's own push rights: outside the merger's window, not tried.
+
+## Results
+
