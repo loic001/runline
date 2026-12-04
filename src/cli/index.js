@@ -13,12 +13,13 @@ import { measure } from '../hosts/metrics.js';
 import { projectSources, projectsAbout, readProjects } from '../projects/index.js';
 import { safe } from '../server/safe.js';
 import { start } from '../start.js';
+import { noticeLine } from '../update/watch.js';
 import { HELP, readArgs } from './args.js';
 
 const SRC = join(import.meta.dirname, '..');
 
 /** Gives the exit code, or null while the server runs. */
-export async function main(args, { print, complain, onStop }) {
+export async function main(args, { print, complain, onStop, update = null }) {
   let options;
   try {
     options = readArgs(args);
@@ -45,7 +46,9 @@ export async function main(args, { print, complain, onStop }) {
   const projects = options.demo ? DEMO_PROJECTS : found && projectsAbout(found);
   // A hub reads this; it never reads a hosts file, so no machine asks a third one.
   if (options.metrics) return said(print(`${JSON.stringify(await readMachine(sources, ctx))}\n`));
-  if (options.json) return said(print(`${JSON.stringify({ ...(await readOnce(sources, ctx)), ...(projects && { projects }) }, null, 2)}\n`));
+  const notice = update?.notice() ?? null;
+  if (options.json) return said(print(`${JSON.stringify({ ...(await readOnce(sources, ctx)), ...(projects && { projects }), ...(notice && { update: notice }) }, null, 2)}\n`));
+  if (notice) await complain(`${noticeLine(notice)}\n`);
 
   let fleet;
   try {
@@ -61,7 +64,8 @@ export async function main(args, { print, complain, onStop }) {
   try {
     // The demo answers nothing: its needs are invented, and the folder may be any.
     const readOnly = options.readOnly || options.demo;
-    const server = await start({ adapters: sources, root: ctx.root, title: options.demo ? 'Demo' : undefined, port: options.port, open: options.open, readOnly, fleet, projects, print });
+    const server = await start({ adapters: sources, root: ctx.root, title: options.demo ? 'Demo' : undefined, port: options.port, open: options.open, readOnly, fleet, projects, print, update: () => update?.notice() ?? null });
+    update?.begin();
     onStop(() => server.close());
     return null;
   } catch (error) {

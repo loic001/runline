@@ -1,9 +1,10 @@
 {
   "name": "runline",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "See where your coding agents are, and answer what waits: one local timeline that writes only your answers.",
+  "repository": { "type": "git", "url": "https://github.com/loic001/runline.git" },
   "bin": { "runline": "bin/runline.js" },
   "engines": { "node": ">=22" },
   "exports": {

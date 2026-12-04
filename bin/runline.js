@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { main } from '../src/cli/index.js';
+import { noticeLine, watch } from '../src/update/watch.js';
 
 const write = (out) => (text) => new Promise((done) => out.write(text, done));
 // The reader of a pipe may leave before the end.
@@ -11,8 +12,16 @@ const onStop = (stop) => {
 };
 const args = process.argv.slice(2);
 const io = { print: write(process.stdout), complain: write(process.stderr) };
-// `runline work` is the half that acts: loaded only when asked, never by the page.
-const code = args[0] === 'work'
-  ? await (await import('../src/work/cli.js')).workMain(args.slice(1), { ...io, cwd: process.cwd(), hostname: hostname() })
-  : await main(args, { ...io, onStop });
+const update = watch(args, { home: homedir(), say: io.complain });
+let code;
+if (args[0] === 'update' || args[0] === 'upgrade') {
+  code = await (await import('../src/update/cli.js')).updateMain(args.slice(1), { ...io, cwd: process.cwd(), hostname: hostname() });
+} else if (args[0] === 'work') {
+  // `runline work` is the half that acts: loaded only when asked, never by the page.
+  if (update.notice() && !args.includes('--json')) await io.complain(`${noticeLine(update.notice())}\n`);
+  update.begin();
+  code = await (await import('../src/work/cli.js')).workMain(args.slice(1), { ...io, cwd: process.cwd(), hostname: hostname() });
+} else {
+  code = await main(args, { ...io, onStop, update });
+}
 if (code !== null) process.exit(code);

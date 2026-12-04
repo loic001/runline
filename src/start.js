@@ -14,14 +14,15 @@ const here = (folder) => join(import.meta.dirname, folder);
  * `readOnly`: the page cannot answer what waits in runline.needs.md.
  * `fleet`: the machines to show (createFleet of runline/hosts); none by default.
  * `projects`: `{ list: [{ id, label }], people }` when the adapters read several projects.
+ * `update`: a function that gives `{ current, latest }` when a newer runline is out, else null; the page says it.
  * Gives `{ address, invite, port, close }`.
  */
-export async function start({ adapters, root = process.cwd(), title = basename(root), port = null, open = false, readOnly = false, fleet = null, projects = null, print = (text) => process.stdout.write(text) }) {
+export async function start({ adapters, root = process.cwd(), title = basename(root), port = null, open = false, readOnly = false, fleet = null, projects = null, update = () => null, print = (text) => process.stdout.write(text) }) {
   const twice = adapters.find((a, i) => adapters.findIndex((b) => b.id === a.id) !== i);
   if (twice) throw new Error(`two adapters are called ${twice.id}`);
   const files = loadFiles([['/web/', here('web')], ['/core/', here('core')], ['/work/core/', here('work/core')]]);
   const ctx = { root, home: homedir(), now: Date.now };
-  const server = await serve({ adapters, ctx, title, files, port: port ?? PORT, anyPort: port === null, readOnly, fleet, projects });
+  const server = await serve({ adapters, ctx, title, files, port: port ?? PORT, anyPort: port === null, readOnly, fleet, projects, update });
   await print(`${server.address}\nKeep this address to yourself. Ctrl+C to stop.\n`);
   if (open) openBrowser(server.invite());
   return server;

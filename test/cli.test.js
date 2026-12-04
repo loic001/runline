@@ -12,7 +12,8 @@ import { workplace } from './places.js';
 const ROOT = join(import.meta.dirname, '..');
 const BIN = join(ROOT, 'bin/runline.js');
 const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-const env = (home) => ({ PATH: process.env.PATH, HOME: home, USERPROFILE: home });
+// A page that starts asks for a new version in the background: not in a test.
+const env = (home) => ({ PATH: process.env.PATH, HOME: home, USERPROFILE: home, RUNLINE_UPDATE_CHECK: 'off' });
 
 test('options', () => {
   const plain = { demo: false, json: false, metrics: false, open: true, port: null, readOnly: false, hosts: null, root: null, projects: null, plans: 'pstack', help: false, version: false };

@@ -17,8 +17,11 @@ export const HELP = `runline: see where your coding agents are.
     --help, --version
 
   runline work         run the tasks of a project on your machines: runline work --help
+  runline update       install the latest version here and on your machines: runline update --help
+                       (runline upgrade is the same; --check only looks, --to X.Y.Z goes back)
 
-It reads, and answers on this machine only. It writes one file,
+Once a day it asks the runline repository which version is out (RUNLINE_UPDATE_CHECK=off
+turns that off). It reads, and answers on this machine only. It writes one file,
 runline.answers.md next to runline.needs.md, only when you press Apply.
 `;
 

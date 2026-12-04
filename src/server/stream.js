@@ -7,7 +7,8 @@ const MOST = 16;
 const BEHIND = 8 * 1024 * 1024; // a page that does not read is let go; it will ask for the state again
 
 /** `projects`: `{ list: [{ id, label }], people }` when several projects are read, else null. */
-export function createStream(board, { now, title = null, projects = null, beat = 10_000 }) {
+/** `update`: gives `{ current, latest }` when a newer runline is out, else null. */
+export function createStream(board, { now, title = null, projects = null, update = () => null, beat = 10_000 }) {
   let open = 0;
   return {
     full: () => open >= MOST,
@@ -18,7 +19,7 @@ export function createStream(board, { now, title = null, projects = null, beat =
       };
       open += 1;
       const leave = board.subscribe(({ state, change, ...more }) => {
-        if (state) send('state', safe({ ...more, title, ...(projects && { projects }), state: light(state) }));
+        if (state) send('state', safe({ ...more, title, ...(projects && { projects }), update: update(), state: light(state) }));
         else send('change', safe({ ...more, change: { ...change, set: light(change.set) } }));
       });
       const timer = setInterval(() => send('beat', { schema: SCHEMA, now: now() }), beat);

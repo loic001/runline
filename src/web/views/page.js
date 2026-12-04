@@ -62,7 +62,7 @@ function page(m) {
   const { s, board, act, now, status } = m;
   const bad = (m.notes ?? []).filter((n) => n.tone === 'bad').map((n) => n.label);
   const projects = projectSwitch({ choices: m.choices ?? [], chosen: m.project ?? null, act });
-  const head = header({ title: s.known.title, status, readAt: m.readAt > 0 ? m.readAt : null, now, bad, projects });
+  const head = header({ title: s.known.title, status, readAt: m.readAt > 0 ? m.readAt : null, now, bad, projects, update: s.known.update });
   if (!board) return [head];
   const many = m.machines.many;
   const open = (key) => s.folds.has(key);

@@ -53,7 +53,7 @@ test('the newcomer\'s path: init, local --as maya, approve at the keyboard, plan
   git(top, 'clone', '-q', remote, harbour);
   const env = {
     // each stage runs in a checkout of its own: ENVS_DIR puts the three services' folders in one place
-    ...process.env, DEPLOY_TOKEN: 'harbour-local', SCRIPTED_MS: '300', SLOW: '0', ENVS_DIR: join(top, 'envs'),
+    ...process.env, RUNLINE_UPDATE_CHECK: 'off', DEPLOY_TOKEN: 'harbour-local', SCRIPTED_MS: '300', SLOW: '0', ENVS_DIR: join(top, 'envs'),
     PORT_DEV: String(await freePort()), PORT_STAGING: String(await freePort()), PORT_PRODUCTION: String(await freePort()),
     // the fail-once knob of the demo: the first attempt of marina-hours 1.1 leaves the smoke check red
     SCRIPTED_FAULTS: JSON.stringify({ 'marina-hours/1.1': { smokeOnce: true } }),
