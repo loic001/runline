@@ -180,8 +180,10 @@ export function place(view, { overlap = foldersOverlap } = {}) {
 export const runnerOf = (spec) => spec?.agent?.runner ?? DEFAULT_RUNNER;
 /** A machine's paces by runner. The view of a one-runner fleet may give one `pace`: its default runner's. */
 const pacesOf = (machine) => machine.paces ?? { [DEFAULT_RUNNER]: machine.pace };
-/** Room for a run of `runner`: the machine's, within what its account of that runner allows; none without one, unless the runner needs none. */
-const roomFor = (room, runner) => (!RUNNERS[runner].account ? room.room : runner in room.caps ? Math.min(room.room, room.caps[runner]) : 0);
+/** Whether a machine that holds accounts of these runners (any record keyed by runner) can run `runner`: a script needs none. */
+const canRun = (byRunner, runner) => !RUNNERS[runner].account || runner in byRunner;
+/** Room for a run of `runner`: the machine's, within what its account of that runner allows. */
+const roomFor = (room, runner) => (!canRun(room.caps, runner) ? 0 : runner in room.caps ? Math.min(room.room, room.caps[runner]) : room.room);
 
 /**
  * Runs by the longest chain of open tasks behind each, the given order (the queue's) kept for a
@@ -258,17 +260,16 @@ export function whyNotStarted(view, placements, { overlap = foldersOverlap } = {
   const unpaced = place({ ...view, machines: view.machines.map((m) => ({ ...m, paces: Object.fromEntries(Object.keys(pacesOf(m)).map((runner) => [runner, free])) })) }, { overlap });
   const startsUnpaced = new Set(unpaced.filter((p) => p.kind === 'start').map((p) => parseAttemptId(p.spec.id).item));
   const { rooms } = machineRooms(view);
-  const holds = (runner) => (r) => !RUNNERS[runner].account || runner in r.caps;
   const out = new Map();
   for (const { spec, folders } of view.runs) {
     const item = parseAttemptId(spec.id)?.item;
     if (!item || started.has(item)) continue;
     const runner = runnerOf(spec);
-    const able = rooms.filter(holds(runner));
+    const able = rooms.filter((r) => canRun(r.caps, runner));
     const freeSlots = able.reduce((sum, r) => sum + Math.max(0, r.slots - r.running), 0);
     const startedThere = starts.filter((p) => able.some((r) => r.name === p.machine)).length;
     out.set(item, folders.length && startedFolders.some((other) => overlap(folders, other) !== null) ? 'owner'
-      : !view.machines.some((m) => holds(runner)({ caps: pacesOf(m) })) ? 'runner'
+      : !view.machines.some((m) => canRun(pacesOf(m), runner)) ? 'runner'
         : startsUnpaced.has(item) ? 'usage'
           : freeSlots > startedThere ? 'machine' : 'slots');
   }
