@@ -131,6 +131,15 @@ const nextAt = (hours, minutes) => {
   return day.getTime() >= AT ? day.getTime() : day.getTime() + 86_400_000;
 };
 
+test('a line on stderr is read for the limit words only, by every runner but a script', () => {
+  for (const runner of ['claude', 'codex', 'opencode']) {
+    const got = readLine(runner, 'Error: rate limit exceeded, retry later', WHERE, 'stderr');
+    assert.deepEqual([got.said, got.limit, got.usage?.limit], [null, { resetAt: null }, { resetAt: null }], runner);
+    assert.deepEqual(readLine(runner, 'finding: a warning of the command', WHERE, 'stderr'), NOTHING, runner);
+  }
+  assert.deepEqual(readLine('script', 'rate limit exceeded', WHERE, 'stderr'), NOTHING);
+});
+
 test('2.3: Claude: the result is its last message with its usage; a rate limit event is a limit', () => {
   const result = { type: 'result', result: 'Read it.\nfinding: no index on the table', usage: { input_tokens: 10, output_tokens: 20 }, total_cost_usd: 0.4 };
   assert.deepEqual(heard('claude', result), { usage: sample({ tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.4 }), said: 'Read it.\nfinding: no index on the table', limit: null });

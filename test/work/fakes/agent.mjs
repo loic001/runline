@@ -7,6 +7,7 @@
 //   exit: 0          its exit code
 //   sleepMs: 0       wait before acting
 //   stream: []       lines printed on stdout first, as a stream-json agent would
+//   stderr: []       lines printed on stderr after them, as a command prints its own errors
 //   report: path     write { stdin, env, args } there: what it got
 //   leave: name      after its commit, leave a file of that name in its folder, not committed
 // It reads `change:`, `task:` and `folders:` from the head of the instructions file.
@@ -26,6 +27,7 @@ const stdin = (() => {
 })();
 if (plan.report) writeFileSync(plan.report, JSON.stringify({ stdin, env: process.env, args: process.argv.slice(2) }));
 for (const line of plan.stream ?? []) process.stdout.write(`${typeof line === 'string' ? line : JSON.stringify(line)}\n`);
+for (const line of plan.stderr ?? []) process.stderr.write(`${line}\n`);
 if (plan.sleepMs) await new Promise((resolve) => setTimeout(resolve, plan.sleepMs));
 if (plan.commit) {
   const folder = (head.folders ?? '').split(', ')[0] || 'work';

@@ -79,14 +79,16 @@ export function placeableRunners(fleet) {
  * What one line of an agent's output says, read with its runner's row: a usage sample, the text
  * of its last message when this line holds it, and a limit message with its reset when one is
  * read (Claude's `rate_limit_event`, Codex's "try again at", the limit words of design.md). A limit
- * is also a usage sample, so pacing pauses its account. 2.3.
+ * is also a usage sample, so pacing pauses its account. A line printed on stderr says a limit only. 2.3.
  * @param {RunnerName} runner
  * @param {string} line
  * @param {{ attempt: string, at: number }} where
+ * @param {'stdout' | 'stderr'} [stream]
  * @returns {{ usage: import('./types.js').UsageSample | null, said: string | null, limit: { resetAt: number | null } | null }}
  */
-export function readLine(runner, line, where) {
-  const got = READERS[runner](line, where);
+export function readLine(runner, line, where, stream = 'stdout') {
+  // a line on stderr is the command's own: read for the limit words only, never a message or usage
+  const got = stream === 'stdout' ? READERS[runner](line, where) : RUNNERS[runner].readers === 'none' ? {} : { limit: limitIn(line, where.at) };
   const limit = got.usage?.limit ?? got.limit ?? null;
   if (!limit) return { usage: got.usage ?? null, said: got.said ?? null, limit: null };
   const usage = got.usage ?? { attempt: where.attempt, account: null, at: where.at, tokens: null, costUsd: null, window: null, limit: null };

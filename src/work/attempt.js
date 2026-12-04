@@ -119,7 +119,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     rec.logText += clean;
     appendFileSync(paths(rec.id).log, clean, { mode: 0o600 });
   };
-  /** Whole lines go to the log redacted; `onLine` reads each stdout line before. */
+  /** Whole lines go to the log redacted; `onLine` reads each line before. */
   const lines = (rec, stream, onLine = () => {}) => {
     let partial = '';
     stream.setEncoding('utf8');
@@ -213,7 +213,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       return { code: null, timedOut: false, error };
     }
     const flushOut = lines(rec, child.stdout, (line) => (onLine(line), kept(line)));
-    const flushErr = lines(rec, child.stderr, kept);
+    const flushErr = lines(rec, child.stderr, (line) => (onLine(line, 'stderr'), kept(line)));
     const ended = new Promise((resolve) => {
       child.once('error', (error) => resolve({ code: null, error }));
       child.once('close', (code, signal) => resolve({ code: code ?? (signal ? 128 : null) }));
@@ -258,8 +258,8 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     const polling = spec.branch ? pollPushes(rec) : null;
     const said = [];
     // each line read with the row of the order's runner; a v1 order runs the default runner's line
-    const heard = (line) => {
-      const got = readLine(spec.agent?.runner ?? DEFAULT_RUNNER, line, { attempt: spec.id, at: clock.now() });
+    const heard = (line, stream) => {
+      const got = readLine(spec.agent?.runner ?? DEFAULT_RUNNER, line, { attempt: spec.id, at: clock.now() }, stream);
       if (spec.kind === 'review' && got.said !== null) said.push(redact(got.said)); // findings leave the machine in the report
       if (got.usage) samples.push({ ...got.usage, account: got.usage.account ?? spec.account });
       rec.limited ||= Boolean(got.limit);

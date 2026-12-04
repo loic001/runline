@@ -376,6 +376,26 @@ test('2.3: "quota exceeded" from an OpenCode agent is a limit: requeued, not fai
   assert.deepEqual(runner.usage().map((s) => [s.account, s.limit]), [['spare', { resetAt: null }]]);
 });
 
+test('a limit a runner prints on stderr is read as one printed on stdout; its other stderr lines are never findings', async () => {
+  const codex = runnerFor({ stderr: ["Error: You've hit your usage limit. Upgrade to Pro or try again at 3:05 PM."], exit: 1 }).runner;
+  const one = specOn(fakeRepo(), { agent: codexOrder, account: 'team' });
+  codex.start(one);
+  assert.deepEqual(await ended(codex, one.id).then((got) => [got.state, got.why]), ['requeued', 'usage']);
+  assert.deepEqual(codex.usage().map((s) => s.account), ['team']);
+  const claude = runnerFor({ stderr: ['API Error: 429 rate limit exceeded'], exit: 1 }).runner;
+  const two = specOn(fakeRepo(), { agent: { name: 'careful', runner: 'claude', model: 'opus', effort: 'high', argv: ['node', AGENT, '{file}'] }, account: 'main' });
+  claude.start(two);
+  assert.deepEqual(await ended(claude, two.id).then((got) => [got.state, got.why]), ['requeued', 'usage']);
+  const repo = fakeRepo();
+  const work = specOn(repo);
+  const worker = runnerFor({ commit: true, tick: true }).runner;
+  worker.start(work);
+  const { head } = await ended(worker, work.id);
+  const reviewer = runnerFor({ stream: [{ type: 'result', result: 'finding: the table has no index' }], stderr: ['finding: a warning of the command, not the reviewer'] }).runner;
+  reviewer.start({ ...work, id: 'atlas/billing/2.2/a2', kind: 'review', branch: null, from: head, base: work.from, agent: { name: 'careful', runner: 'claude', model: 'opus', effort: 'high', argv: ['node', AGENT, '{file}'] } });
+  assert.deepEqual((await ended(reviewer, 'atlas/billing/2.2/a2')).findings, ['the table has no index']);
+});
+
 test('2.3: a Claude review still gives its findings, and a Codex review its last agent message\'s', async () => {
   const repo = fakeRepo();
   const work = specOn(repo);
