@@ -228,3 +228,10 @@ An independent recheck confirmed eight of the ten fixes and found what follows. 
 | Messages. | Paths printed by `loadHosts` and by init are cleaned of control characters. init on a folder it cannot write, and with a package name that is no word, says a sentence. `slots: 0.0` is one problem. A file that is not UTF-8 is refused. | |
 
 The time tests take the best of three readings and compare nothing under 300 ms: on a machine busy with other work, 61 ms where 60 were allowed, then 184 where 150 were, failed for no fault of the code. The square of 250 KB is seconds, and is still caught.
+
+## 2026-12-04, pstack is the default method
+
+| Choice | Done | Why |
+| --- | --- | --- |
+| pstack read as plans | `todo.md` and `.audit/*.todo.md`: one plan per file, a step done when ticked or settled with `skip:`. The decision log is not read. | The skill writes exactly these two forms. A skipped step is a decision, not unfinished work. |
+| `--plans pstack\|superpowers\|all`, `pstack` by default | Only the chosen method is read. OpenSpec, git, Claude Code and needs always are. | Loïc's rule: pstack by default, Superpowers on request. A machine asked over ssh reads the default, as `--plans` is not sent to it. |

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOSTS_FILE, aloneHosts, loadHosts, nameOf, readHosts } from '../src/hosts/config.js';
 
-const FORGE = { name: 'forge', ssh: 'ubuntu@10.0.0.11', root: '/home/ubuntu/atlas/app', runline: '/home/ubuntu/runline/bin/runline.js' };
+const FORGE = { name: 'forge', ssh: 'dev@10.0.0.11', root: '/srv/atlas', runline: '/srv/runline/bin/runline.js' };
 const MAC = { name: 'mac', local: true };
 
 test('the example of the README is read, with its defaults', () => {
@@ -14,8 +14,8 @@ test('the example of the README is read, with its defaults', () => {
     { ...FORGE, local: false, node: 'node', every: 15 },
   ]);
   assert.deepEqual(readHosts({ machines: [MAC] }, 'x'), [{ name: 'mac', local: true }]);
-  const tuned = readHosts([MAC, { ...FORGE, node: '/home/ubuntu/.nvm/versions/node/v24.1.0/bin/node', every: 30 }], 'x')[1];
-  assert.deepEqual([tuned.node, tuned.every], ['/home/ubuntu/.nvm/versions/node/v24.1.0/bin/node', 30]);
+  const tuned = readHosts([MAC, { ...FORGE, node: '/home/dev/.nvm/versions/node/v24.1.0/bin/node', every: 30 }], 'x')[1];
+  assert.deepEqual([tuned.node, tuned.every], ['/home/dev/.nvm/versions/node/v24.1.0/bin/node', 30]);
   assert.equal(readHosts([MAC, { ...FORGE, ssh: 'forge' }], 'x')[1].ssh, 'forge'); // a name of ~/.ssh/config
   assert.equal(readHosts([MAC, { ...FORGE, ssh: 'me@[fd7a:115c::1]' }], 'x')[1].ssh, 'me@[fd7a:115c::1]');
 });

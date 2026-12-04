@@ -15,17 +15,19 @@ const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const env = (home) => ({ PATH: process.env.PATH, HOME: home, USERPROFILE: home });
 
 test('options', () => {
-  const plain = { demo: false, json: false, metrics: false, open: true, port: null, readOnly: false, hosts: null, root: null, projects: null, help: false, version: false };
+  const plain = { demo: false, json: false, metrics: false, open: true, port: null, readOnly: false, hosts: null, root: null, projects: null, plans: 'pstack', help: false, version: false };
   assert.deepEqual(readArgs([]), plain);
   assert.deepEqual(readArgs(['--demo', '--port', '5000', '--no-open']), { ...plain, demo: true, port: 5000, open: false });
   assert.deepEqual(readArgs(['--json', '--port=0']), { ...plain, json: true, port: 0 });
   assert.deepEqual(readArgs(['--read-only']), { ...plain, readOnly: true });
   assert.deepEqual(readArgs(['--projects', 'runline.projects.json']), { ...plain, projects: 'runline.projects.json' });
+  assert.equal(readArgs(['--plans', 'superpowers']).plans, 'superpowers');
+  assert.equal(readArgs(['--plans=all']).plans, 'all');
   assert.deepEqual([readArgs(['--help']).help, readArgs(['-h']).help, readArgs(['--version']).version], [true, true, true]);
 });
 
 test('what cannot be understood is refused with its reason', () => {
-  for (const [args, why] of [[['--port', 'x'], /port/], [['--port', '80'], /port/], [['--port', '65536'], /port/], [['--port', '5000.5'], /port/], [['--port', '0x1000'], /port/], [['--port'], /port/], [['--host', '0.0.0.0'], /--host/], [['--nothing'], /--nothing/], [['folder'], /folder/], [['--demo=yes'], /--demo/]]) {
+  for (const [args, why] of [[['--plans', 'jira'], /--plans takes pstack, superpowers, all, not jira/], [['--plans', ''], /--plans/], [['--port', 'x'], /port/], [['--port', '80'], /port/], [['--port', '65536'], /port/], [['--port', '5000.5'], /port/], [['--port', '0x1000'], /port/], [['--port'], /port/], [['--host', '0.0.0.0'], /--host/], [['--nothing'], /--nothing/], [['folder'], /folder/], [['--demo=yes'], /--demo/]]) {
     assert.throws(() => readArgs(args), why, args.join(' '));
   }
 });
@@ -39,7 +41,7 @@ test('the browser is opened without a shell', () => {
 
 test('--help and --version', () => {
   const help = spawnSync(process.execPath, [BIN, '--help'], { encoding: 'utf8' });
-  for (const name of ['--demo', '--port', '--no-open', '--json', '--read-only', '--hosts', '--root', '--metrics', 'runline.answers.md']) assert.ok(help.stdout.includes(name), name);
+  for (const name of ['--demo', '--port', '--no-open', '--json', '--read-only', '--hosts', '--root', '--metrics', '--plans', 'runline.answers.md']) assert.ok(help.stdout.includes(name), name);
   assert.deepEqual([help.status, help.stderr], [0, '']);
   assert.equal(spawnSync(process.execPath, [BIN, '--version'], { encoding: 'utf8' }).stdout, `${PACKAGE.version}\n`);
 });

@@ -7,7 +7,7 @@ import { EACH, MOST, pull, readAnswer, sshCommand } from '../src/hosts/ssh.js';
 import { diff, merge } from '../src/core/index.js';
 import { joinMachines } from '../src/hosts/join.js';
 
-const [, FORGE] = readHosts([{ name: 'mac', local: true }, { name: 'forge', ssh: 'ubuntu@10.0.0.11', root: '/home/ubuntu/atlas/app', runline: '/home/ubuntu/runline/bin/runline.js' }], 'x');
+const [, FORGE] = readHosts([{ name: 'mac', local: true }, { name: 'forge', ssh: 'dev@10.0.0.11', root: '/srv/atlas', runline: '/srv/runline/bin/runline.js' }], 'x');
 const ANSWER = JSON.stringify({ schema: 1, kind: 'machine', now: 5, metrics: { cores: 4 }, snapshots: [{ schema: 1, source: { id: 'git' } }] });
 
 /** A fake spawn: records what it was given, and plays a child. */
@@ -37,8 +37,8 @@ function fakeSpawn({ out = '', err = '', code = 0, hang = false, fail = null } =
 
 test('the ssh command is an argument list, never a shell string', () => {
   assert.deepEqual(sshCommand(FORGE), ['ssh', [
-    '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '--', 'ubuntu@10.0.0.11',
-    'node', '/home/ubuntu/runline/bin/runline.js', '--json', '--metrics', '--root', '/home/ubuntu/atlas/app',
+    '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '--', 'dev@10.0.0.11',
+    'node', '/srv/runline/bin/runline.js', '--json', '--metrics', '--root', '/srv/atlas',
   ]]);
   assert.equal(sshCommand({ ...FORGE, node: '/opt/node/bin/node' })[1][6], '/opt/node/bin/node');
 });
@@ -62,7 +62,7 @@ test('a machine that does not answer in time is cut, and said so', async () => {
 
 test('each failure has its own words, without secrets', async () => {
   const cases = [
-    [{ code: 255, err: 'ssh: connect to host 10.0.0.11 port 22: Operation timed out\n' }, /: ssh failed: ssh: connect to host 100\.99\.78\.76 port 22: Operation timed out$/],
+    [{ code: 255, err: 'ssh: connect to host 10.0.0.11 port 22: Operation timed out\n' }, /: ssh failed: ssh: connect to host 10\.0\.0\.11 port 22: Operation timed out$/],
     [{ code: 255 }, /ssh failed: no reason given/],
     [{ code: 2, err: '\nUnknown option --metrics. token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n' }, /: runline there failed \(exit 2\): Unknown option --metrics\. token=\S*(?<!ghp_abcdefghijklmnopqrstuvwxyz0123456789)$/],
     [{ code: 127, err: 'bash: node: command not found' }, /exit 127\): bash: node: command not found/],

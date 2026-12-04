@@ -41,7 +41,7 @@ export async function main(args, { print, complain, onStop }) {
     // A hub reads only the JSON line of --metrics: problems go to the terminal here only.
     if (!options.metrics) for (const problem of found?.problems ?? []) await complain(`${problem}\n`);
   }
-  const sources = options.demo ? demoProjectAdapters(Date.now()) : found ? projectSources(found, ctx.root, adapters) : adapters();
+  const sources = options.demo ? demoProjectAdapters(Date.now()) : found ? projectSources(found, ctx.root, () => adapters({ plans: options.plans })) : adapters({ plans: options.plans });
   const projects = options.demo ? DEMO_PROJECTS : found && projectsAbout(found);
   // A hub reads this; it never reads a hosts file, so no machine asks a third one.
   if (options.metrics) return said(print(`${JSON.stringify(await readMachine(sources, ctx))}\n`));

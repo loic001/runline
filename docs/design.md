@@ -19,7 +19,7 @@ It never starts, stops or edits anything. It reads other machines only by asking
 
 ```
  sources (adapters)  -->  core (pure)  -->  server (SSE, localhost)  -->  web (plain modules)
- openspec | git | claude | superpowers | ralph        one versioned JSON schema between each
+ openspec | git | claude | pstack | superpowers        one versioned JSON schema between each
 ```
 
 - **core**: pure functions, no file or network. Types: Run, Agent, Attempt, Plan, Task, Need, Event, Source. `merge(snapshots) -> State`, `diff(a, b)`. Schema version in every message.
@@ -27,7 +27,7 @@ It never starts, stops or edits anything. It reads other machines only by asking
   - openspec: `openspec list/status --json`, worktrees merged by task id so nothing counts twice.
   - git: worktrees, last commits, dirty count. Read commands only.
   - claude: workflow journals and agent transcripts. Undocumented format: one reader, versioned fixtures, unknown lines counted and reported.
-  - superpowers: `.superpowers/sdd/*/progress.md`. ralph: `loop/*.md` and the plugin's state file.
+  - pstack (the default method): the checklist `todo.md` or `.audit/*.todo.md`. superpowers (on request, `--plans`): `.superpowers/sdd/*/progress.md`.
   - needs: `runline.needs.md` plus blockers found by adapters.
 - **server**: 127.0.0.1 only, random token in the opened address then a cookie, Host and Origin checks, strict CSP, GET only but for `POST /api/answer` (cookie, own origin, token of the page, small JSON), no path from the client ever reaches the disk (agents are addressed by opaque ids, answers by the id of a need read again from the file). SSE with snapshots and diffs.
 - **web**: plain ES modules, CSS, no framework. A store, small views (timeline, live list, needs, plans, drawer), each testable alone.

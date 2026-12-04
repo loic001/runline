@@ -63,7 +63,6 @@ const NAMING = {
   // the page: it reads Claude Code's own sessions and counts its processes, what runs on a machine, not what Runline runs
   'src/adapters/claude/': 'the page reads the sessions of Claude Code',
   'src/adapters/index.js': 'the page lists its adapters, Claude Code among them',
-  'src/adapters/ralph.js': 'the page reads the files a Claude Code loop writes',
   'src/core/machines.js': 'the count of Claude Code processes the page shows',
   'src/demo/index.js': 'the demo fills that count',
   'src/hosts/metrics.js': 'that count, read on a machine',

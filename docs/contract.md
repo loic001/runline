@@ -42,15 +42,15 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 
 ## The adapters
 
-`adapters()` from `runline/adapters` gives one of each. Make them once: they keep what did not change between two reads. None has `watch`: read them again every few seconds.
+`adapters()` from `runline/adapters` gives one of each. `adapters({ plans })` chooses whose plans are read: `'pstack'` (the default), `'superpowers'` or `'all'`; the other adapters are always there. Make them once: they keep what did not change between two reads. None has `watch`: read them again every few seconds.
 
 | Adapter | Reads | Says |
 | --- | --- | --- |
 | openspec | `openspec/changes/*/tasks.md` of every worktree, and `openspec list --json` when installed and a file changed; `git log --branches -p -U0 -- openspec/changes` when a head moved; `loop/lanes/*.md` of every worktree | Plans and tasks. When the two counts differ, the plan keeps an open task that says so. `tickedAt`, `laneAt`, `blocked` on tasks. |
 | git | the last 40 commits of all branches, the status of the 20 worktrees with the last commits | Events `commit` and `worktree`. |
 | claude | `~/.claude/projects` of the last 7 days (an agent asked `Task 2.3 of <change>` gets `taskId` `openspec:<change>:2.3`): workflow journals, scripts, run files, head and tail of transcripts | Runs, agents, attempts, needs from blocked results, activity, entries. An agent is of this folder when it works in it or in one of its worktrees (`claude/work.js`: files written, folders gone to, then where it was started). Under a run that ended nobody is at work: who has no end there is cut, or unknown when a line of the journal is not understood. The name Claude gives to a folder is shared by several, so it counts only when no agent of the group tells where it works. A run that lost agents this way has no outcome. |
+| pstack | `todo.md` and `.audit/*.todo.md` of every worktree, inside the folder only; the decision log `.audit/*.tsv` is not read | Plans and tasks. A file with no checklist step is no plan. A plan is known by its file and its title, so the same file in two worktrees is one plan. A step is done when ticked, or settled with `skip: <reason>`. |
 | superpowers | `.superpowers/sdd/*/progress.md` and the plan it names, inside the folder only | Plans and tasks. A plan is known by its folder, its file and its title. A task is done when its last line is one of the two complete lines of the tool. |
-| ralph | `.claude/ralph-loop.local.md`, `loop/BLOCKED.md`, `loop/PROGRESS.md` | One agent per loop, needs, activity. |
 | work | `.runline/status.json` (see below), and `.runline/fleet.yaml` to know whether this machine is the coordinator | The work of a fleet in `source.work`, and one agent for each item with a live attempt, linked to its OpenSpec task. |
 | needs | `runline.needs.md`, and `runline.answers.md` beside it | Needs: each list item not ticked, or a heading with a text. Lines `? A \| B \| C` below it give its `choices`. `rank` is its place in the file. `question` is a hash of the title, the detail and the choices as shown, and of the place of the need among the needs that say exactly the same and of their number. `answer` is `{ text, at }`, the last block of its `question` in `runline.answers.md`, or null: an answer never passes to another question that took its id. A block that misses a field is counted in `skipped`. |
 

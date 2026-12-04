@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import { PLANS } from '../adapters/index.js';
 
 export const HELP = `runline: see where your coding agents are.
 
@@ -12,6 +13,7 @@ export const HELP = `runline: see where your coding agents are.
     --root <folder>    read this folder instead of the current one
     --json --metrics   print what a hub reads of this machine: its load and its sources
     --projects <file>  the projects to read (by default runline.projects.json here)
+    --plans <method>   pstack (by default), superpowers or all: whose plan files to read
     --help, --version
 
   runline work         run the tasks of a project on your machines: runline work --help
@@ -34,14 +36,16 @@ export function readArgs(args) {
       root: { type: 'string' },
       metrics: { type: 'boolean', default: false },
       projects: { type: 'string' },
+      plans: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', default: false },
     },
   });
-  const { 'no-open': closed, 'read-only': readOnly, port, hosts = null, root = null, projects = null, ...flags } = values;
+  const { 'no-open': closed, 'read-only': readOnly, port, hosts = null, root = null, projects = null, plans = 'pstack', ...flags } = values;
   if (flags.metrics && !flags.json) throw new Error('--metrics goes with --json');
   for (const [name, value] of [['--hosts', hosts], ['--root', root], ['--projects', projects]]) if (value === '') throw new Error(`${name} needs a path`);
-  return { ...flags, open: !closed, port: port === undefined ? null : readPort(port), readOnly, hosts, root, projects };
+  if (!PLANS.includes(plans)) throw new Error(`--plans takes ${PLANS.join(', ')}, not ${plans || 'nothing'}`);
+  return { ...flags, plans, open: !closed, port: port === undefined ? null : readPort(port), readOnly, hosts, root, projects };
 }
 
 function readPort(text) {

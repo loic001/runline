@@ -4,17 +4,207 @@ See in five seconds where your coding agents are, what stopped, and what waits f
 
 ![The demo: the summary, the plans, what waits, the machines and the work of a fleet, the agents at work](docs/demo.png)
 
+[Why](#why) · [How it works](#how-it-works) · [What is measured](#what-is-measured) · [Compared to](#compared-to) · [Ready for production](#ready-for-production) · [Start](#start) · [Write an adapter](#write-an-adapter) · [Docs](#docs)
+
+## Why
+
+Ten coding agents on three machines make a new job: knowing which one stopped, which one waits for you, and how far each plan is. Today that means a terminal per agent, a pile of logs, and decisions that sit unseen while an agent idles.
+
+Runline answers three questions in five seconds and nothing else: how far is each project, what is stuck, what waits for me. It reads what your tools already write (Claude Code logs, git, your plans), so it needs no change to the way you work, and it sends nothing anywhere. When you answer a question it writes one line to one file. The agent that asked reads it.
+
+The time a plan loses is rarely in the agents. It is in the gaps: a question nobody saw, a loop that polls every few minutes, a merge that waits for the previous one. Runline shows the first and, with `runline work`, removes the other two.
+
+## How it works
+
+Everything is a read, except the one file you ask it to write.
+
+```mermaid
+flowchart LR
+  subgraph Sources["What your tools already write"]
+    A1["Claude Code logs"]
+    A2["Git and worktrees"]
+    A3["Plans: OpenSpec, pstack, Superpowers"]
+    A4["Your notes: runline.needs.md"]
+    A5["Other machines, over ssh"]
+  end
+  subgraph Adapters["Adapters (read only, one per source)"]
+    B["detect and read"]
+  end
+  C["Core: merge()<br/>pure function, no file, no network"]
+  D["State: one versioned JSON"]
+  E["Server<br/>127.0.0.1 only, SSE"]
+  F["The page<br/>plain ES modules"]
+  G[("runline.answers.md")]
+  A1 --> B
+  A2 --> B
+  A3 --> B
+  A4 --> B
+  A5 --> B
+  B -->|snapshots| C --> D --> E --> F
+  F -->|"Apply, one line"| G
+  G -.->|"read by the agent that asked"| H["Your agents"]
+```
+
+A source that cannot be read is shown as such and changes no other. A line the tool does not understand is counted, never guessed. Silence is never called done.
+
+Why this holds up:
+
+- **Adapters are the only code that opens files.** They read, never write, never open an env file, and pass every text through redaction first.
+- **The core is a pure function.** The same snapshots always give the same state, so every rule has a test that needs no machine.
+- **One schema between every layer.** A new source is one file that passes the conformance kit (`runline/testing`), 13 rules, and shows up on the page.
+
+### What an agent is called
+
+An agent is never called done on silence. The state comes from the signs it left.
+
+```mermaid
+stateDiagram-v2
+  state "at work" as work
+  state "partial or blocked" as partial
+  [*] --> unknown
+  unknown --> work: a sign in the last 5 minutes
+  work --> quiet: no sign for 5 to 60 minutes
+  quiet --> work: a new sign
+  work --> done: a result that says done, no work after it
+  work --> partial: a result that says so
+  work --> cut: a recorded stop, or a new try began
+  quiet --> ended: a result that does not say if it is done
+```
+
+### Trust: who can do what
+
+```mermaid
+sequenceDiagram
+  participant T as Terminal
+  participant B as Browser
+  participant R as runline (127.0.0.1)
+  participant F as runline.answers.md
+  T->>R: runline (prints an address with a token)
+  R->>B: opens a one-time address (works once, 20 seconds)
+  B->>R: first request
+  R-->>B: cookie, page below a random path
+  B->>R: Apply (cookie, own origin, page token, one line under 2000 characters)
+  R->>F: appends one block, readable by you only
+  Note over R,F: no path from the page ever reaches the disk, the item is read again from the file
+```
+
+`--read-only` turns the only write off. The demo never writes.
+
+### From a task to production
+
+`runline work` is the part that goes beyond reading. It runs the tasks of your plan on your machines over ssh and merges them one at a time, behind your tests.
+
+```mermaid
+flowchart LR
+  P["Plan: tasks.md"] --> Q["Coordinator<br/>one tick, event-driven"]
+  Q -->|"orders, over ssh"| M1["Machine alpha"]
+  Q -->|"orders, over ssh"| M2["Machine beta"]
+  M1 -->|"attempt, then review"| MQ["Merge queue<br/>full suite, one at a time"]
+  M2 -->|"attempt, then review"| MQ
+  MQ --> I["Integration branch"]
+  I --> S1["Development"] --> S2["Staging"]
+  S2 -->|"a named person approves, when the stage asks"| S3["Production"]
+```
+
+```mermaid
+stateDiagram-v2
+  state "awaiting approval" as awaiting
+  state "rolling back" as rolling
+  state "rolled back" as rolled
+  [*] --> awaiting: the stage names approvers
+  [*] --> deploying: the stage names none
+  awaiting --> deploying: a named person approves
+  awaiting --> failed: a named person refuses
+  deploying --> checking
+  checking --> soaking
+  soaking --> passed: every check green
+  checking --> passed: no soak time
+  deploying --> failed
+  checking --> failed
+  soaking --> failed
+  failed --> rolling: toward the last passed commit
+  rolling --> rolled
+  failed --> broken: nothing passed before
+  broken --> deploying: a person repairs
+```
+
+One stage, from the commit it is offered to its end. The coordinator derives every state again at each tick and writes only the difference, so a crash at any point ends in the same state. Details: [docs/work-architecture.md](docs/work-architecture.md).
+
+### Pick the method your plans come from
+
+Runline reads the checklist your agents keep. By default that is pstack (`todo.md` and `.audit/*.todo.md`); Superpowers (`.superpowers/sdd`) is read when you ask.
+
+```
+runline                          pstack (the default)
+runline --plans superpowers      Superpowers only
+runline --plans all              both
+```
+
+A pstack step is done when it is ticked, or settled with `skip: <reason>`. The decision log (`.audit/*.tsv`) is not read. OpenSpec, git, Claude Code and your notes are always read.
+
+## What is measured
+
+The only speed figures here come from `docs/proof.md`: 29 tasks of three plans on the demo project, **scripted agents** that take 20 seconds a task, one Mac, 2026-12-04. They show what the scheduler and the merger cost, not how fast a real agent writes code.
+
+| | One slot | Four slots (2 machines) |
+| --- | --- | --- |
+| Tasks an hour | 121 | 205 |
+| To the last merge | 14.4 min | 8.5 min |
+| To production on the head | 16.5 min | 10.9 min |
+
+Two runs of each setting agree within 0.1 %. No attempt failed. Against the previous build, the same plan gained 32 to 63 % in tasks an hour, because of three changes, each measured on its own wait:
+
+- **No polling.** "Waiting for the next tick" fell from about 5 minutes a run to under 3 seconds.
+- **Back-to-back merges.** The gap between two merges fell from a median 4.5 seconds to 0.
+- **The longest chain first.** Time lost to a folder owned by another task fell from 3.9 to 7.8 minutes a run to about 3.2.
+
+What this does not show: a comparison with another tool, or a gain with real agents. No tool listed below was measured. If you need that number, `docs/proof.md` says how to rerun the measure on your own plan.
+
+## Compared to
+
+Facts from each project's own pages, read on 2026-12-04. "Not stated" means the page did not say, not that the answer is no. Prices change: read them at the source.
+
+| Tool | Runs where | Shows agents it did not start | Several machines | Acts on the repo | Licence |
+| --- | --- | --- | --- | --- | --- |
+| **runline** | your machine, 127.0.0.1 | yes (reads Claude Code logs) | yes, over ssh | the page reads only; `runline work` runs and merges tasks | not published yet |
+| [Claude Squad](https://github.com/smtg-ai/claude-squad) | local, tmux and git worktrees | not stated | not stated | yes: a worktree per session, commit, push | AGPL-3.0 |
+| [Conductor](https://www.conductor.build) | Mac app; optional cloud workspaces | not stated | cloud workspaces | yes: isolated workspaces, review and merge | not stated |
+| [Vibe Kanban](https://github.com/BloopAI/vibe-kanban) | local web app | not stated | not stated | yes: a branch per workspace, PRs, merge | Apache-2.0 (its README says it is being sunset) |
+| [OpenHands](https://github.com/All-Hands-AI/OpenHands) | self-hosted; a commercial cloud exists | not stated | yes: several agent servers | yes | MIT |
+| [claudectl](https://github.com/mercurialsolo/claudectl) | local CLI and TUI | not stated | yes: a relay between your machines | yes: approve, kill, launch | MIT |
+| [claude-session-dashboard](https://github.com/dlupiak/claude-session-dashboard) | local web page | yes (scans `~/.claude/projects`) | no | no, read only | MIT |
+| [Claude Code agent view](https://code.claude.com/docs/en/agent-view) | in Claude Code | no: background sessions only | no | yes: dispatch, reply, stop | proprietary |
+| [GitHub Copilot coding agent](https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-coding-agent) | GitHub's cloud | not stated | no | yes: a branch and a PR per session | proprietary |
+| [Devin](https://docs.devin.ai/get-started/devin-intro) | Devin's cloud | not stated | no | yes: draft PRs | proprietary |
+
+What sets runline apart, as far as these pages say:
+
+- **It shows the agents you already run**, wherever you started them, without launching them through it. Of the tools above, only a read-only dashboard says the same.
+- **Runline sends nothing outside.** Your agents still talk to their own provider, as they do without it. Runline listens on 127.0.0.1 only, and its one write is a file you can read.
+- **It puts your waiting questions first**, ahead of machines and logs.
+- **Its limit is on purpose.** The page does not start, stop or steer an agent. If you want a tool that launches and steers sessions, several above do, and runline does not try to replace them. Use both.
+
+## Ready for production
+
+- **Tests.** About 1,700 tests with `node --test`, no dependency. The real page is driven in Chrome when there is one. Coverage measured 2026-12-04 with `node --test --experimental-test-coverage`: 98 % of lines, 93 % of branches, 95 % of functions. Two tests of `runline work` fail only under that coverage flag and pass in a normal `npm test`; the cause is not found yet (`test/work/attempt.test.js`).
+- **Security.** Answers on 127.0.0.1 only. A token, then a cookie, with Host and Origin checks and a strict CSP. One write, to one file, readable by you only. Secrets are redacted by shape: best effort, see [Logs and secrets](#logs-and-secrets).
+- **Failure.** One source down changes no other. What cannot be understood is counted under Sources, never believed.
+- **Zero dependencies.** Node 22 or later and nothing to install.
+- **Not published yet.** The package is private at 0.0.0. Run it from a copy of this folder.
+
 ## Start
 
 Node 22 or later. Nothing to install with it, nothing to configure. It is not published yet: from a copy of this folder, `npm link` gives the command.
 
 ```
-runline          in the folder you work in
-runline --demo   with invented data
-runline --json   the state, printed once
-runline --read-only   no answers from the page, nothing written
-runline --hosts machines.json   the machines to show, see below
-runline --projects runline.projects.json   several projects
+runline                                    in the folder you work in
+runline --demo                             with invented data
+runline --json                             the state, printed once
+runline --read-only                        no answers from the page, nothing written
+runline --hosts machines.json              the machines to show, see Machines
+runline --projects runline.projects.json   several projects, see Projects
+runline --plans all                        whose plans to read: pstack (default), superpowers or all
+runline --help                             every option
 ```
 
 The terminal prints an address with a token. Keep it to yourself: it opens the page as long as the command runs. The browser is opened with another address, which works once and for 20 seconds, because other users of the machine can read the arguments of a process. The page is below a random path, so the browser does not send its cookie to other ports of 127.0.0.1.
@@ -26,8 +216,8 @@ The terminal prints an address with a token. Keep it to yourself: it opens the p
 | Claude Code | `~/.claude/projects`, the last 7 days, only agents that work in this folder or its worktrees, wherever they were started |
 | Git | commits, worktrees, number of changed files |
 | OpenSpec | `openspec/changes`, in every worktree; when each box was ticked, from the history; `loop/lanes/*.md` for starts and blocks |
-| Superpowers | `.superpowers/sdd` |
-| Ralph loop | `.claude/ralph-loop.local.md`, `loop/` |
+| pstack | `todo.md` and `.audit/*.todo.md`: each is a plan, a step is done when ticked or settled with `skip:`. The default method |
+| Superpowers | `.superpowers/sdd`, only with `--plans superpowers` or `--plans all` |
 | Work of a fleet | `.runline/status.json`, written by `runline work coordinator`: machines, slots, items, merges |
 | Your notes | `runline.needs.md`: each open list item waits for you; `runline.answers.md`: what you answered |
 
@@ -46,17 +236,17 @@ The page shows the machine it runs on: its load, its memory, its agents. To see 
 ```json
 [
   { "name": "mac", "local": true },
-  { "name": "forge", "ssh": "ubuntu@10.0.0.11", "root": "/home/ubuntu/atlas/app", "runline": "/home/ubuntu/runline/bin/runline.js" }
+  { "name": "forge", "ssh": "dev@10.0.0.11", "root": "/srv/atlas", "runline": "/srv/runline/bin/runline.js" }
 ]
 ```
 
 Each other machine needs runline copied there and Node 22 or later. The page asks it, every 15 seconds while it is open, with
 
 ```
-ssh -o BatchMode=yes -o ConnectTimeout=8 -- ubuntu@10.0.0.11 node /home/ubuntu/runline/bin/runline.js --json --metrics --root /home/ubuntu/atlas/app
+ssh -o BatchMode=yes -o ConnectTimeout=8 -- dev@10.0.0.11 node /srv/runline/bin/runline.js --json --metrics --root /srv/atlas
 ```
 
-No port is opened anywhere, and nothing is written there. Your ssh keys and `~/.ssh/config` do the rest: a password prompt is not answered, the machine is then unreachable. `node` may be an absolute path when `node` is not in the path of a non interactive ssh (nvm): `"node": "/home/ubuntu/.nvm/versions/node/v24.11.0/bin/node"`. `every` changes the 15 seconds (5 to 3600).
+No port is opened anywhere, and nothing is written there. Your ssh keys and `~/.ssh/config` do the rest: a password prompt is not answered, the machine is then unreachable. `node` may be an absolute path when `node` is not in the path of a non interactive ssh (nvm): `"node": "/home/dev/.nvm/versions/node/v24.11.0/bin/node"`. `every` changes the 15 seconds (5 to 3600).
 
 Names are `a` to `z`, digits and single dashes, 16 characters at most. `ssh`, `root`, `runline` and `node` take letters, digits, dots, dashes, slashes and `@` only: the other machine reads the command with its shell, so a space, a quote or a `;` is refused, with its reason, before anything starts. Without a `local` machine, this one is added under its hostname. A file that cannot be read stops runline.
 
@@ -79,16 +269,16 @@ Without anything more, runline reads the folder it runs in. To see several proje
 {
   "stores": "all",
   "projects": [
-    { "id": "crm", "code": ["~/projects/crm-app"] },
-    { "id": "runline", "path": "~/projects/runline" }
+    { "id": "atlas", "code": ["~/code/atlas-app"] },
+    { "id": "harbour", "path": "~/code/harbour" }
   ],
-  "people": ["JB"]
+  "people": ["maya"]
 }
 ```
 
 A project is an OpenSpec store, as `openspec store list --json` gives them (`"stores": "all"`, or a list of names), or a folder with `openspec/` (`path`). `code` adds the folders where its code lives: a store may hold the plans while the code is in other repositories. Every folder of a project is read by every source, and all that comes out carries the project. Without the `openspec` command, its registry file is read instead. A store that is not found is said in the terminal; the others are read.
 
-On the page, a row of buttons at the top: `All projects`, then each, with what is at work and what is open. Every view shows the chosen one, and the address keeps it (`#p=crm`), so a link opens the same project. Only the needs of `runline.needs.md` in the folder runline runs in can be answered. A folder belongs to one project: listed again in another, it is left out there and the page says so, so its agents are not shown twice. With other machines, copy the same `runline.projects.json` into the root of each (its `path` and `stores` read there): what they send then carries the project, and their agents count in its time to finish.
+On the page, a row of buttons at the top: `All projects`, then each, with what is at work and what is open. Every view shows the chosen one, and the address keeps it (`#p=atlas`), so a link opens the same project. Only the needs of `runline.needs.md` in the folder runline runs in can be answered. A folder belongs to one project: listed again in another, it is left out there and the page says so, so its agents are not shown twice. With other machines, copy the same `runline.projects.json` into the root of each (its `path` and `stores` read there): what they send then carries the project, and their agents count in its time to finish.
 
 ## When the work ends
 
@@ -278,4 +468,25 @@ await start({ adapters: [...adapters(), jobs] });
 
 ## Tests
 
-`npm test`. The tests of the page drive a Chrome when there is one.
+```sh
+npm test                                                  # every test, about 8 minutes
+node --test test/pstack.test.js                           # one file
+node --test --experimental-test-coverage "test/**/*.test.js"   # with coverage
+```
+
+No dependency: the runner is `node --test`. The tests of the page drive a Chrome when there is one, and are skipped without it. Each adapter passes the conformance kit, the same one an outside adapter uses. The examples of this README are run as written: the adapter above, the work files, the first run.
+
+A few tests check that a time grows with the size of the input, not with its square. On a machine that is busy with other work they can fail once; run their file again alone before you look further.
+
+## Docs
+
+| Page | For |
+| --- | --- |
+| [docs/contract.md](docs/contract.md) | the schema, the adapter contract, every adapter, the server |
+| [docs/work.md](docs/work.md) | `runline work`: the two files, every key, who may approve |
+| [docs/work-architecture.md](docs/work-architecture.md) | the shapes, the states and the loop of `runline work` |
+| [docs/proof.md](docs/proof.md) | the measure of `runline work`, and how to run it again |
+| [docs/estimates.md](docs/estimates.md) | how a finish time and its P90 are drawn |
+| [docs/design.md](docs/design.md) | the first design, its goals and non-goals |
+| [docs/decisions.md](docs/decisions.md) | each review finding and each choice, with why |
+| [docs/ordewell-notes.md](docs/ordewell-notes.md) | Ordewell, read for runline: what was taken from it |
