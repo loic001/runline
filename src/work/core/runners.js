@@ -36,7 +36,19 @@ export const DEFAULT_RUNNER = 'claude';
  * @returns {string[]}
  */
 export function argvOf(agent) {
-  throw new Error(`not built: 2.1 (argvOf ${agent?.name})`);
+  const values = { model: agent.model, effort: agent.effort };
+  const words = (agent.command ?? RUNNERS[agent.runner].line).trim().split(/\s+/);
+  const out = [];
+  for (const word of words) {
+    const empty = [...word.matchAll(/\{(model|effort)\}/g)].some(([, name]) => !values[name]);
+    if (!empty) {
+      out.push(word.replace(/\{(model|effort)\}/g, (_, name) => values[name]));
+      continue;
+    }
+    // the flag before a value left out goes with it: `--model {model}`, `-c model_reasoning_effort={effort}`
+    if (!word.startsWith('-') && out.at(-1)?.startsWith('-')) out.pop();
+  }
+  return out;
 }
 
 /**

@@ -5,7 +5,7 @@ import { parseItemId, stageBranch } from './types.js';
 import { byRoom } from './placement.js';
 import { buildQueue, foldersOverlap, touchingTicks } from './queue.js';
 import { agentsOf, sameFolder } from './work-file.js';
-import { RUNNERS } from './runners.js';
+import { DEFAULT_RUNNER, RUNNERS } from './runners.js';
 
 const LABEL = 11;
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -86,7 +86,7 @@ const reach = (machine) => (machine.local ? 'this machine' : `over ssh ${machine
 export function describeFleet(fleet, defaults, file) {
   const accounts = Object.entries(fleet.accounts).map(([label, { kind, monthlyCap, runner }]) => `${label} (${kind}${monthlyCap ? `, ${monthlyCap.written} a month at most` : ''}${runner ? `, ${runner}` : ''})`);
   const accountsOf = (machine) => (machine.accounts
-    ? `accounts ${machine.accounts.map((label) => `${label} (${fleet.accounts[label]?.runner ?? 'claude'})`).join(', ')}`
+    ? `accounts ${machine.accounts.map((label) => `${label} (${fleet.accounts[label]?.runner ?? DEFAULT_RUNNER})`).join(', ')}`
     : `account ${machine.account}`);
   return clean([
     `${file}: read. ${many(fleet.machines.length, 'machine')}; ${fleet.coordinator ? `the coordinator is ${fleet.coordinator}` : 'no coordinator'}.`,
