@@ -12,6 +12,7 @@ import { readWork } from '../../src/work/core/work-file.js';
 import { researchPath, researchProof } from '../../src/work/core/evidence.js';
 import { clock } from '../../src/work/clock.js';
 import { ORDERS } from './fakes/messages.js';
+import { PROTOCOL, parseReport } from '../../src/work/core/protocol.js';
 import { fakeRepo, tasksMd } from './fakes/repo.js';
 
 const temp = (name) => mkdtempSync(join(tmpdir(), `runline-${name}-`));
@@ -134,9 +135,13 @@ test('4.2: a research attempt proves itself by its new document, its tick and no
   assert.deepEqual(researchProof({ ...clean, changed: [DOC, TASKS, 'apps/web/src/billing/table.js', 'README.md'] }), { kind: 'research-scope', files: ['apps/web/src/billing/table.js', 'README.md'] });
   assert.deepEqual(researchProof({ ...clean, ticked: false }), { kind: 'not-ticked' });
   assert.deepEqual(researchProof({ ...clean, ticked: false, changed: [DOC, TASKS] }).kind, 'not-ticked', 'a task list changed beyond its tick is not its tick');
-  assert.deepEqual(researchProof({ ...clean, added: false }), { kind: 'no-commit' }, 'a document that was there before is no answer');
-  assert.deepEqual(researchProof({ ...clean, empty: true }), { kind: 'no-commit' }, 'nor is an empty one');
-  assert.deepEqual(researchProof({ ...clean, changed: [TASKS], added: false, empty: true }), { kind: 'no-commit' });
+  const empty = { kind: 'research-empty', path: DOC };
+  assert.deepEqual(researchProof({ ...clean, added: false }), empty, 'a document that was there before is no answer');
+  assert.deepEqual(researchProof({ ...clean, empty: true }), empty, 'nor is an empty one');
+  assert.deepEqual(researchProof({ ...clean, changed: [TASKS], added: false, empty: true }), empty, 'nor a missing one');
+  assert.equal(failWords(empty), 'a research task left no new document at openspec/changes/billing/research/2.2.md, or an empty one');
+  const sent = { v: PROTOCOL, kind: 'report', machine: 'alpha', sentAt: 1, metrics: null, attempts: [{ id: 'atlas/billing/2.2/a1', state: 'failed', endedAt: 1, reason: empty }], usage: [], logs: [] };
+  assert.deepEqual(parseReport(JSON.stringify(sent), 'alpha').report.attempts[0].reason, empty, 'it crosses the wire');
 });
 
 test('4.2: the spec of a research task names its document; any other task names none', () => {

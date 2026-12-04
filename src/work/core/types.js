@@ -168,7 +168,8 @@ export const ATTEMPT_KINDS = Object.freeze(['work', 'review', 'fix']);
  * list changed, or the push failed (no fix: a failure). `named-check-red`: a check of `tests.named`
  * the task names with `[check: <name>]`. `conflict`: the merge stopped on files that are not only
  * ticks, against `onto`, the integration head. `conflict-unresolved`: a fix for a conflict ended
- * without `onto` in its history. `research-scope`: a research attempt changed more than its document.
+ * without `onto` in its history. `research-scope`: a research attempt changed more than its document. `research-empty`: it left no new,
+ * non-empty document at `path`.
  * @typedef {{ kind: 'time-limit' }
  *   | { kind: 'exit', code: number }
  *   | { kind: 'no-commit' }
@@ -183,9 +184,10 @@ export const ATTEMPT_KINDS = Object.freeze(['work', 'review', 'fix']);
  *   | { kind: 'conflict', onto: Sha, files: string[] }
  *   | { kind: 'conflict-unresolved', onto: Sha }
  *   | { kind: 'research-scope', files: string[] }
+ *   | { kind: 'research-empty', path: string }
  *   | { kind: 'wrong-end', of: AttemptKind }} FailReason
  */
-export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'named-check-red', 'findings-after-fix', 'red-merge', 'refused-merge', 'conflict', 'conflict-unresolved', 'research-scope', 'wrong-end']);
+export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'named-check-red', 'findings-after-fix', 'red-merge', 'refused-merge', 'conflict', 'conflict-unresolved', 'research-scope', 'research-empty', 'wrong-end']);
 
 /**
  * What a fix is told: why the attempt it follows was found wanting. `output` is the last 60 lines.

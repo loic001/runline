@@ -366,6 +366,7 @@ export function failWords(reason) {
     case 'conflict': return `the merge stopped on a conflict in ${reason.files.join(', ')}`;
     case 'conflict-unresolved': return `the fix of a conflict did not merge ${reason.onto.slice(0, 12)}`;
     case 'research-scope': return `a research task changed files other than its document: ${reason.files.join(', ')}`;
+    case 'research-empty': return `a research task left no new document at ${reason.path}, or an empty one`;
     case 'checks-red': return `the checks were red: ${reason.output}`;
     case 'findings-after-fix': return `findings after the fix: ${reason.findings.join('; ')}`;
     case 'red-merge': return 'red after the merge';

@@ -45,6 +45,7 @@ function failReason(raw) {
   if (raw.kind === 'conflict') need(isSha(raw.onto) && words(raw.files), 'a conflict without the head it met and its files');
   if (raw.kind === 'conflict-unresolved') need(isSha(raw.onto), 'an unresolved conflict without the head it had to merge');
   if (raw.kind === 'research-scope') need(words(raw.files), 'a research scope without its files');
+  if (raw.kind === 'research-empty') need(isText(raw.path, 4096), 'an empty research without its path');
   if (raw.kind === 'wrong-end') need(ATTEMPT_KINDS.includes(raw.of), 'a wrong end without the kind of its attempt');
   if (raw.kind === 'findings-after-fix') need(words(raw.findings), 'findings that are not a list of words');
   return structuredClone(raw);
