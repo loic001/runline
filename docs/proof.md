@@ -105,3 +105,16 @@ One defect the faults showed, fixed test first: docs/work.md said an alarm shows
 - **The protection of the remote.** The leak fault pushed `env/production` because the suite could reach the remote's path on disk: the merger saw it after the fact and stopped. A suite that pushes from a work machine, where the attempt's own tests run with the machine's push rights, is outside the merger's window; only branch protection on the server stops that (docs/work.md, "What runline cannot protect").
 - **Spread.** Two runs a setting. They agree to 0.1 %, which says the runs are deterministic on this script, not how a real run spreads.
 - **Other plans.** This plan's chain caps four slots at about twice one slot; a plan with more independent groups would gain more from slots, and one whose tasks run the full suite would gain from the skipped suite.
+
+## Again after runline-runners
+
+The same four runs, `tools/measure-ab.sh` with the settings above, at runline `68d4c7d` (branch `work-integ4`, the runners wave integrated) and harbour `9c097ed`, the demo before that wave's own commits, so only runline changed. 2026-12-05, load at the starts 3.9 to 13 (macOS indexing and XProtect at 35 to 75 % of a core).
+
+| Run | Setting | Tasks an hour | Ready to merged, median | To production on the head | Before (integration 3) |
+| --- | --- | --- | --- | --- | --- |
+| A1 | alpha 2, beta 2 | 202.9 | 3.3 min | 656 s | 204.9, 3.3 min, 654 s |
+| A2 | alpha 2, beta 2 | 203.5 | 3.3 min | 654 s | 204.7, 3.3 min, 649 s |
+| B1 | alpha 1 | 121.2 | 7.2 min | 978 s | 121.2, 7.2 min, 988 s |
+| B2 | alpha 1 | 121.3 | 7.2 min | 980 s | 121.1, 7.2 min, 979 s |
+
+No attempt failed or was requeued; production ended on the integration head every time; `--compare` says each pair agrees within a tenth. Against integration 3, tasks an hour moved by −1.0 % to +0.2 % and time to production by −1.0 % to +0.8 %, the medians did not move: the wave cost nothing measurable. A1 started at load 10 to 13, three times the proof's, and lost 1 % at most.
