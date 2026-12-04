@@ -15,6 +15,7 @@ agents:
     slow: { runner: opencode, effort: high }   #! agents.use.slow.effort | runner opencode takes no effort
     codegen: { runner: script, model: opus, command: npm run gen }   #! agents.use.codegen.model | a script agent runs its command with no model
     nothing: { runner: script }   #! agents.use.nothing.command | is missing: a script agent runs its command
+    lazy: { runner: script, effort: low, command: npm run gen }   #! agents.use.lazy.effort | a script agent runs its command with no effort
     blind:
       runner: claude
       command: claude -p {text} --model {model}   #! agents.use.blind.command | names {model}, and the agent has no model
