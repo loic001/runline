@@ -45,6 +45,28 @@ test('a fix is told the findings of the review, a review is told to change nothi
   assert.match(review, /review: clean/);
 });
 
+test('4.3: a research task is told kind research and its document; a fix of it is told the document too', () => {
+  const doc = 'openspec/changes/billing/research/2.2.md';
+  const text = instructions({ ...SPEC, folders: [], numbers: [], research: doc });
+  assert.equal(head(text).kind, 'research');
+  assert.match(text, /openspec\/changes\/billing\/research\/2\.2\.md/);
+  assert.match(text, /nothing else/);
+  assert.doesNotMatch(text, /the tests pass/, 'a research attempt runs no test');
+  const fix = instructions({ ...SPEC, kind: 'fix', folders: [], numbers: [], research: doc, findings: ['the totals of March are missing'] });
+  assert.equal(head(fix).kind, 'fix');
+  assert.match(fix, /research\/2\.2\.md/);
+  assert.match(fix, /the totals of March are missing/);
+  assert.equal(head(instructions({ ...SPEC, research: null })).kind, 'work', 'research null: as before');
+});
+
+test('4.3: a plan attempt is told kind plan, the change it writes and nothing else', () => {
+  const text = instructions({ ...SPEC, kind: 'plan', change: 'invoices', task: '', title: 'Show the invoices of a customer', folders: [], numbers: [], branch: null });
+  assert.deepEqual(head(text), { project: 'atlas', change: 'invoices', task: '', kind: 'plan', folders: '', numbers: '' });
+  assert.match(text, /Show the invoices of a customer/);
+  assert.match(text, /openspec\/changes\/invoices\//);
+  assert.doesNotMatch(text, /tick|the tests pass/, 'a plan has no task to tick and no test to pass');
+});
+
 test('the environment loses every removed name, keeps the rest and names the attempt', () => {
   const env = deepFreeze({ PATH: '/bin', PAYMENT_SECRET_KEY: 'x', PAYMENT_ID: 'y', CLOUD_TOKEN: 'z', CLOUD_TOKENS: 'kept', KEPT: 'k' });
   const got = attemptEnv(env, ['PAYMENT_*', 'CLOUD_TOKEN'], 'atlas/billing/2.2/a1');
@@ -72,7 +94,7 @@ test('the spec of a first work attempt starts at the integration head and carrie
     branch: 'run/billing/2.2/a1', from: SHA('c'), folders: ['packages/db'], numbers: NUMBERS,
     rules: 'Never deploy.', tests: { full: 'npm test', folders: { 'packages/db': 'npm test -w db' } }, command: null, timeLimitMs: 1_800_000,
     removeEnv: ['PAYMENT_*'], mergeEnv: [], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'], account: 'main',
-    base: null, findings: [], checks: [], found: null,
+    base: null, findings: [], checks: [], research: null, found: null,
   });
   const wire = parseOrders(encode({ ...ORDERS, run: [spec] }), 'beta');
   assert.equal(wire.ok, true, wire.why);

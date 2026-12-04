@@ -35,7 +35,7 @@ export const SEARCH = tasksMd([
 export const ITEMS = ['billing/1.1', 'billing/1.2', 'billing/2.1', 'billing/2.2', 'search/1.1', 'search/1.2', 'search/1.3', 'search/2.1'].map((t) => `atlas/${t}`);
 export const ORDER = [['billing/1.1', 'billing/1.2'], ['billing/2.1', 'billing/2.2'], ['search/1.1', 'search/1.2'], ['search/1.2', 'search/1.3'], ['search/1.3', 'search/2.1'], ['billing/2.1', 'search/1.2']].map((pair) => pair.map((t) => `atlas/${t}`));
 
-const workYaml = ({ small, search, forbid = [] }) => `version: 1
+const workYaml = ({ small, search, forbid = [], use = null }) => `version: 1
 project: atlas
 integration: integ/main
 run:
@@ -57,8 +57,7 @@ agents:
   rules: .runline/rules.md
   timeLimit: 30m
   attempts: 3
-  command: node ${AGENT} {file}
-guard:
+${use ? `  use:\n${Object.entries({ scripted: { runner: 'claude', command: `node ${AGENT} {file}` }, ...use }).map(([name, keys]) => `    ${name}:\n${Object.entries(keys).map(([key, value]) => `      ${key}: ${value}\n`).join('')}`).join('')}` : `  command: node ${AGENT} {file}\n`}guard:
   mergeEnv: [FAULTS, E2E_PLAN, E2E_DIR]
 ${forbid.length ? `  forbid: [${forbid.join(', ')}]\n` : ''}release:
   stages:
@@ -115,15 +114,17 @@ machines:
 `;
 
 /**
- * @param {{ small?: boolean, search?: boolean, plan?: Record<string, object>, faults?: string[], forbid?: string[], check?: string }} [options]
+ * @param {{ small?: boolean, search?: boolean, plan?: Record<string, object>, faults?: string[], forbid?: string[], check?: string, use?: Record<string, Record<string, string>>, tags?: Record<string, string>, files?: Record<string, string> }} [options]
  *   small: billing group 1 alone (two tasks); search: the change search too (by default, unless small);
  *   plan: the agent's faults (agent.mjs); faults: stages whose check is red; forbid: the work file's guard.forbid;
- *   check: a task of billing tagged `[check: lint]`
+ *   check: a task of billing tagged `[check: lint]`; use: agents of agents.use beside `scripted` (the scripted agent, the
+ *   default), by name, each its keys; tags: by task of billing, a tag at the end of its line; files: more files of the project
  */
-export function world({ small = false, search = !small, plan = {}, faults = [], forbid = [], check = null } = {}) {
+export function world({ small = false, search = !small, plan = {}, faults = [], forbid = [], check = null, use = null, tags = {}, files = {} } = {}) {
   const tasks = small ? tasksMd([['1. Store', ['1.1 Add the accounts table', false], ['1.2 Add the invoices table', false]]]) : BILLING;
-  const billing = check ? tasks.replace(new RegExp(`^(- \\[ \\] ${check.replace('.', '\\.')} .*)$`, 'm'), '$1 [check: lint]') : tasks;
-  const repo = fakeRepo({ files: { ...FILES, '.runline/work.yaml': workYaml({ small, search, forbid }), 'openspec/changes/billing/tasks.md': billing, ...(search ? { 'openspec/changes/search/tasks.md': SEARCH } : {}) } });
+  const tagged = { ...tags, ...(check && { [check]: '[check: lint]' }) };
+  const billing = Object.entries(tagged).reduce((text, [task, tag]) => text.replace(new RegExp(`^(- \\[ \\] ${task.replace('.', '\\.')} .*)$`, 'm'), `$1 ${tag}`), tasks);
+  const repo = fakeRepo({ files: { ...FILES, ...files, '.runline/work.yaml': workYaml({ small, search, forbid, use }), 'openspec/changes/billing/tasks.md': billing, ...(search ? { 'openspec/changes/search/tasks.md': SEARCH } : {}) } });
   const top = join(repo.folder, '..');
   // the person's checkout is the coordinator's folder: fleet.yaml and the state sit beside the project
   const root = repo.folder;

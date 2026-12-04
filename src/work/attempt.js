@@ -19,10 +19,12 @@ import { uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { git as nodeGit } from './git.js';
 import { attemptEnv, checkEnv, findingsOf, instructions, isTasksFile, isTicked, ownedTests, protectedFiles, tasksChanges, verdict } from './core/attempts.js';
+import { researchProof } from './core/evidence.js';
 import { AGENT_COMMAND_DEFAULT } from './core/work-file.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
 import { readStreamLine } from './core/usage.js';
 import { redact } from '../redact.js';
+import { commitScript } from './kinds.js';
 
 const PUSH_EVERY_MS = 30_000;
 const KEEP_OUTPUT = 4_000; // characters of a red test's output kept in its reason
@@ -262,7 +264,9 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       samples.push({ ...sample, account: sample.account ?? spec.account });
       rec.limited ||= Boolean(sample.limit);
     };
-    const agent = await runProgram(rec, agentArgs(spec.command, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: heard });
+    // a script uses no model: what it prints is its log, never read for usage or limits
+    const script = spec.agent?.runner === 'script';
+    const agent = await runProgram(rec, agentArgs(spec.command, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: script ? undefined : heard });
     rec.wake.abort();
     await polling;
     if (agent.error) note(rec, `runline: the agent did not start: ${agent.error.message}\n`);
@@ -294,6 +298,8 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
   async function proof(rec, agent, deadline, agentEnv) {
     const { spec } = rec;
     const { tree } = paths(rec.id);
+    // a script need not commit nor tick: the runner commits what it changed, its task ticked (4.1)
+    if (spec.agent?.runner === 'script' && !agent.timedOut && agent.code === 0) await commitScript({ tree, spec, git });
     const head = await headOf(rec);
     const facts = {
       timedOut: agent.timedOut, exitCode: agent.code, newCommit: Boolean(head) && head !== spec.from, head,
@@ -309,8 +315,23 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       facts.unmerged = onto;
       return facts;
     }
+    const fileAt = async (commit, path) => {
+      const got = await git(tree, ['show', `${commit}:${path}`]);
+      return got.code === 0 ? got.out : null;
+    };
+    const changedSince = async (base) => (await must(tree, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', base, head], 'git diff')).split('\n').filter(Boolean);
     facts.testsRan = true;
     facts.testsGreen = true;
+    if (spec.research) {
+      // a research attempt runs no test: its document, its tick and nothing else, since its work began (4.2)
+      const base = onto ?? (spec.kind === 'fix' ? spec.base : null) ?? spec.from;
+      const tasksFile = `openspec/changes/${spec.change}/tasks.md`;
+      const [before, after] = [await fileAt(base, spec.research), await fileAt(head, spec.research)];
+      const { ticks } = tasksChanges({ change: spec.change, task: spec.task, files: [{ path: tasksFile, before: await fileAt(base, tasksFile), after: await fileAt(head, tasksFile) }] });
+      facts.research = researchProof({ path: spec.research, changed: await changedSince(base), added: before === null && after !== null, empty: !after?.trim(), ticked: ticks, tasksFile });
+      facts.checksGreen = true;
+      return facts;
+    }
     // the tree the tests run on, when the worktree holds exactly the commit (no file beside it, ignored
     // or not: the merge's copy has none): the merge then need not run the same command again on it
     const exact = (await git(tree, ['status', '--porcelain', '--untracked-files=all', '--ignored'])).out.trim() === '';
@@ -348,13 +369,9 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     // a rename as its two names: a protected file moved away is changed. A fix that merged the
     // integration head in is judged on what it brings beside that head, as the merger judges it
     const base = onto ?? spec.from;
-    const changed = (await must(tree, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', base, head], 'git diff')).split('\n').filter(Boolean);
+    const changed = await changedSince(base);
     const touched = protectedFiles(changed, spec.protect);
     // the merger's rule on task lists, so a done attempt is one the merger takes
-    const fileAt = async (commit, path) => {
-      const got = await git(tree, ['show', `${commit}:${path}`]);
-      return got.code === 0 ? got.out : null;
-    };
     const files = [];
     for (const path of changed.filter(isTasksFile)) files.push({ path, before: await fileAt(base, path), after: await fileAt(head, path) });
     const { others } = tasksChanges({ change: spec.change, task: spec.task, files });

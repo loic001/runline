@@ -43,11 +43,16 @@ export function readTrailers(message, commit) {
 
 /**
  * The verdict on a research attempt from what its branch changed: done only when its document is
- * new and not empty, its task is ticked, and no other file changed; else a `research-scope` or
- * `not-ticked` reason. 4.2.
+ * new and not empty, its task is ticked (its task list changed by that tick only), and no other
+ * file changed; else `research-scope` with the other files, `not-ticked`, or `no-commit` for a
+ * document that is missing, empty, or was there before. 4.2.
  * @param {{ path: string, changed: string[], added: boolean, empty: boolean, ticked: boolean, tasksFile: string }} facts
  * @returns {import('./types.js').FailReason | null}
  */
-export function researchProof(facts) {
-  throw new Error(`not built: 4.2 (researchProof ${facts?.path})`);
+export function researchProof({ path, changed, added, empty, ticked, tasksFile }) {
+  const others = changed.filter((file) => file !== path && file !== tasksFile);
+  if (others.length) return { kind: 'research-scope', files: others };
+  if (!ticked) return { kind: 'not-ticked' };
+  if (!added || empty) return { kind: 'no-commit' };
+  return null;
 }
