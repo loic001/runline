@@ -18,6 +18,8 @@ export function git(cwd, args, { env = {}, timeoutMs = 120_000, input } = {}) {
       if (error && typeof error.code !== 'number') reject(error);
       else resolve({ code: error ? error.code : 0, out: String(out), err: String(err) });
     });
+    // A git that ends before it reads its input breaks the pipe; its exit code says why.
+    child.stdin.on('error', () => {});
     child.stdin.end(input ?? '');
   });
 }
