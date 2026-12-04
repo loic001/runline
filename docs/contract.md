@@ -72,8 +72,8 @@ The `work` adapter reads `<root>/.runline/status.json` (below) and nothing else 
 | `at` | when the coordinator wrote the file, ms; null when it is missing |
 | `coordinator` | its machine |
 | `machines[]` | `name`, `account`, `slots`, `running`, `free`, `answering`, `away`, `drained` (`{ by, why }` or null), `pace` (as in status.json), `items` (ids), `leases` (`{ attempt, item, expiresAt }`) |
-| `items[]` | the open items, 400 at most, in queue order: `id`, `title`, `state`, `cause`, `machine`, `attempt`, `failures` |
-| `merged[]` | `item`, `at`, `live`: the stage the merge is live in, or null |
+| `items[]` | the open items, 400 at most, in queue order: `id`, `title`, `state`, `cause`, `machine`, `attempt`, `failures`, `evidence` (`{ command, code, ms, tail }`, 40 at most: what ran last to prove it) |
+| `merged[]` | `item`, `at`, `live`: the stage the merge is live in, or null; `evidence` (`{ command, code, ms, tail: null }`: what proved it) |
 
 When `answering` is false the lists are empty: what an old file said is not shown as if it were true now, and nobody of the work is at work. A missing file when no fleet.yaml names this machine is not a fault: the source is absent.
 
@@ -141,6 +141,12 @@ What `runline work coordinator` writes for the page, schema 1, at `.runline/stat
 | `items[].machine` | the machine of its live attempt, or null |
 | `items[].attempt` | its live attempt, or the one being merged, or null |
 | `items[].failures` | its failed attempts |
+| `items[].evidence[].command` | what ran last to prove it, in order: the records of its newest attempt that ran a command, or of that attempt's merge when it ran after (its full suite); [] when nothing ran yet. A test or check command |
+| `items[].evidence[].code` | its exit code |
+| `items[].evidence[].ms` | how long it ran, ms |
+| `items[].evidence[].head` | the commit it ran on |
+| `items[].evidence[].tree` | that commit's tree when the worktree held exactly it, else null |
+| `items[].evidence[].tail` | its last 20 lines, redacted, 2 KB at most |
 | `persons[].project` | a task left out because it waits for a person |
 | `persons[].change` | |
 | `persons[].task` | |
@@ -154,6 +160,11 @@ What `runline work coordinator` writes for the page, schema 1, at `.runline/stat
 | `merged[].commit` | its merge commit on the integration branch |
 | `merged[].at` | when it merged, ms |
 | `merged[].live` | the furthest stage whose live commit holds it, or null |
+| `merged[].evidence[].command` | what proved it, as its merge commit's `Tested:` trailers say: the records of the attempt merged, then the merge's full suite; [] for a merge from before evidence. Without the lines, which stay in the state |
+| `merged[].evidence[].code` | |
+| `merged[].evidence[].ms` | |
+| `merged[].evidence[].head` | the commit it ran on: the attempt's head, or the merge commit for the merge's suite |
+| `merged[].evidence[].tree` | |
 | `stages[].project` | each stage of each project's `release` |
 | `stages[].stage` | |
 | `stages[].state` | `open`, `busy`, `stopped`, `broken` |

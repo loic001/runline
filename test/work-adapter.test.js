@@ -55,7 +55,7 @@ test('a fresh status gives the page its machines, items and merges, and an agent
   assert.deepEqual(work.items.map((i) => [i.id, i.state, i.machine, i.attempt, i.failures]), [
     ['atlas/billing/1.1', 'running', 'alpha', 'atlas/billing/1.1/a2', 1], ['atlas/billing/1.2', 'waiting', null, null, 0],
   ]);
-  assert.deepEqual(work.merged, [{ item: 'atlas/billing/0.9', at: NOW - 5_000 - 1_200_000, live: 'development' }]);
+  assert.deepEqual(work.merged.map(({ evidence, ...m }) => m), [{ item: 'atlas/billing/0.9', at: NOW - 5_000 - 1_200_000, live: 'development' }]);
 
   // One agent for the one live attempt, linked to the OpenSpec task by the id the openspec adapter gives it.
   assert.deepEqual(agents, [{ id: 'work:atlas.billing.1.1', label: '1.1 Task 1.1', taskId: 'openspec:billing:1.1', lane: 'billing', machine: 'alpha' }]);

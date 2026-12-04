@@ -25,7 +25,7 @@ export const rowsAt = (T) => ({
   ],
   attempts: [
     { id: 'atlas/billing/1.1/a2', item: 'atlas/billing/1.1', n: 2, kind: 'work', machine: 'alpha', branch: 'run/billing/1.1/a2', from: C1, orderedAt: T - 60_000, life: { state: 'running', startedAt: T - 55_000, head: null }, pushed: null, spec: null },
-    { id: 'atlas/billing/1.1/a1', item: 'atlas/billing/1.1', n: 1, kind: 'work', machine: 'beta', branch: 'run/billing/1.1/a1', from: C1, orderedAt: T - 900_000, life: { state: 'failed', endedAt: T - 600_000, reason: { kind: 'not-ticked' } }, pushed: null, spec: null },
+    { id: 'atlas/billing/1.1/a1', item: 'atlas/billing/1.1', n: 1, kind: 'work', machine: 'beta', branch: 'run/billing/1.1/a1', from: C1, orderedAt: T - 900_000, life: { state: 'failed', endedAt: T - 600_000, reason: { kind: 'tests-red', output: 'suite of db: RED is refused', command: 'sh test.sh db' }, head: C1, evidence: [{ command: 'sh test.sh db', code: 1, ms: 4_000, head: C1, tree: null, tail: 'suite of db: RED is refused' }] }, pushed: C1, spec: null },
   ],
   projects: [{
     project: 'atlas',
@@ -41,7 +41,7 @@ export const rowsAt = (T) => ({
     'atlas/billing/1.1': { state: 'running', cause: 'work', machine: 'alpha', attempt: 'atlas/billing/1.1/a2' },
     'atlas/billing/1.2': { state: 'waiting', cause: 'order', machine: null, attempt: null },
   },
-  merges: [{ project: 'atlas', item: 'atlas/billing/0.9', attempt: 'atlas/billing/0.9/a1', life: { state: 'merged', at: T - 1_200_000, commit: C2 } }],
+  merges: [{ project: 'atlas', item: 'atlas/billing/0.9', attempt: 'atlas/billing/0.9/a1', life: { state: 'merged', at: T - 1_200_000, commit: C2, evidence: [{ command: 'sh test.sh db', code: 0, ms: 41_000, head: C1, tree: C1, tail: 'suite of db: ok' }, { command: 'sh test.sh', code: 0, ms: 192_000, head: C2, tree: C2, tail: 'suite: ok' }] } }],
   stageRuns: [
     { id: 'atlas/development/1', project: 'atlas', stage: 'development', commit: C2, seq: 1, life: { state: 'passed', at: T - 1_000_000 } },
     { id: 'atlas/production/1', project: 'atlas', stage: 'production', commit: C2, seq: 1, life: { state: 'awaiting-approval' } },

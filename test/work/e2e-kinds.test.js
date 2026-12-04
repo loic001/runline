@@ -2,8 +2,10 @@
 // coordinator, machines, runner and merger on the world of e2e/world.js, the agents scripted.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { STATUS_FILE } from '../../src/work/coordinator.js';
+import { workMain } from '../../src/work/cli.js';
 import { argvOf } from '../../src/work/core/runners.js';
 import { gitSync } from './fakes/repo.js';
 import { world } from './e2e/world.js';
@@ -76,4 +78,23 @@ test('5.1 and 5.2 e2e: what proved an item is on its merge commit as Tested: tra
   await w.round();
   const rebuilt = w.state.list('merges', (m) => m.item === 'atlas/billing/1.1')[0];
   assert.deepEqual(rebuilt.life.evidence.map(({ command, code, tail, tree }) => ({ command, code, tail, tree })), before.map((one) => ({ ...one, tail: '', tree: null })), 'the same commands and codes, without the lines');
+});
+
+test('5.3 e2e: status.json gives each item\'s last evidence and each merge\'s, and runline work report lists them per merged task', { timeout: 120_000 }, async (t) => {
+  // 1.2 stays red through its two fix rounds, then a new work merges it
+  const red = { red: true };
+  const w = world({ small: true, plan: { 'billing/1.2 work 1': red, 'billing/1.2 fix 1': red, 'billing/1.2 fix 2': red } });
+  t.after(w.cleanup);
+  const status = () => JSON.parse(readFileSync(join(w.root, STATUS_FILE), 'utf8'));
+  const openOf = () => (existsSync(join(w.root, STATUS_FILE)) ? status().items.find((i) => i.id === 'atlas/billing/1.2') : null);
+  await w.until(() => openOf()?.evidence.length > 0); // written every 15 s of the coordinator's clock
+  const open = openOf();
+  assert.deepEqual(open.evidence.map((e) => [e.command, e.code, e.tail]), [['sh test.sh db', 1, 'suite of db: RED is refused']], 'the red tests of its last attempt, with their lines');
+  const done = status().merged.find((m) => m.item === 'atlas/billing/1.1');
+  assert.deepEqual(done.evidence.map((e) => [e.command, e.code]), [['sh test.sh db', 0], ['sh test.sh', 0]]);
+  await w.until(() => merged(w, 'atlas/billing/1.2'));
+  const out = [];
+  const code = await workMain(['report', '--root', w.root], { print: (text) => out.push(text), complain: (text) => out.push(text), cwd: w.root, hostname: 'alpha' });
+  assert.equal(code, 0, out.join(''));
+  assert.match(out.join(''), /tested, per merged task:\n {2}atlas\/billing\/1\.1 {2}sh test\.sh db: exit 0, \d+ s; sh test\.sh: exit 0, \d+ s\n {2}atlas\/billing\/1\.2 {2}sh test\.sh db: exit 0, \d+ s; sh test\.sh: exit 0, \d+ s\n/);
 });

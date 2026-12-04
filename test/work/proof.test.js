@@ -258,3 +258,29 @@ test('3.5: fix rounds are counted by cause, and the waits still add up to each i
   assert.match(reportLines(r).join('\n'), /\nfix rounds: tests 2, conflict 1, review 1\n/);
   assert.match(reportLines(reportOf(HAND)).join('\n'), /\nfix rounds: none\n/);
 });
+
+test('5.3: the report lists each merged task with the commands that proved it, their codes and times', () => {
+  const rec = (command, code, ms) => ({ command, code, ms, head: sha('9'), tree: null, tail: 'never printed' });
+  const withEvidence = {
+    ...HAND,
+    merges: HAND.merges.map((m) => (m.item === A11 ? { ...m, life: { ...m.life, evidence: [rec('npm test -w db', 0, 41 * S), rec('npm test', 0, 192 * S)] } } : m)),
+    // a merge from before evidence: the attempt merged says what it ran
+    attempts: HAND.attempts.map((a) => (a.id === `${B11}/a1` ? { ...a, life: { ...a.life, evidence: [rec('npm run e2e', 0, 9 * S)] } } : a)),
+  };
+  const r = reportOf({ ...withEvidence, merges: withEvidence.merges.map((m) => (m.item === B11 ? { ...m, attempt: `${B11}/a1` } : m)) });
+  assert.deepEqual(r.tested, [
+    { item: A11, commit: sha('1'), evidence: [{ command: 'npm test -w db', code: 0, ms: 41 * S }, { command: 'npm test', code: 0, ms: 192 * S }] },
+    { item: A12, commit: sha('2'), evidence: [] },
+    { item: B11, commit: sha('3'), evidence: [{ command: 'npm run e2e', code: 0, ms: 9 * S }] },
+  ]);
+  const lines = reportLines(r);
+  const at = lines.indexOf('tested, per merged task:');
+  assert.ok(at > 0, lines.join('\n'));
+  assert.deepEqual(lines.slice(at + 1, at + 4), [
+    `  ${A11}  npm test -w db: exit 0, 41 s; npm test: exit 0, 3.2 min`,
+    `  ${A12}  nothing recorded`,
+    `  ${B11.padEnd(A11.length)}  npm run e2e: exit 0, 9 s`,
+  ]);
+  assert.ok(!lines.join('\n').includes('never printed'), 'the lines of output are not in the report');
+  assert.equal(reportOf(HAND).tested.every((t) => t.evidence.length === 0), true);
+});

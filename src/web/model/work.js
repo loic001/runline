@@ -76,3 +76,10 @@ export function itemWords(item) {
 
 /** How long a lease has left, or that it is gone. */
 export const leaseWords = (lease, now) => (lease.expiresAt > now ? `until ${when(lease.expiresAt, now)}` : `lost ${span(now - lease.expiresAt)} ago`);
+
+/** What a list of evidence says at a glance: `tested: 2 commands, green`, or `tested: 1 of 2 red`. */
+export function testedWords(evidence) {
+  const red = evidence.filter((e) => e.code !== 0).length;
+  const n = evidence.length;
+  return red ? `tested: ${red} of ${n} red` : `tested: ${n} command${n === 1 ? '' : 's'}, green`;
+}

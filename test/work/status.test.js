@@ -29,17 +29,35 @@ test('the status names each machine with its slots, items, leases and pace, each
   assert.deepEqual([beta.answering, beta.free, beta.away, beta.drained], [false, 0, 'on battery', { by: 'maya', why: 'its disk is full' }]);
   assert.deepEqual([laptop.slots, laptop.answering, laptop.lastSyncAt, laptop.leases], [0, false, null, []]);
   assert.deepEqual(status.items, [
-    { id: 'atlas/billing/1.1', project: 'atlas', change: 'billing', task: '1.1', title: 'Task 1.1', state: 'running', cause: 'work', wait: null, machine: 'alpha', attempt: 'atlas/billing/1.1/a2', failures: 1 },
-    { id: 'atlas/billing/1.2', project: 'atlas', change: 'billing', task: '1.2', title: 'Task 1.2', state: 'waiting', cause: 'order', wait: { kind: 'order', after: 'atlas/billing/1.1' }, machine: null, attempt: null, failures: 0 },
+    {
+      id: 'atlas/billing/1.1', project: 'atlas', change: 'billing', task: '1.1', title: 'Task 1.1', state: 'running', cause: 'work', wait: null, machine: 'alpha', attempt: 'atlas/billing/1.1/a2', failures: 1,
+      evidence: [{ command: 'sh test.sh db', code: 1, ms: 4_000, head: C1, tree: null, tail: 'suite of db: RED is refused' }],
+    },
+    { id: 'atlas/billing/1.2', project: 'atlas', change: 'billing', task: '1.2', title: 'Task 1.2', state: 'waiting', cause: 'order', wait: { kind: 'order', after: 'atlas/billing/1.1' }, machine: null, attempt: null, failures: 0, evidence: [] },
   ]);
   assert.deepEqual(status.persons, [{ project: 'atlas', change: 'billing', task: '3.1', title: 'Choose the bank', reason: 'heading says (a person)' }]);
   assert.deepEqual(status.refused, [{ project: 'atlas', change: 'search', reason: 'group 2 has no owner' }]);
-  assert.deepEqual(status.merged, [{ item: 'atlas/billing/0.9', project: 'atlas', commit: C2, at: T - 1_200_000, live: 'development' }]);
+  assert.deepEqual(status.merged, [{
+    item: 'atlas/billing/0.9', project: 'atlas', commit: C2, at: T - 1_200_000, live: 'development',
+    evidence: [{ command: 'sh test.sh db', code: 0, ms: 41_000, head: C1, tree: C1 }, { command: 'sh test.sh', code: 0, ms: 192_000, head: C2, tree: C2 }],
+  }], 'a merged item: its commands, codes and times; its lines stay in the state');
   assert.deepEqual(status.stages, [
     { project: 'atlas', stage: 'development', state: 'open', live: C2, awaiting: null },
     { project: 'atlas', stage: 'production', state: 'busy', live: null, awaiting: C2 },
   ]);
   assert.deepEqual(status.usage, [{ account: 'main', kind: 'subscription', day: 1.5, week: 1.5, month: 1.5, unit: 'usd', pace: { kind: 'half', percent: 85, window: 'week' } }]);
+});
+
+test('5.3: an item gives its last evidence: of its newest attempt that has one, or of the merge of that attempt when it ran later', () => {
+  const record = (command, code) => ({ command, code, ms: 1_000, head: C1, tree: null, tail: '' });
+  const at = (n, life, extra = {}) => ({ id: `atlas/billing/1.1/a${n}`, item: 'atlas/billing/1.1', n, kind: 'work', machine: 'alpha', branch: `run/billing/1.1/a${n}`, from: C1, orderedAt: T - 100_000 + n, life, pushed: null, spec: null, ...extra });
+  const done = at(3, { state: 'done', endedAt: T - 50_000, head: C1, evidence: [record('sh test.sh db', 0)] });
+  const review = at(4, { state: 'reviewed', endedAt: T - 40_000, findings: [] }, { kind: 'review', branch: null });
+  const evidenceOf = (attempts, merges = []) => statusOf({ ...ROWS, attempts, merges }).items[0].evidence;
+  assert.deepEqual(evidenceOf([ROWS.attempts[1], done, review]).map((e) => e.command), ['sh test.sh db'], 'the newest attempt that ran something; a review ran nothing');
+  const red = { project: 'atlas', item: 'atlas/billing/1.1', attempt: done.id, life: { state: 'red', at: T - 30_000, output: 'suite: 1 failing', evidence: [record('sh test.sh', 1)] } };
+  assert.deepEqual(evidenceOf([ROWS.attempts[1], done, review], [red]).map((e) => [e.command, e.code]), [['sh test.sh', 1]], 'its red merge, after it');
+  assert.deepEqual(evidenceOf([]), [], 'nothing ran yet');
 });
 
 /** The key paths of a value: arrays as `[]`; null and the tagged unions `pace` and `wait` are leaves. */
