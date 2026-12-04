@@ -55,5 +55,5 @@ Every code task starts with a failing test. Agents are fakes except in 2.5, 6.4 
 ## 8. Documents and a real run
 
 - [x] 8.1 Document agents, tags, named checks, fix rounds, script and research tasks, evidence, `plan` and `local` in `docs/work.md` with the design's invented project, and verify each example is read by `test/work/docs.test.js`
-- [ ] 8.2 Update `docs/work-architecture.md` (the failed attempt's head, `nextRun`, the orders line `v: 2`, evidence) and `docs/contract.md`, and verify the contract tests read the new fields
+- [x] 8.2 Update `docs/work-architecture.md` (the failed attempt's head, `nextRun`, the orders line `v: 2`, evidence) and `docs/contract.md`, and verify the contract tests read the new fields
 - [ ] 8.3 Run the demo project with `careful` on Claude and `quick` on Codex on one machine with `runline work local`, and verify items of both runners merge, usage is reported per account, and a red test is fixed in a round instead of a new start
