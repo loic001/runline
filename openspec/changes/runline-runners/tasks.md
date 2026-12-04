@@ -42,9 +42,9 @@ Every code task starts with a failing test. Agents are fakes except in 2.5, 6.4 
 
 ## 6. The planner
 
-- [ ] 6.1 Write `runline work plan "<goal>"` with `--change`, `--agent` and `--root`, running one `plan` attempt in a temporary worktree and copying back the change folder only, test first with a scripted planner, and verify a new change is copied, a write outside it copies nothing and ends with 1, and a taken name is refused before any agent starts
-- [ ] 6.2 Check the copied change (`openspec validate` when installed, the `tasks.md` reader, tags, neighbouring lines) and print the `owners` block, the `run` line and what would start, test first, and verify `work.yaml` is never edited and nothing is committed
-- [ ] 6.3 Write the planner's instructions in our own words (groups run together by default, a group waits only to use what another makes, each task proves its own work, a `## Owners` block in the design), test first on the head lines and the rules given, and verify the scripted planner receives the declared agents and checks
+- [x] 6.1 Write `runline work plan "<goal>"` with `--change`, `--agent` and `--root`, running one `plan` attempt in a temporary worktree and copying back the change folder only, test first with a scripted planner, and verify a new change is copied, a write outside it copies nothing and ends with 1, and a taken name is refused before any agent starts
+- [x] 6.2 Check the copied change (`openspec validate` when installed, the `tasks.md` reader, tags, neighbouring lines) and print the `owners` block, the `run` line and what would start, test first, and verify `work.yaml` is never edited and nothing is committed
+- [x] 6.3 Write the planner's instructions in our own words (groups run together by default, a group waits only to use what another makes, each task proves its own work, a `## Owners` block in the design), test first on the head lines and the rules given, and verify the scripted planner receives the declared agents and checks
 - [ ] 6.4 Plan a small goal with the real default agent on the demo project, and verify the change passes `runline work plan`'s checks and `runline work check` places its first tasks once listed
 
 ## 7. One machine, one command

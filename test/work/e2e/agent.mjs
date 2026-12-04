@@ -24,6 +24,8 @@ import { join } from 'node:path';
 
 const file = process.argv.at(-1);
 const head = Object.fromEntries(readFileSync(file, 'utf8').split('\n\n')[0].split('\n').map((line) => line.split(/: (.*)/s).slice(0, 2)));
+// a plan attempt (`runline work plan`) is the scripted planner's, which ends the process
+if (head.kind === 'plan') await import('./planner.mjs');
 const dir = process.env.E2E_DIR;
 const attempt = process.env.RUNLINE_ATTEMPT;
 const key = `${head.change}/${head.task} ${head.kind}`;
