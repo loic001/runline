@@ -87,6 +87,8 @@ Interleaved A1 B1 A2 B2, at runline c87857e, harbour 981df3e. A first A1 was sto
 
 ## Results
 
+| Run | Head | Machine | Tests | Pass | Fail |
+| --- | --- | --- | --- | --- | --- |
 | 4 | a0c232d | alone | 1578 | 1578 | 0 |
 
 The page step passed in this run.
