@@ -22,6 +22,6 @@ export { SOAK_CHECK_EVERY_MS, releaseActions, stageStatus, whereIs, wayBack, REL
 export { STATUS_SCHEMA, statusOf } from './status.js'; // 6.1
 export { reportOf } from './proof.js'; // 6b.2
 // runline-runners: each line names its part (docs/work-build/runners/).
-export { RUNNERS, RUNNER_NAMES, DEFAULT_RUNNER, argvOf, readLine } from './runners.js'; // P
+export { RUNNERS, RUNNER_NAMES, DEFAULT_RUNNER, argvOf, readLine } from './runners.js'; export { limitIn } from './usage.js'; // P
 export { TAIL_LINES, TAIL_BYTES, researchPath, evidenceOf, trailersOf, readTrailers, researchProof } from './evidence.js'; // Q
 export { PLAN_NAME_MOST, planName, planInstructions, planProblems } from './plan.js'; // R

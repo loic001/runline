@@ -21,7 +21,7 @@ import { git as nodeGit } from './git.js';
 import { attemptEnv, checkEnv, findingsOf, instructions, isTasksFile, isTicked, ownedTests, protectedFiles, tasksChanges, verdict } from './core/attempts.js';
 import { AGENT_COMMAND_DEFAULT } from './core/work-file.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
-import { readStreamLine } from './core/usage.js';
+import { DEFAULT_RUNNER, readLine } from './core/runners.js';
 import { redact } from '../redact.js';
 
 const PUSH_EVERY_MS = 30_000;
@@ -255,12 +255,12 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     const agentEnv = { ...attemptEnv(rec.env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
     const polling = spec.branch ? pollPushes(rec) : null;
     const said = [];
+    // each line read with the row of the order's runner; a v1 order runs the default runner's line
     const heard = (line) => {
-      if (spec.kind === 'review') said.push(redact(line)); // findings leave the machine in the report
-      const sample = readStreamLine(line, { attempt: spec.id, at: clock.now() });
-      if (!sample) return;
-      samples.push({ ...sample, account: sample.account ?? spec.account });
-      rec.limited ||= Boolean(sample.limit);
+      const got = readLine(spec.agent?.runner ?? DEFAULT_RUNNER, line, { attempt: spec.id, at: clock.now() });
+      if (spec.kind === 'review' && got.said !== null) said.push(redact(got.said)); // findings leave the machine in the report
+      if (got.usage) samples.push({ ...got.usage, account: got.usage.account ?? spec.account });
+      rec.limited ||= Boolean(got.limit);
     };
     const agent = await runProgram(rec, agentArgs(spec, { file, text }), { cwd: tree, env: agentEnv, deadline, onLine: heard });
     rec.wake.abort();

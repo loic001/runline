@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { DEFAULT_RUNNER, RUNNERS, RUNNER_NAMES, argvOf } from '../../src/work/core/runners.js';
+import { DEFAULT_RUNNER, RUNNERS, RUNNER_NAMES, argvOf, readLine } from '../../src/work/core/runners.js';
 import { AGENT_COMMAND_DEFAULT, readWork } from '../../src/work/core/work-file.js';
 import { specOf } from '../../src/work/core/attempts.js';
 
@@ -105,4 +105,68 @@ test('2.2: the five-line file orders the default agent, its line read from the t
   const own = readWork('version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests: { full: npm test }\nagents:\n  command: node agent.mjs {file}\n').work;
   const told = specOf({ item: itemOn('default'), run: { run: 'work', n: 1, from: null }, project: { ...PROJECT, work: own }, numbers: [], account: null });
   assert.deepEqual([told.command, told.agent.argv], ['node agent.mjs {file}', ['node', 'agent.mjs', '{file}']]);
+});
+
+// ---------------------------------------------------------------- the readers (2.3)
+
+const AT = Date.UTC(2026, 0, 7, 12);
+const WHERE = { attempt: 'atlas/billing/2.1/a1', at: AT };
+const line = (value) => (typeof value === 'string' ? value : JSON.stringify(value));
+const heard = (runner, value) => readLine(runner, line(value), WHERE);
+const NOTHING = { usage: null, said: null, limit: null };
+const sample = (more) => ({ attempt: WHERE.attempt, account: null, at: AT, tokens: null, costUsd: null, window: null, limit: null, ...more });
+/** `h:mm` of the machine's own clock, the next one at or after AT. */
+const nextAt = (hours, minutes) => {
+  const day = new Date(AT);
+  day.setHours(hours, minutes, 0, 0);
+  return day.getTime() >= AT ? day.getTime() : day.getTime() + 86_400_000;
+};
+
+test('2.3: Claude: the result is its last message with its usage; a rate limit event is a limit', () => {
+  const result = { type: 'result', result: 'Read it.\nfinding: no index on the table', usage: { input_tokens: 10, output_tokens: 20 }, total_cost_usd: 0.4 };
+  assert.deepEqual(heard('claude', result), { usage: sample({ tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.4 }), said: 'Read it.\nfinding: no index on the table', limit: null });
+  const rejected = { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: AT / 1000 + 3600 } };
+  assert.deepEqual(heard('claude', rejected).limit, { resetAt: AT + 3_600_000 });
+  assert.deepEqual(heard('claude', { type: 'assistant', message: { content: 'finding: not this one' } }), NOTHING, 'only the result is the message');
+  assert.deepEqual(heard('claude', 'review: clean'), { ...NOTHING, said: 'review: clean' }, 'a scripted agent prints plain lines: each is said');
+});
+
+test('2.3: Claude: an error result with the limit words is a limit, with the reset it names; the answer\'s words never are', () => {
+  const reset = Math.floor(AT / 1000) + 7200;
+  assert.deepEqual(heard('claude', { type: 'result', is_error: true, result: `Claude AI usage limit reached|${reset}` }).limit, { resetAt: reset * 1000 });
+  assert.deepEqual(heard('claude', { type: 'result', is_error: true, result: 'API Error: 429 quota exceeded' }).limit, { resetAt: null });
+  assert.equal(heard('claude', { type: 'result', result: 'The handler now answers 429 "too many requests".' }).limit, null);
+  assert.equal(heard('claude', 'finding: the rate limit exceeded case has no test').limit, null);
+});
+
+test('2.3: Codex: its last agent message, its turn usage, and "try again at 3:05 PM." pauses until then', () => {
+  assert.deepEqual(heard('codex', { type: 'item.completed', item: { id: 'item_3', type: 'agent_message', text: 'review: clean' } }), { ...NOTHING, said: 'review: clean' });
+  assert.deepEqual(heard('codex', { type: 'turn.completed', usage: { input_tokens: 900, cached_input_tokens: 600, output_tokens: 40 } }).usage, sample({ tokens: { input: 900, output: 40, cacheRead: 600, cacheWrite: 0 } }));
+  const limited = heard('codex', { type: 'error', message: "You've hit your usage limit. Upgrade to Pro or try again at 3:05 PM." });
+  assert.deepEqual(limited, { usage: sample({ limit: { resetAt: nextAt(15, 5) } }), said: null, limit: { resetAt: nextAt(15, 5) } });
+  assert.deepEqual(heard('codex', { type: 'turn.failed', error: { message: 'stream error: too many requests; try again at 9:30 AM' } }).limit, { resetAt: nextAt(9, 30) });
+  assert.deepEqual(heard('codex', 'ERROR: quota exceeded, try again at 23:59').limit, { resetAt: nextAt(23, 59) });
+});
+
+test('2.3: OpenCode and Codex are unread: any line with the limit words pauses, with no reset guessed', () => {
+  for (const words of ['quota exceeded', 'Too many requests', 'rate limit reached', 'You are rate-limited', 'weekly limit hit, limit resets Monday', "You’ve hit your session limit"]) {
+    assert.deepEqual(heard('opencode', words), { usage: sample({ limit: { resetAt: null } }), said: words, limit: { resetAt: null } }, words);
+    assert.deepEqual(heard('codex', { type: 'item.completed', item: { type: 'agent_message', text: words } }).limit, { resetAt: null }, words);
+  }
+  assert.deepEqual(heard('opencode', 'review: clean'), { ...NOTHING, said: 'review: clean' });
+  assert.deepEqual(heard('opencode', 'the limit of the page is 20 rows'), { ...NOTHING, said: 'the limit of the page is 20 rows' });
+});
+
+test('2.3: a script has nothing to read: no usage, no message, no limit, whatever it prints', () => {
+  for (const printed of ['npm WARN too many requests', line({ type: 'result', result: 'x', total_cost_usd: 1 })]) assert.deepEqual(heard('script', printed), NOTHING);
+});
+
+test('2.3: odd lines give nothing and never throw', () => {
+  for (const runner of RUNNER_NAMES) {
+    for (const odd of ['', '[1,2]', 'null', '{"type":"item.completed","item":null}', '{"type":"turn.completed","usage":"many"}', '{"type":"error"}']) {
+      const got = heard(runner, odd);
+      assert.equal(got.limit, null, `${runner} ${odd}`);
+      assert.ok(got.usage === null || got.usage.tokens === null, `${runner} ${odd}`);
+    }
+  }
 });

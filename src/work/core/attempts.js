@@ -345,25 +345,15 @@ export function failWords(reason) {
 const NO_VERDICT = 'the review ended without a verdict: no "finding: " line and no "review: clean" line';
 
 /**
- * What a review said, from the lines of its output: the `result` text of a stream-json agent, or
- * the plain lines of another. Each "finding: " line is a finding; "review: clean" alone is none;
- * neither is a finding of its own, so a silent review never passes. 4.4.
- * @param {string[]} lines
+ * What a review said, from the messages its runner's reader gives (core/runners.js `readLine`):
+ * Claude's result, Codex's agent messages, the plain lines of another. Each "finding: " line is a
+ * finding; "review: clean" alone is none; neither is a finding of its own, so a silent review
+ * never passes. 4.4; runline-runners 2.3.
+ * @param {string[]} messages
  * @returns {string[]}
  */
-export function findingsOf(lines) {
-  const said = [];
-  for (const line of lines) {
-    let value;
-    try {
-      value = JSON.parse(line);
-    } catch {
-      value = undefined;
-    }
-    if (value && typeof value === 'object') {
-      if (value.type === 'result' && typeof value.result === 'string') said.push(...value.result.split('\n'));
-    } else said.push(line);
-  }
+export function findingsOf(messages) {
+  const said = messages.flatMap((message) => message.split('\n'));
   const findings = said.map((line) => line.match(/^\s*finding:\s*(.*?)\s*$/i)?.[1]).filter(Boolean);
   if (findings.length) return findings;
   return said.some((line) => /^\s*review:\s*clean\s*$/i.test(line)) ? [] : [NO_VERDICT];

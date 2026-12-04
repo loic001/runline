@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentArgs, createRunner, suiteEnvId } from '../../src/work/attempt.js';
 import { checkEnv, foundOf, instructions } from '../../src/work/core/attempts.js';
+import { pace } from '../../src/work/core/usage.js';
 import { clock } from '../../src/work/clock.js';
 import { ORDERS } from './fakes/messages.js';
 import { fakeRepo, gitSync, tasksMd } from './fakes/repo.js';
@@ -344,7 +345,51 @@ test('an attempt that ends on a limit event is requeued for usage, not failed', 
   runner.start(spec);
   const got = await ended(runner, spec.id);
   assert.deepEqual([got.state, got.why], ['requeued', 'usage']);
-  assert.deepEqual(runner.usage().map((s) => s.limit), [{ resetAt: resetAt * 1000 }, null], 'the event is the limit; the result\'s words are not');
+  assert.deepEqual(runner.usage().map((s) => s.limit), [{ resetAt: resetAt * 1000 }, { resetAt: resetAt * 1000 }], 'the event is a limit, and so are the words of the error result (2.3)');
+});
+
+const codexOrder = { name: 'quick', runner: 'codex', model: 'gpt-5-codex', effort: 'low', argv: ['node', AGENT, '{file}'] };
+
+test('2.3: a Codex attempt that ends with "try again at 3:05 PM." is requeued for usage, its account paused until then', async () => {
+  const { runner } = runnerFor({ stream: [{ type: 'turn.started' }, { type: 'error', message: "You've hit your usage limit. Upgrade to Pro or try again at 3:05 PM." }], exit: 1 });
+  const spec = specOn(fakeRepo(), { agent: codexOrder, account: 'team' });
+  const before = Date.now();
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.why], ['requeued', 'usage']);
+  const [sample] = runner.usage();
+  const at305 = new Date(sample.at);
+  at305.setHours(15, 5, 0, 0);
+  if (at305.getTime() < sample.at) at305.setDate(at305.getDate() + 1);
+  assert.deepEqual([sample.account, sample.limit], ['team', { resetAt: at305.getTime() }]);
+  assert.ok(sample.at >= before);
+  const paused = pace({ samples: [sample], account: { label: 'team', kind: 'subscription', monthlyCapUsd: null }, now: sample.at + 1 });
+  assert.deepEqual(paused, { kind: 'paused', resetAt: at305.getTime() });
+});
+
+test('2.3: "quota exceeded" from an OpenCode agent is a limit: requeued, not failed', async () => {
+  const { runner } = runnerFor({ stream: ['Error: quota exceeded for this model'], exit: 1 });
+  const spec = specOn(fakeRepo(), { agent: { name: 'wide', runner: 'opencode', model: null, effort: null, argv: ['node', AGENT, '{file}'] }, account: 'spare' });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.why], ['requeued', 'usage']);
+  assert.deepEqual(runner.usage().map((s) => [s.account, s.limit]), [['spare', { resetAt: null }]]);
+});
+
+test('2.3: a Claude review still gives its findings, and a Codex review its last agent message\'s', async () => {
+  const repo = fakeRepo();
+  const work = specOn(repo);
+  const { runner } = runnerFor({ commit: true, tick: true });
+  runner.start(work);
+  const { head } = await ended(runner, work.id);
+  const review = { ...work, kind: 'review', branch: null, from: head, base: work.from };
+  const claude = runnerFor({ stream: [{ type: 'assistant', message: { content: 'finding: a thought, not the verdict' } }, { type: 'result', result: 'Read it.\nfinding: the table has no index' }] }).runner;
+  claude.start({ ...review, id: 'atlas/billing/2.2/a2', agent: { name: 'careful', runner: 'claude', model: 'opus', effort: 'high', argv: ['node', AGENT, '{file}'] } });
+  assert.deepEqual((await ended(claude, 'atlas/billing/2.2/a2')).findings, ['the table has no index']);
+  const codex = runnerFor({ stream: [{ type: 'item.completed', item: { type: 'reasoning', text: 'finding: not said' } }, { type: 'item.completed', item: { type: 'agent_message', text: 'finding: the page has no title' } }, { type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 6 } }] }).runner;
+  codex.start({ ...review, id: 'atlas/billing/2.2/a3', agent: codexOrder });
+  assert.deepEqual((await ended(codex, 'atlas/billing/2.2/a3')).findings, ['the page has no title']);
+  assert.deepEqual(codex.usage().map((s) => s.tokens), [{ input: 5, output: 6, cacheRead: 0, cacheWrite: 0 }]);
 });
 
 test('a project command and the default agent go through the same runner, limits and checks', async () => {

@@ -52,6 +52,36 @@ export function readStreamLine(line, where) {
   return null;
 }
 
+/** The words of a limit message, any runner (design.md, "The runner table"). */
+const LIMIT_WORDS = /\b(?:(?:usage|session|weekly|daily|monthly) limit|you['’]ve hit your\b[^.\n]{0,40}\blimit|rate limit (?:exceeded|reached)|rate[- ]limited|limit resets|quota exceeded|too many requests)\b/i;
+/** Claude's "usage limit reached|<seconds>". */
+const RESET_SECONDS = /\|(\d{10})\b/;
+/** Codex's "try again at 3:05 PM.", on the machine's own clock. */
+const TRY_AGAIN = /try again at (\d{1,2}):(\d{2})\s*([AP]M)?/i;
+
+/**
+ * A limit message in a text, with the reset it names, or null. The reset is read from Claude's
+ * `|<seconds>` or Codex's "try again at h:mm", the next such time of the machine's clock from
+ * `at`; else null, and pacing pauses an hour (UNKNOWN_RESET_MS). 2.3.
+ * @param {string} text
+ * @param {number} at
+ * @returns {{ resetAt: number | null } | null}
+ */
+export function limitIn(text, at) {
+  if (!LIMIT_WORDS.test(text)) return null;
+  const seconds = text.match(RESET_SECONDS);
+  if (seconds) return { resetAt: Number(seconds[1]) * 1000 };
+  const again = text.match(TRY_AGAIN);
+  if (!again) return { resetAt: null };
+  const [, h, m, half] = again;
+  const hours = half ? (Number(h) % 12) + (half.toUpperCase() === 'PM' ? 12 : 0) : Number(h);
+  if (hours > 23 || Number(m) > 59) return { resetAt: null };
+  const day = new Date(at);
+  day.setHours(hours, Number(m), 0, 0);
+  if (day.getTime() < at) day.setDate(day.getDate() + 1);
+  return { resetAt: day.getTime() };
+}
+
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const count = (v) => (Number.isFinite(v) ? v : 0);
 /** A reset time in seconds or milliseconds since 1970, as milliseconds; null when none. */
