@@ -16,7 +16,7 @@ export { highestPresent, reserve, numberedName } from './numbers.js'; // A
 export { PER_ATTEMPT, headroom, leaseOf, place } from './placement.js'; // B
 export { instructions, attemptEnv, verdict, nextRun, specOf, findingsOf, failWords } from './attempts.js'; // C
 export { PACE, UNKNOWN_RESET_MS, MAX_PAUSE_MS, readStreamLine, totals, pace, wrongAccounts } from './usage.js'; // C
-export { nextMerge, refusals } from './merge-order.js'; // D
+export { nextMerges, refusals } from './merge-order.js'; // D
 export { VERBS, parseRequest, decide } from './ctl-rules.js'; // D
 export { SOAK_CHECK_EVERY_MS, releaseActions, stageStatus, whereIs, wayBack, RELEASE_VERBS } from './release.js'; // E
 export { STATUS_SCHEMA, statusOf } from './status.js'; // 6.1

@@ -16,7 +16,7 @@ Goal: merge finished items into each project's integration branch one at a time,
 
 | Function | Task |
 | --- | --- |
-| `nextMerge(view)` | 5.1 |
+| `nextMerges(view, batch)` | 5.1 |
 | `refusals(facts)` | 5.2 |
 | `createMerger(deps)` | 5.1, 5.2 |
 | the `decide` of `status`, `items`, `pause`, `resume`, `drain`, `retry`, `hold`, `log` | 5.3 |

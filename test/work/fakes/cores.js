@@ -70,11 +70,11 @@ export function fakeTotals(samples, now) {
   return [...sums.values()];
 }
 
-/** Part D: one at a time, lowest rank first. */
-export function fakeNextMerge({ merges, ready }) {
-  if (merges.some((m) => m.life.state === 'merging')) return null;
+/** Part D: one merge at a time, lowest rank first, one item. */
+export function fakeNextMerges({ merges, ready }) {
+  if (merges.some((m) => m.life.state === 'merging')) return [];
   const first = ready.toSorted((a, b) => a.item.rank - b.item.rank)[0];
-  return first ? { item: first.item.id, attempt: first.attempt.id } : null;
+  return first ? [{ item: first.item.id, attempt: first.attempt.id }] : [];
 }
 
 /** Part D: an attempt never acts; hold makes a control; the rest is refused. */

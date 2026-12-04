@@ -1,5 +1,7 @@
 // Merge order and merge refusals (part D, tasks 5.1, 5.2). Pure.
 
+import { isTasksFile } from './attempts.js';
+
 /** @typedef {import('./types.js').Attempt} Attempt */
 /** @typedef {import('./types.js').Merge} Merge */
 
@@ -15,16 +17,21 @@ const guard = (entry) => {
 const IN_THE_WAY = new Set(['order', 'depends']);
 
 /**
- * The next merge of one project, or null: one at a time (none while a merge of the project is
- * `merging`), among items whose nextRun says merge the one with the longest chain of open tasks
- * behind it first, then the one finished first, then the lowest rank; an item waits while a
- * folder it touched is owned by an item still running. Only the attempt of the live lease
- * merges: a `requeued` or superseded attempt never does.
+ * The next merges of one project, up to `batch`, [] when none: none while a merge of the project
+ * is `merging`, else among items whose nextRun says merge the one with the longest chain of open
+ * tasks behind it first, then the one finished first, then the lowest rank; an item waits while a
+ * folder it touched is owned by an item still running. The first pick is the one a batch of one
+ * gives. The others come from the same queue, in its order, past the same checks, and touch no
+ * file an earlier pick touches: two branches that change one file are not merged under one suite,
+ * the second waits for the next merge. The task lists (`tasks.md`) are the exception, their
+ * ticks conflict and are merged as a union. Only the attempt of the live lease merges: a
+ * `requeued` or superseded attempt never does.
  * @param {{ project: string, merges: Merge[], ready: { item: import('./types.js').Item, attempt: Attempt, touched: string[] }[], running: import('./types.js').Item[] }} view
- * @returns {{ item: string, attempt: string } | null}
+ * @param {number} [batch]  how many at most, 1 by default
+ * @returns {{ item: string, attempt: string }[]}
  */
-export function nextMerge(view) {
-  if (view.merges.some((merge) => merge.life.state === 'merging')) return null;
+export function nextMerges(view, batch = 1) {
+  if (view.merges.some((merge) => merge.life.state === 'merging')) return [];
   const had = new Set(view.merges.map((merge) => merge.attempt));
   const newest = new Map();
   for (const entry of view.ready) {
@@ -36,13 +43,21 @@ export function nextMerge(view) {
   const queued = [...newest.values()].toSorted((a, b) => (b.item.behind ?? 0) - (a.item.behind ?? 0)
     || (a.attempt.life.endedAt ?? 0) - (b.attempt.life.endedAt ?? 0)
     || a.item.rank - b.item.rank || a.item.id.localeCompare(b.item.id));
-  const first = queued.find(({ item, touched }) => {
+  const free = ({ item, touched }) => {
     const wait = item.wait;
     if (wait && IN_THE_WAY.has(wait.kind)) return false;
     if (wait && running.has(wait.busy)) return false;
     return !view.running.some((other) => other.id !== item.id && other.folders.some((folder) => touched.some((file) => inside(file, folder))));
-  });
-  return first ? { item: first.item.id, attempt: first.attempt.id } : null;
+  };
+  const picked = [];
+  const held = new Set();
+  for (const entry of queued) {
+    if (picked.length >= batch) break;
+    if (!free(entry) || entry.touched.some((file) => held.has(file) && !isTasksFile(file))) continue;
+    picked.push(entry);
+    for (const file of entry.touched) held.add(file);
+  }
+  return picked.map(({ item, attempt }) => ({ item: item.id, attempt: attempt.id }));
 }
 
 const BRANCH = /^refs\/heads\//;
