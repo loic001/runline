@@ -216,6 +216,12 @@ export function reportOf(record, window = {}) {
   // a fix round is a fix attempt that ended; its cause is what it was told (runline-runners 3.5)
   const fixes = count(ended.filter((a) => a.kind === 'fix' && a.life.state !== 'requeued'), (a) => a.spec?.found?.cause ?? (a.spec?.findings?.length ? 'review' : 'unknown'));
 
+  // what proved each merged task: its merge's records (its trailers), else those of the attempt it merged (runline-runners 5.3)
+  const tested = inWindow.toSorted((a, b) => a.life.at - b.life.at).map((m) => ({
+    item: m.item, commit: m.life.commit,
+    evidence: (m.life.evidence ?? attempts.get(m.attempt)?.life.evidence ?? []).map(({ command, code, ms }) => ({ command, code, ms })),
+  }));
+
   // a record from before accounts per runner kept one account per machine
   const accountOf = (sample) => sample.account ?? setting[sample.machine]?.accounts?.[DEFAULT_RUNNER] ?? setting[sample.machine]?.account ?? 'unknown';
   const usage = [];
@@ -243,7 +249,7 @@ export function reportOf(record, window = {}) {
     window: { from, to }, setting: Object.fromEntries(Object.entries(setting).map(([m, v]) => [m, v.slots])),
     merged: items.length + unrecorded.length, perHour: to > from ? (items.length + unrecorded.length) / ((to - from) / 3_600_000) : null,
     readyToMerged: quantiles(items.map((i) => i.mergedAt - i.readyAt)), toStage,
-    idle, failed, requeued, fixes, usage, waits, stageWaits, limiter, besideOrder, items, open, unbalanced, notes,
+    idle, failed, requeued, fixes, tested, usage, waits, stageWaits, limiter, besideOrder, items, open, unbalanced, notes,
   };
 }
 
@@ -279,6 +285,7 @@ export function reportLines(r) {
     ...r.idle.map((m) => `  ${m.machine}  ${m.slots === null ? '? slots' : many(m.slots, 'slot')}  ${pct(m.idleShare)} idle (${fmt(m.slotMs - m.busyMs)} of ${fmt(m.slotMs)}), ${fmt(m.lostMs)} on attempts that failed or were lost`),
     `attempts failed: ${counts(r.failed)}; requeued without a failure: ${counts(r.requeued)}`,
     `fix rounds: ${counts(r.fixes ?? [])}`,
+    ...testedLines(r.tested ?? []),
     `usage: ${r.usage.length ? r.usage.map((u) => `${u.account} $${u.costUsd.toFixed(2)}${u.tokens ? ` and ${u.tokens} tokens` : ''} in ${many(u.samples, 'sample')}`).join('; ') : 'no agent reported usage'}`,
     `where the time went, ready to merged, over ${many(r.items.length, 'item')} (${fmt(total)}):`,
     ...ledger(r.waits),
@@ -287,6 +294,14 @@ export function reportLines(r) {
     ...(r.unbalanced.length ? [`the waits of ${r.unbalanced.join(', ')} do not add up: a defect of the record, report it`] : []),
     ...r.notes.map((n) => `note: ${n}`),
   ];
+}
+
+/** Each merged task with the commands that proved it, their exit codes and times. */
+function testedLines(tested) {
+  if (!tested.length) return [];
+  const width = Math.max(...tested.map((t) => t.item.length));
+  const said = (evidence) => (evidence.length ? evidence.map((e) => `${e.command}: exit ${e.code}, ${fmt(e.ms)}`).join('; ') : 'nothing recorded');
+  return ['tested, per merged task:', ...tested.map((t) => `  ${t.item.padEnd(width)}  ${said(t.evidence)}`)];
 }
 
 /** The items that did not merge, beside ready to merged. */

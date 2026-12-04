@@ -20,6 +20,7 @@ import { nextMerge, refusals } from './core/merge-order.js';
 import { unionOfTicks } from './core/tick-merge.js';
 import { parseAttemptId } from './core/types.js';
 import { agentsOf } from './core/work-file.js';
+import { evidenceOf, readTrailers, trailersOf } from './core/evidence.js';
 import { checkEnv, isTasksFile, tasksChanges } from './core/attempts.js';
 import { suiteEnvId } from './attempt.js';
 
@@ -158,7 +159,10 @@ export function createMerger(deps) {
     const head = attempt?.life.state === 'done' ? attempt.life.head : null;
     const commit = head ? await mergeCommitOf(integration, head) : null;
     await clean(integration);
-    if (commit) return state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: now, commit } });
+    if (commit) {
+      const evidence = readTrailers(await must('log', '-1', '--format=%B', commit), commit);
+      return state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: now, commit, ...(evidence.length && { evidence }) } });
+    }
     const item = context.items.find((one) => one.id === row.item);
     if (!item || !head || !(await has(head))) return state.remove('merges', row.attempt);
     return start({ item, attempt, head }, context);
@@ -235,11 +239,11 @@ export function createMerger(deps) {
    * A red merge, or one stopped on a conflict: undone, and its attempt failed keeping the head the
    * merge took, so the fix loop can start a fix there (runline-runners 3.1, 3.4).
    */
-  function fail(attempt, row, at, output, conflict = null) {
+  function fail(attempt, row, at, output, conflict = null, evidence = []) {
     const text = shortOutput(output);
     const reason = conflict ? { kind: 'conflict', onto: conflict.onto, files: conflict.files } : { kind: 'red-merge', output: text };
     state.transaction(() => {
-      state.put('merges', { ...row, life: { state: 'red', startedAt: row.life.startedAt, at, output: text } });
+      state.put('merges', { ...row, life: { state: 'red', startedAt: row.life.startedAt, at, output: text, ...(evidence.length && { evidence }) } });
       state.put('attempts', { ...attempt, life: { state: 'failed', endedAt: at, reason, head: attempt.life.head } });
     });
   }
@@ -359,11 +363,14 @@ export function createMerger(deps) {
     const envId = suiteEnvId(env);
     const proven = (attempt.life.tested ?? []).some((one) => one.tree === tested && one.command === work.tests.full && one.env === envId);
     let suite = { code: 0, output: '' };
+    const ran = []; // the merge's own evidence: its full suite, when it ran (runline-runners 5.1)
     if (proven) {
       deps.say?.(`${item.id}: the full suite (${work.tests.full}) is not run again: the attempt's own run passed on this tree ${tested.slice(0, 12)}, the tree of the merge`);
     } else {
+      const startedAt = deps.clock.now();
       suite = await shell(work.tests.full, tree, env, signal);
       if (signal.aborted) throw new Halted();
+      ran.push(evidenceOf({ command: work.tests.full, code: suite.code, ms: deps.clock.now() - startedAt, head: commit, tree: tested, output: redact(suite.output) }));
     }
     let findings = [];
     if (suite.code === 0) {
@@ -384,22 +391,32 @@ export function createMerger(deps) {
     }
     if (suite.code !== 0) {
       await clean(integration);
-      return { kind: 'red', output: `the full suite failed (exit ${suite.code}):\n${suite.output}` };
+      return { kind: 'red', output: `the full suite failed (exit ${suite.code}):\n${suite.output}`, evidence: ran };
     }
     if (findings.length) {
       await clean(integration);
-      return { kind: 'red', output: `the merge review has findings:\n${findings.join('\n')}` };
+      return { kind: 'red', output: `the merge review has findings:\n${findings.join('\n')}`, evidence: ran };
     }
     if ((await must('rev-parse', 'HEAD')) !== commit || (await must('rev-parse', `${commit}^{tree}`)) !== tested) {
       await clean(integration);
       return { kind: 'lost', why: 'the clone moved while the merge was checked' };
     }
-    const pushed = await g('push', 'origin', `${commit}:refs/heads/${integration}`);
+    // what proved the item, on the very commit pushed: its last attempt's records, then the merge's (5.2)
+    const evidence = [...(attempt.life.evidence ?? []), ...ran];
+    const pushedCommit = evidence.length ? await withTrailers(commit, tested, `${subject}\n\n${trailersOf(evidence).join('\n')}\n`) : commit;
+    const pushed = await g('push', 'origin', `${pushedCommit}:refs/heads/${integration}`);
     if (pushed.code !== 0) {
       await clean(integration);
       return { kind: 'raced' };
     }
-    return { kind: 'merged', commit, ...(proven && { suite: { skipped: work.tests.full, tree: tested, by: attempt.id } }) };
+    const own = evidence.map((one, i) => (i >= evidence.length - ran.length ? { ...one, head: pushedCommit } : one));
+    return { kind: 'merged', commit: pushedCommit, ...(proven && { suite: { skipped: work.tests.full, tree: tested, by: attempt.id } }), ...(own.length && { evidence: own }) };
+  }
+
+  /** The merge commit again with this message: the same tree and parents, so the tree tested is the tree pushed. */
+  async function withTrailers(commit, tree, message) {
+    const parents = (await must('log', '-1', '--format=%P', commit)).split(' ').flatMap((parent) => ['-p', parent]);
+    return must('commit-tree', tree, ...parents, '-m', message.trimEnd());
   }
 
   /**
@@ -442,8 +459,8 @@ export function createMerger(deps) {
     const { result } = done;
     const attempt = state.get('attempts', done.attempt);
     if (result.kind === 'moved' && attempt) alarm(attempt, row, result.endedAt, result.heads);
-    else if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit, ...(result.suite && { suite: result.suite }) } });
-    else if (result.kind === 'red' && attempt) fail(attempt, row, result.endedAt, result.output, result.conflict);
+    else if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit, ...(result.suite && { suite: result.suite }), ...(result.evidence && { evidence: result.evidence }) } });
+    else if (result.kind === 'red' && attempt) fail(attempt, row, result.endedAt, result.output, result.conflict, result.evidence);
     else if (result.kind === 'raced' || result.kind === 'red') state.remove('merges', done.attempt);
     // halted or lost: the row stays merging, and the next step finds it as after a crash
   }

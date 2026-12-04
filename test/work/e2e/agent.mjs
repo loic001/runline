@@ -13,6 +13,8 @@
 //   red: true       also write RED in its folder: its folder's tests fail
 //   lint: true      also write LINT in its folder: the named check lint fails
 //   note: true      also write NOTES.md at the root, its own words: two such branches conflict
+//   code: true      research: also write code.js, beside its document
+// A research task (`kind: research`) writes the document its text names and ticks its task, nothing else.
 // A fix removes RED, LINT and POISON from its folder, and merges the head its instructions name
 // (`git merge <sha>`), keeping its own side of each conflict.
 // Each run appends `<attempt> <kind>` to E2E_DIR/runs.
@@ -38,7 +40,18 @@ const hang = () => {
   setInterval(() => {}, 1_000);
 };
 
-if (head.kind === 'review' && plan.hang) hang();
+if (head.kind === 'research') {
+  // its document, named in the text, its task ticked, one commit, and nothing else; code: true also writes code
+  const doc = readFileSync(file, 'utf8').match(/the document (\S+\.md)/)[1];
+  mkdirSync(doc.replace(/\/[^/]+$/, ''), { recursive: true });
+  writeFileSync(doc, `# ${head.change} ${head.task}\n\nAnswered by ${attempt}.\n`);
+  if (plan.code) writeFileSync('code.js', 'export {};\n');
+  const tasks = join('openspec/changes', head.change, 'tasks.md');
+  writeFileSync(tasks, readFileSync(tasks, 'utf8').replace(`- [ ] ${head.task} `, `- [x] ${head.task} `));
+  execFileSync('git', ['-c', 'user.name=agent', '-c', 'user.email=agent@atlas.example', '-c', 'commit.gpgsign=false', 'add', '-A']);
+  execFileSync('git', ['-c', 'user.name=agent', '-c', 'user.email=agent@atlas.example', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', `${head.change} ${head.task}: research`]);
+  process.exit(0);
+} else if (head.kind === 'review' && plan.hang) hang();
 else if (head.kind === 'review') {
   for (const finding of plan.findings ?? []) process.stdout.write(`finding: ${finding}\n`);
   if (!plan.findings?.length) process.stdout.write('review: clean\n');

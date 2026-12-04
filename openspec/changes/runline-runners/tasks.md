@@ -30,15 +30,15 @@ Every code task starts with a failing test. Agents are fakes except in 2.5, 6.4 
 
 ## 4. Script and research tasks
 
-- [ ] 4.1 Run a `script` agent and let the runner commit what changed with the task ticked, test first with a fake script, and verify the scenarios of work-task-kinds "Script tasks", that no usage is reported and that the item goes to the merge with no review attempt
-- [ ] 4.2 Tell a `[research]` task `kind: research` and its document's path, and prove it by the document, the tick and nothing else changed, test first, and verify a research attempt that touches code fails with its reason and a clean one runs no test
-- [ ] 4.3 Add `research` and `plan` to the `kind` line of the instructions file, test first in `test/work/attempts.test.js`, and verify a scripted agent reads its kind from the head lines
+- [x] 4.1 Run a `script` agent and let the runner commit what changed with the task ticked, test first with a fake script, and verify the scenarios of work-task-kinds "Script tasks", that no usage is reported and that the item goes to the merge with no review attempt
+- [x] 4.2 Tell a `[research]` task `kind: research` and its document's path, and prove it by the document, the tick and nothing else changed, test first, and verify a research attempt that touches code fails with its reason and a clean one runs no test
+- [x] 4.3 Add `research` and `plan` to the `kind` line of the instructions file, test first in `test/work/attempts.test.js`, and verify a scripted agent reads its kind from the head lines
 
 ## 5. Evidence
 
-- [ ] 5.1 Keep an evidence record per test and check command in the runner and the merger, test first, and verify one record per command run, none for a command not run, and redacted lines
-- [ ] 5.2 Write one `Tested:` trailer per record on the merge commit and read them back in `rebuild`, test first with a fixture repository, and verify `git log` shows them and a rebuilt state shows the evidence without the lines
-- [ ] 5.3 Give each item's last evidence in `status.json`, list it per merged task in `runline work report`, and show it in the item's details on the page, test first in `test/work/status.test.js`, `test/work/proof.test.js` and `test/web/work.test.js`, and verify the fields against `docs/contract.md`
+- [x] 5.1 Keep an evidence record per test and check command in the runner and the merger, test first, and verify one record per command run, none for a command not run, and redacted lines
+- [x] 5.2 Write one `Tested:` trailer per record on the merge commit and read them back in `rebuild`, test first with a fixture repository, and verify `git log` shows them and a rebuilt state shows the evidence without the lines
+- [x] 5.3 Give each item's last evidence in `status.json`, list it per merged task in `runline work report`, and show it in the item's details on the page, test first in `test/work/status.test.js`, `test/work/proof.test.js` and `test/web/work.test.js`, and verify the fields against `docs/contract.md`
 
 ## 6. The planner
 

@@ -759,3 +759,36 @@ test('the copy of a merge its suite and review ran in is removed when the merge 
   assert.equal(row(w, '2.2').life.state, 'red');
   assert.equal(existsSync(checksFolder(w.folder)), false);
 });
+
+const recordOf = (command, code, ms, head) => ({ command, code, ms, head, tree: null, tail: 'ok' });
+
+test('5.1: a merge row keeps the evidence of its full suite: the command, its code, its time, the merge commit and its tree; red too', async () => {
+  const w = world();
+  w.finish('2.1', { 'apps/api/billing.js': 'export const a = 1;\n' });
+  w.config.during = () => w.clock.advance(41_000);
+  await w.step();
+  const merged = row(w, '2.1');
+  assert.deepEqual(merged.life.evidence, [{ command: 'npm test', code: 0, ms: 41_000, head: merged.life.commit, tree: gitSync(w.repo.remote, 'rev-parse', `${merged.life.commit}^{tree}`), tail: 'suite: ok' }]);
+  w.config.during = null;
+  w.finish('2.2', { RED: 'x\n' });
+  await w.step();
+  const red = row(w, '2.2');
+  assert.equal(red.life.state, 'red');
+  assert.deepEqual(red.life.evidence.map((e) => [e.command, e.code, e.tail]), [['npm test', 1, 'suite: 1 failing']]);
+});
+
+test('5.2: the merge commit carries one Tested: trailer per record of the attempt and of its suite, and git log shows them', async () => {
+  const w = world();
+  const head = w.finish('2.1', { 'apps/api/billing.js': 'export const a = 1;\n' });
+  const attempt = w.state.get('attempts', 'atlas/billing/2.1/a1');
+  w.state.put('attempts', { ...attempt, life: { ...attempt.life, evidence: [recordOf('npm test -w db', 0, 41_000, head), recordOf('npm run e2e', 0, 2_500, head)] } });
+  w.config.during = () => w.clock.advance(192_000);
+  await w.step();
+  const merged = row(w, '2.1');
+  assert.equal(w.remoteTip(), merged.life.commit);
+  const message = gitSync(w.repo.remote, 'log', '-1', '--format=%B', merged.life.commit);
+  assert.equal(message, 'Merge atlas/billing/2.1 (atlas/billing/2.1/a1)\n\nTested: npm test -w db, exit 0, 41s\nTested: npm run e2e, exit 0, 3s\nTested: npm test, exit 0, 3m12s');
+  assert.equal(gitSync(w.repo.remote, 'log', '-1', '--format=%(trailers:key=Tested,valueonly,separator=%x7c)', merged.life.commit), 'npm test -w db, exit 0, 41s|npm run e2e, exit 0, 3s|npm test, exit 0, 3m12s', 'git reads them as trailers');
+  assert.equal(gitSync(w.repo.remote, 'rev-list', '--parents', '-n', '1', merged.life.commit).split(' ')[2], head, 'still the merge of the attempt\'s head');
+  assert.deepEqual(merged.life.evidence.map((e) => [e.command, e.head]), [['npm test -w db', head], ['npm run e2e', head], ['npm test', merged.life.commit]]);
+});

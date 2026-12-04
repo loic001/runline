@@ -3,6 +3,7 @@
 import { FOUND_LINES, WANTING, attemptBranch, attemptId } from './types.js';
 import { agentsOf, reviewerOf } from './work-file.js';
 import { RUNNERS, argvOf } from './runners.js';
+import { researchPath } from './evidence.js';
 
 /** @typedef {import('./types.js').Attempt} Attempt */
 /** @typedef {import('./types.js').AttemptSpec} AttemptSpec */
@@ -81,12 +82,15 @@ const list = (lines) => lines.map((line) => `- ${line}`).join('\n');
  */
 export function instructions(spec) {
   const tasks = `openspec/changes/${spec.change}/tasks.md`;
+  // a research task's work is told `kind: research`; its fix stays a fix, told its document too
+  const kind = spec.kind === 'work' && spec.research ? 'research' : spec.kind;
   const head = [
-    `project: ${spec.project}`, `change: ${spec.change}`, `task: ${spec.task}`, `kind: ${spec.kind}`,
+    `project: ${spec.project}`, `change: ${spec.change}`, `task: ${spec.task}`, `kind: ${kind}`,
     `folders: ${spec.folders.join(', ')}`, `numbers: ${spec.numbers.map(numberWord).join(', ')}`,
   ];
   const task = `${spec.task} ${spec.title}`;
-  const body = spec.kind === 'review' ? reviewBody(spec, task, tasks) : workBody(spec, task, tasks);
+  const bodies = { review: reviewBody, plan: planBody };
+  const body = (bodies[spec.kind] ?? workBody)(spec, task, tasks);
   const rules = spec.rules ? `The rules of the project, word for word:\n\n${spec.rules}` : 'The project gives no rules of its own.\n';
   return `${head.join('\n')}\n\n${body}\n${rules}`;
 }
@@ -99,18 +103,28 @@ function workBody(spec, task, tasks) {
     '',
     `Read the change's proposal, design and specs under openspec/changes/${spec.change}/ first.`,
   ];
+  if (spec.research) lines.push('', `This task is research: answer it in writing, in the document ${spec.research}. Later tasks read it on the integration branch.`);
   if (spec.kind === 'fix') lines.push('', ...fixLines(spec));
-  lines.push(
-    '',
-    'Done means all of these, checked by the runner after you end, not by your word:',
-    list([
+  const done = spec.research
+    ? [
+      `your work committed on the branch checked out here (${spec.branch});`,
+      `in that work, the document ${spec.research}, new and not empty;`,
+      `the line of task ${spec.task} in ${tasks} ticked: "${TICK(spec.task)} ...";`,
+      'nothing else changed: no code, no test, no other file.',
+    ]
+    : [
       `your work committed on the branch checked out here (${spec.branch});`,
       `in that work, the line of task ${spec.task} in ${tasks} ticked: "${TICK(spec.task)} ...";`,
       `the tests pass: ${ownedTests(spec).map((c) => `\`${c}\``).join(', ')};`,
       `no protected file changed${spec.protect.length ? `: ${spec.protect.join(', ')}` : ''}.`,
-    ]),
+    ];
+  lines.push(
     '',
-    spec.folders.length ? `Touch only the folders this task owns: ${spec.folders.join(', ')}.` : 'This task owns no folder: keep to what the task names.',
+    'Done means all of these, checked by the runner after you end, not by your word:',
+    list(done),
+    '',
+    spec.research ? `Write the document ${spec.research} and tick the task, and nothing else.`
+      : spec.folders.length ? `Touch only the folders this task owns: ${spec.folders.join(', ')}.` : 'This task owns no folder: keep to what the task names.',
   );
   if (spec.numbers.length) lines.push(`Use only the numbers reserved for you: ${spec.numbers.map(numberWord).join(', ')}.`);
   lines.push(
@@ -139,6 +153,20 @@ function fixLines(spec) {
     case 'merge': return [`The work at ${spec.from} was red once merged into the integration branch:`, '', indent(found.output), '', keep];
     default: return [`A review of commit ${spec.from} found these. Fix each one, keep the task ticked, and commit:`, list(found.findings)];
   }
+}
+
+/** A plan attempt (runline work plan): one OpenSpec change for a goal, its title, written in its folder only. */
+function planBody(spec) {
+  const folder = `openspec/changes/${spec.change}/`;
+  return `${[
+    `You are one fresh agent planning work for the project ${spec.project}. The goal:`,
+    '',
+    `  ${spec.title}`,
+    '',
+    `Write one OpenSpec change for it in ${folder}: a proposal, a design, the specs it changes, and its task list.`,
+    `Write nothing outside ${folder}, and commit nothing: Runline copies that folder back and a person reads it.`,
+    'Your input is closed and nobody will answer a question: decide, and say what you chose in the design.',
+  ].join('\n')}\n`;
 }
 
 function reviewBody(spec, task, tasks) {
@@ -199,10 +227,12 @@ export function checkEnv(source, { keep, remove, home, tmp, attempt }) {
 /**
  * The verdict of a work or fix attempt, from facts the runner read itself. 4.3.
  * `testsCommand`: the first red owned test; `checkRed`: the first red named check; `unmerged`: a fix
- * told a conflict whose head does not hold the integration head it was told. A failure the fix loop
- * can follow (WANTING) keeps the pushed head, so a fix starts there.
- * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, testsCommand?: string, checkRed?: { name: string, command: string, output: string } | null, unmerged?: string | null, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean, tested?: { command: string, tree: string, env: string }[] }} facts
- * @returns {{ state: 'done', head: string, tested?: { command: string, tree: string, env: string }[] } | { state: 'failed', reason: import('./types.js').FailReason, head?: string }}
+ * told a conflict whose head does not hold the integration head it was told; `research`: what
+ * `researchProof` found wrong with a research attempt, which runs no test. A failure the fix loop
+ * can follow (WANTING) keeps the pushed head, so a fix starts there. `evidence`: a record of each
+ * command the runner ran, carried on the report, done or failed (runline-runners 5.1).
+ * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, testsCommand?: string, checkRed?: { name: string, command: string, output: string } | null, unmerged?: string | null, research?: import('./types.js').FailReason | null, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean, tested?: { command: string, tree: string, env: string }[], evidence?: import('./types.js').Evidence[] }} facts
+ * @returns {{ state: 'done', head: string, tested?: { command: string, tree: string, env: string }[], evidence?: import('./types.js').Evidence[] } | { state: 'failed', reason: import('./types.js').FailReason, head?: string, evidence?: import('./types.js').Evidence[] }}
  */
 export function verdict(facts) {
   const proofs = [
@@ -211,18 +241,20 @@ export function verdict(facts) {
     [facts.newCommit, { kind: 'no-commit' }],
     [facts.ticked, { kind: 'not-ticked' }],
     [!facts.unmerged, { kind: 'conflict-unresolved', onto: facts.unmerged }],
+    [!facts.research, facts.research],
     [facts.testsRan, { kind: 'tests-not-run' }],
     [facts.testsGreen, { kind: 'tests-red', output: facts.testsOutput, ...(facts.testsCommand && { command: facts.testsCommand }) }],
     [!facts.checkRed, { kind: 'named-check-red', ...facts.checkRed }],
     [facts.checksGreen, { kind: 'checks-red', output: facts.checksOutput }],
     [facts.pushed && Boolean(facts.head), { kind: 'checks-red', output: 'the branch could not be pushed' }],
   ];
+  const evidence = facts.evidence?.length ? { evidence: facts.evidence } : {};
   const broken = proofs.find(([held]) => !held);
   if (broken) {
     const reason = broken[1];
-    return Object.hasOwn(WANTING, reason.kind) && facts.pushed && facts.head ? { state: 'failed', reason, head: facts.head } : { state: 'failed', reason };
+    return Object.hasOwn(WANTING, reason.kind) && facts.pushed && facts.head ? { state: 'failed', reason, head: facts.head, ...evidence } : { state: 'failed', reason, ...evidence };
   }
-  return facts.tested?.length ? { state: 'done', head: facts.head, tested: facts.tested } : { state: 'done', head: facts.head };
+  return { state: 'done', head: facts.head, ...(facts.tested?.length && { tested: facts.tested }), ...evidence };
 }
 
 const lastLines = (text, most = FOUND_LINES) => text.replace(/\n$/, '').split('\n').slice(-most).join('\n');
@@ -305,7 +337,8 @@ export function nextRun({ attempts, control, allowed, fixes = 1 }) {
     rounds = a.kind === 'work' ? 0 : rounds + 1;
     const base = a.kind === 'work' ? want.base ?? a.from : want.base;
     const found = foundOf(a);
-    if (life.state === 'done') want = { run: 'review', from: life.head, base, of: a.id };
+    // a script's work is never reviewed: it goes to the merge, which still runs the suite and its review (4.1)
+    if (life.state === 'done') want = a.spec?.agent?.runner === 'script' ? { merge: a.id } : { run: 'review', from: life.head, base, of: a.id };
     else if (found && rounds < fixes) want = { run: 'fix', from: life.head, base, found };
     else {
       // a work or fix never ends reviewed: its machine said what cannot be, which counts as a failure
@@ -403,6 +436,7 @@ export function specOf({ item, run, project, numbers, account }) {
     account,
     base: run.base ?? null, findings: [...(run.findings ?? [])],
     checks: (item.checks ?? []).map((name) => ({ name, command: agentsOf(work).named[name] })),
+    research: item.research ? researchPath(item.change, item.task) : null,
     found: run.run !== 'fix' ? null : run.found ? structuredClone(run.found) : { cause: 'review', findings: [...(run.findings ?? [])] },
   };
 }

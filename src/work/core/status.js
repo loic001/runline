@@ -19,10 +19,10 @@ export const STATUS_MERGES = 100;
  * @property {number} at
  * @property {{ machine: string, pid: number, startedAt: number }} coordinator
  * @property {{ name: string, account: string | null, slots: number, running: number, free: number, answering: boolean, lastSyncAt: number | null, away: string | null, drained: { by: string, why: string } | null, pace: import('./types.js').Pace, items: string[], leases: { attempt: string, item: string, expiresAt: number }[] }[]} machines
- * @property {{ id: string, project: string, change: string, task: string, title: string, state: string, cause: string | null, wait: import('./types.js').ItemWait | null, machine: string | null, attempt: string | null, failures: number }[]} items
+ * @property {{ id: string, project: string, change: string, task: string, title: string, state: string, cause: string | null, wait: import('./types.js').ItemWait | null, machine: string | null, attempt: string | null, failures: number, evidence: import('./types.js').Evidence[] }[]} items
  * @property {(import('./types.js').PersonWait & { project: string })[]} persons
  * @property {(import('./types.js').RefusedChange & { project: string })[]} refused
- * @property {{ item: string, project: string, commit: string, at: number, live: string | null }[]} merged
+ * @property {{ item: string, project: string, commit: string, at: number, live: string | null, evidence: Omit<import('./types.js').Evidence, 'tail'>[] }[]} merged
  * @property {{ project: string, stage: string, state: string, live: string | null, awaiting: string | null }[]} stages
  * @property {{ account: string, kind: string, day: number, week: number, month: number, unit: 'usd' | 'tokens', pace: import('./types.js').Pace }[]} usage
  */
@@ -72,12 +72,17 @@ export function statusOf(rows) {
   });
 
   const failures = (id) => attempts.filter((a) => a.item === id && a.life.state === 'failed').length;
+  // what ran last to prove an item: its newest attempt that ran a command, or that attempt's merge after it (runline-runners 5.3)
+  const mergeOf = new Map(merges.map((m) => [m.attempt, m]));
+  const evidence = (id) => attempts.filter((a) => a.item === id).sort((a, b) => a.n - b.n)
+    .flatMap((a) => [a.life.evidence, mergeOf.get(a.id)?.life.evidence])
+    .filter((records) => records?.length).at(-1) ?? [];
   const itemsOut = projects.flatMap(({ queue }) => queue.items.map((item) => {
     const said = items[item.id];
     return {
       id: item.id, project: item.project, change: item.change, task: item.task, title: item.title,
       state: said?.state ?? (item.wait ? 'waiting' : 'ready'), cause: said?.cause ?? item.wait?.kind ?? null, wait: item.wait,
-      machine: said?.machine ?? null, attempt: said?.attempt ?? null, failures: failures(item.id),
+      machine: said?.machine ?? null, attempt: said?.attempt ?? null, failures: failures(item.id), evidence: evidence(item.id),
     };
   }));
 
@@ -85,7 +90,10 @@ export function statusOf(rows) {
     merges: merges.filter((m) => m.project === project), stages, runs: stageRuns.filter((r) => r.project === project),
   })]));
   const merged = merges.filter((m) => m.life.state === 'merged').sort((a, b) => b.life.at - a.life.at).slice(0, STATUS_MERGES)
-    .map((m) => ({ item: m.item, project: m.project, commit: m.life.commit, at: m.life.at, live: liveOf.get(m.item) ?? null }));
+    .map((m) => ({
+      item: m.item, project: m.project, commit: m.life.commit, at: m.life.at, live: liveOf.get(m.item) ?? null,
+      evidence: (m.life.evidence ?? []).map(({ command, code, ms, head, tree }) => ({ command, code, ms, head, tree })),
+    }));
 
   const stages = projects.flatMap(({ project, stages: list }) => {
     const runs = stageRuns.filter((r) => r.project === project);

@@ -34,6 +34,12 @@ function readStatus(text) {
 /** `atlas/billing/1.1` -> `atlas.billing.1.1`: a name, with no slash. */
 const slug = (item) => item.replaceAll('/', '.');
 
+/** What proved an item or a merge (runline-runners 5.3): each command, its exit code, its time and its lines, cleaned. */
+const evidenceOf = (v) => list(v).slice(0, 40).map((raw) => {
+  const e = copy(raw);
+  return { command: words(e.command, 1024), code: Number.isInteger(e.code) ? e.code : null, ms: Number.isFinite(e.ms) ? e.ms : null, tail: words(e.tail, 2048) };
+}).filter((e) => e.command);
+
 /** The names the page reads, from what the coordinator wrote. The schema keeps the fields it knows and counts the rest. */
 function workOf(status) {
   const machines = list(status.machines).map((raw) => {
@@ -47,9 +53,9 @@ function workOf(status) {
   });
   const items = list(status.items).slice(0, MOST_ITEMS).map((raw) => {
     const i = copy(raw);
-    return { id: words(i.id, 200), title: words(i.title) ?? words(i.id, 200), state: words(i.state, 64), cause: words(i.cause, 64), machine: words(i.machine, 64), attempt: words(i.attempt, 200), failures: i.failures };
+    return { id: words(i.id, 200), title: words(i.title) ?? words(i.id, 200), state: words(i.state, 64), cause: words(i.cause, 64), machine: words(i.machine, 64), attempt: words(i.attempt, 200), failures: i.failures, evidence: evidenceOf(i.evidence) };
   });
-  const merged = list(status.merged).map((raw) => ({ item: words(copy(raw).item, 200), at: copy(raw).at, live: words(copy(raw).live, 64) }));
+  const merged = list(status.merged).map((raw) => ({ item: words(copy(raw).item, 200), at: copy(raw).at, live: words(copy(raw).live, 64), evidence: evidenceOf(copy(raw).evidence) }));
   return { machines, items, merged };
 }
 

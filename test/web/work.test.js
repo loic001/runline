@@ -143,3 +143,35 @@ test('the page is a witness: no control starts, stops or moves work, and nothing
   // Every action the page can take is one of those it had before.
   assert.deepEqual(calls.filter(([name]) => VERBS.test(name)), []);
 });
+
+test('5.3: an item and a merge show what proved them in their details: each command, its code and time, and the lines of an open item', async () => {
+  const rec = (command, code, ms, tail) => ({ command, code, ms, head: 'c'.repeat(40), tree: null, tail });
+  const evidence = await page((w) => {
+    w.items = w.items.map((i) => (i.title === 'Layers' ? { ...i, evidence: [rec('npm test -w db', 0, 41_000, 'db: 3 passing'), rec('npm run e2e', 1, 72_000, 'paging: 1 failing\nexpected 20 rows')] } : { ...i, evidence: [] }));
+    w.merged = w.merged.map((m, i) => ({ ...m, evidence: i === 0 ? [rec('npm test', 0, 192_000)] : [] }));
+    return w;
+  });
+  const v = workList({ work: evidence.work, now: NOW });
+  const details = findAll(v, (n) => n.tag === 'details');
+  assert.equal(details.length, 2, 'one for the item that ran something, one for the merge');
+  const [item, merge] = details.map(textOf);
+  assert.match(item, /tested: 1 of 2 red/);
+  assert.match(item, /npm test -w db.*exit 0, 41 s/s);
+  assert.match(item, /npm run e2e.*exit 1, 1 min.*paging: 1 failing\nexpected 20 rows/s);
+  assert.match(merge, /tested: 1 command, green.*npm test.*exit 0, 3 min/s);
+  assert.deepEqual(witness(v), [], 'still read only');
+  assert.equal(findAll(workList({ work, now: NOW }), (n) => n.tag === 'details').length, 0, 'a status without evidence shows none');
+});
+
+test('5.3: the work adapter passes each item\'s and merge\'s evidence to the page, cleaned, and nothing else of it', async () => {
+  const { workSnapshot } = await import('../../src/adapters/work.js');
+  const { statusOf } = await import('../../src/work/core/status.js');
+  const { rowsAt } = await import('../work/rows.js');
+  const secret = `sk-live-${'a1B2c3D4e5F6g7H8i9J0k1L2'}`;
+  const status = statusOf(rowsAt(NOW));
+  status.items[0].evidence[0].tail = `connecting with ${secret}\nsuite of db: RED is refused`;
+  const snap = workSnapshot(status, { now: () => NOW, root: '/srv' });
+  assert.deepEqual(snap.work.items[0].evidence, [{ command: 'sh test.sh db', code: 1, ms: 4_000, tail: 'connecting with [hidden]\nsuite of db: RED is refused' }]);
+  assert.deepEqual(snap.work.items[1].evidence, []);
+  assert.deepEqual(snap.work.merged[0].evidence, [{ command: 'sh test.sh db', code: 0, ms: 41_000, tail: null }, { command: 'sh test.sh', code: 0, ms: 192_000, tail: null }]);
+});
