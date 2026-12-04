@@ -228,9 +228,10 @@ export function checkEnv(source, { keep, remove, home, tmp, attempt }) {
  * `testsCommand`: the first red owned test; `checkRed`: the first red named check; `unmerged`: a fix
  * told a conflict whose head does not hold the integration head it was told; `research`: what
  * `researchProof` found wrong with a research attempt, which runs no test. A failure the fix loop
- * can follow (WANTING) keeps the pushed head, so a fix starts there.
- * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, testsCommand?: string, checkRed?: { name: string, command: string, output: string } | null, unmerged?: string | null, research?: import('./types.js').FailReason | null, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean, tested?: { command: string, tree: string, env: string }[] }} facts
- * @returns {{ state: 'done', head: string, tested?: { command: string, tree: string, env: string }[] } | { state: 'failed', reason: import('./types.js').FailReason, head?: string }}
+ * can follow (WANTING) keeps the pushed head, so a fix starts there. `evidence`: a record of each
+ * command the runner ran, carried on the report, done or failed (runline-runners 5.1).
+ * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, testsCommand?: string, checkRed?: { name: string, command: string, output: string } | null, unmerged?: string | null, research?: import('./types.js').FailReason | null, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean, tested?: { command: string, tree: string, env: string }[], evidence?: import('./types.js').Evidence[] }} facts
+ * @returns {{ state: 'done', head: string, tested?: { command: string, tree: string, env: string }[], evidence?: import('./types.js').Evidence[] } | { state: 'failed', reason: import('./types.js').FailReason, head?: string, evidence?: import('./types.js').Evidence[] }}
  */
 export function verdict(facts) {
   const proofs = [
@@ -246,12 +247,13 @@ export function verdict(facts) {
     [facts.checksGreen, { kind: 'checks-red', output: facts.checksOutput }],
     [facts.pushed && Boolean(facts.head), { kind: 'checks-red', output: 'the branch could not be pushed' }],
   ];
+  const evidence = facts.evidence?.length ? { evidence: facts.evidence } : {};
   const broken = proofs.find(([held]) => !held);
   if (broken) {
     const reason = broken[1];
-    return Object.hasOwn(WANTING, reason.kind) && facts.pushed && facts.head ? { state: 'failed', reason, head: facts.head } : { state: 'failed', reason };
+    return Object.hasOwn(WANTING, reason.kind) && facts.pushed && facts.head ? { state: 'failed', reason, head: facts.head, ...evidence } : { state: 'failed', reason, ...evidence };
   }
-  return facts.tested?.length ? { state: 'done', head: facts.head, tested: facts.tested } : { state: 'done', head: facts.head };
+  return { state: 'done', head: facts.head, ...(facts.tested?.length && { tested: facts.tested }), ...evidence };
 }
 
 const lastLines = (text, most = FOUND_LINES) => text.replace(/\n$/, '').split('\n').slice(-most).join('\n');

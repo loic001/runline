@@ -19,7 +19,7 @@ import { uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { git as nodeGit } from './git.js';
 import { attemptEnv, checkEnv, findingsOf, instructions, isTasksFile, isTicked, ownedTests, protectedFiles, tasksChanges, verdict } from './core/attempts.js';
-import { researchProof } from './core/evidence.js';
+import { evidenceOf, researchProof } from './core/evidence.js';
 import { AGENT_COMMAND_DEFAULT } from './core/work-file.js';
 import { MAX_LOG_CHUNK } from './core/protocol.js';
 import { readStreamLine } from './core/usage.js';
@@ -337,12 +337,20 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     const exact = (await git(tree, ['status', '--porcelain', '--untracked-files=all', '--ignored'])).out.trim() === '';
     const treeId = exact ? (await git(tree, ['rev-parse', `${head}^{tree}`])).out.trim() : null;
     const tested = [];
+    // one record per command that ran, in order: what proved the task, kept with it (5.1)
+    facts.evidence = [];
+    const shell = async (command, env) => {
+      const startedAt = clock.now();
+      const run = await runProgram(rec, ['/bin/sh', '-c', command], { cwd: tree, env, deadline, keep: true });
+      if (!run.error) facts.evidence.push(evidenceOf({ command, code: run.code ?? -1, ms: clock.now() - startedAt, head, tree: treeId, output: run.output }));
+      return run;
+    };
     for (const command of ownedTests(spec)) {
       note(rec, `runline: tests: ${command}\n`);
       // the full suite runs as the merge runs it, from nothing; a folder's suite with the agent's environment
       const env = command === spec.tests.full ? await suiteEnv(rec, spec) : agentEnv;
       // read by the shell, as the merger reads tests.full and the stage runner its commands
-      const run = await runProgram(rec, ['/bin/sh', '-c', command], { cwd: tree, env, deadline, keep: true });
+      const run = await shell(command, env);
       if (run.error) note(rec, `runline: the tests did not start: ${run.error.message}\n`);
       facts.timedOut ||= run.timedOut;
       facts.testsRan &&= !run.error && run.code !== SHELL_NOT_FOUND;
@@ -357,7 +365,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     // the named checks of the task, after its owned tests, in order: the first red one is what a fix is told (3.3)
     for (const { name, command } of spec.checks ?? []) {
       note(rec, `runline: check ${name}: ${command}\n`);
-      const run = await runProgram(rec, ['/bin/sh', '-c', command], { cwd: tree, env: agentEnv, deadline, keep: true });
+      const run = await shell(command, agentEnv);
       if (run.error) note(rec, `runline: the check did not start: ${run.error.message}\n`);
       facts.timedOut ||= run.timedOut;
       if (run.error || run.timedOut || rec.requeue) return facts;

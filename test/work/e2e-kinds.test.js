@@ -60,3 +60,20 @@ test('4.2 e2e: a research attempt that also writes code fails with its reason, a
   assert.throws(() => gitSync(w.repo.remote, 'cat-file', '-e', 'refs/heads/integ/main:code.js'), 'its code is never merged');
   assert.equal(attemptsOf(w, 'atlas/billing/1.1')[1].kind, 'work', 'a failure, not a fix: the next work starts from the integration head');
 });
+
+test('5.1 and 5.2 e2e: what proved an item is on its merge commit as Tested: trailers, and a lost state reads them back', { timeout: 120_000 }, async (t) => {
+  const w = world({ small: true });
+  t.after(w.cleanup);
+  await w.until(() => merged(w, 'atlas/billing/1.1'));
+  const [work] = attemptsOf(w, 'atlas/billing/1.1');
+  assert.deepEqual(work.life.evidence.map((e) => [e.command, e.code, e.head, e.tail]), [['sh test.sh db', 0, work.life.head, 'suite of db: ok']], 'the runner\'s record of its owned tests');
+  const row = w.state.list('merges', (m) => m.item === 'atlas/billing/1.1')[0];
+  const message = gitSync(w.repo.remote, 'log', '-1', '--format=%B', row.life.commit);
+  assert.match(message, /^Merge atlas\/billing\/1\.1 \(atlas\/billing\/1\.1\/a1\)\n\nTested: sh test\.sh db, exit 0, \d+s\nTested: sh test\.sh, exit 0, \d+s$/);
+  assert.equal(w.integrationHead(), w.mergesOnBranch().at(-1).commit);
+  const before = row.life.evidence.map(({ command, code }) => ({ command, code }));
+  await w.restart({ deleteState: true });
+  await w.round();
+  const rebuilt = w.state.list('merges', (m) => m.item === 'atlas/billing/1.1')[0];
+  assert.deepEqual(rebuilt.life.evidence.map(({ command, code, tail, tree }) => ({ command, code, tail, tree })), before.map((one) => ({ ...one, tail: '', tree: null })), 'the same commands and codes, without the lines');
+});

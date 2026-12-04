@@ -36,8 +36,8 @@ Every code task starts with a failing test. Agents are fakes except in 2.5, 6.4 
 
 ## 5. Evidence
 
-- [ ] 5.1 Keep an evidence record per test and check command in the runner and the merger, test first, and verify one record per command run, none for a command not run, and redacted lines
-- [ ] 5.2 Write one `Tested:` trailer per record on the merge commit and read them back in `rebuild`, test first with a fixture repository, and verify `git log` shows them and a rebuilt state shows the evidence without the lines
+- [x] 5.1 Keep an evidence record per test and check command in the runner and the merger, test first, and verify one record per command run, none for a command not run, and redacted lines
+- [x] 5.2 Write one `Tested:` trailer per record on the merge commit and read them back in `rebuild`, test first with a fixture repository, and verify `git log` shows them and a rebuilt state shows the evidence without the lines
 - [ ] 5.3 Give each item's last evidence in `status.json`, list it per merged task in `runline work report`, and show it in the item's details on the page, test first in `test/work/status.test.js`, `test/work/proof.test.js` and `test/web/work.test.js`, and verify the fields against `docs/contract.md`
 
 ## 6. The planner

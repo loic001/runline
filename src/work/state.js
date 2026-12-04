@@ -5,6 +5,7 @@
 import { chmodSync, closeSync, openSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { TABLES, attemptId, itemId } from './core/types.js';
+import { readTrailers } from './core/evidence.js';
 
 export const SCHEMA = 1;
 /** Where the coordinator keeps its state, from the folder of fleet.yaml. */
@@ -160,21 +161,24 @@ export function newestBranches(branches) {
  * `branches`: per item, its newest attempt number and that branch's head. The coordinator numbers
  * new attempts above it, adopts a reported attempt only if it is that newest one, and tells the
  * machine to stop any other. The merges, given oldest first, come back as `merged` rows stamped
- * one millisecond apart just before `now`, so their order holds and every later merge is newer.
+ * one millisecond apart just before `now`, so their order holds and every later merge is newer,
+ * each with the evidence the `Tested:` trailers of its `message` carry, without the lines.
  * The numbers come back `held` by their item, so an adopted attempt keeps the number it already
  * wrote and no other item is given it. Each stage gets one run of the commit its branch holds,
  * in `checking`: its check runs again, it is not deployed again, and a stage that passed it
  * promotes nothing it had promoted (a stage that names approvers asks them again). History is
  * lost; nothing is run twice. A state that holds attempts or branches already is left as it is.
  * @param {import('./core/types.js').State} state
- * @param {{ branches: { project: string, branch: string, head: string }[], merges?: import('./core/types.js').Merge[], reservations?: import('./core/types.js').Reservation[], stages?: { project: string, stage: string, commit: string }[], now: number }} input
+ * @param {{ branches: { project: string, branch: string, head: string }[], merges?: (import('./core/types.js').Merge & { message?: string })[], reservations?: import('./core/types.js').Reservation[], stages?: { project: string, stage: string, commit: string }[], now: number }} input
  * @returns {void}
  */
 export function rebuild(state, { branches, merges = [], reservations = [], stages = [], now }) {
   state.transaction(() => {
     if (state.get('meta', 'branches') || state.list('attempts').length) return;
-    merges.forEach((merge, i) => {
-      if (!state.get('merges', merge.attempt)) state.put('merges', { ...merge, life: { ...merge.life, at: now - (merges.length - i) } });
+    merges.forEach(({ message, ...merge }, i) => {
+      // the evidence its `Tested:` trailers carry, without the lines (runline-runners 5.2)
+      const evidence = message ? readTrailers(message, merge.life.commit) : [];
+      if (!state.get('merges', merge.attempt)) state.put('merges', { ...merge, life: { ...merge.life, at: now - (merges.length - i), ...(evidence.length && { evidence }) } });
     });
     for (const one of reservations) {
       const id = `${one.project}/${one.resource}/${one.number}`;

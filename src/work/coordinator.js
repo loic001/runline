@@ -515,15 +515,16 @@ async function stageBranchesOf(snapshot, git = realGit) {
 
 /**
  * The merges of a project's integration branch, oldest first, from the subjects the merger wrote,
- * for the rebuild of a lost state. `at` is left to the rebuild: git's dates are another clock.
+ * for the rebuild of a lost state, each with its whole message (its `Tested:` trailers, read by the
+ * rebuild). `at` is left to the rebuild: git's dates are another clock.
  */
 async function integrationMergesOf(snapshot, git = realGit) {
-  const got = await git(snapshot.folder, ['log', '--reverse', '--first-parent', '--format=%H%x09%s', `refs/remotes/origin/${snapshot.work.integration}`]);
+  const got = await git(snapshot.folder, ['log', '--reverse', '--first-parent', '--format=%H%x1f%B%x1e', `refs/remotes/origin/${snapshot.work.integration}`]);
   if (got.code !== 0) throw new Error(`${snapshot.folder}: the merges of ${snapshot.work.integration} cannot be read: ${got.err.trim()}`);
-  return got.out.split('\n').filter(Boolean).flatMap((line) => {
-    const [commit, subject] = line.split('\t');
-    const said = parseMergeSubject(subject ?? '');
-    return said ? [{ project: snapshot.work.project, ...said, life: { state: 'merged', at: null, commit } }] : [];
+  return got.out.split('\x1e').map((one) => one.replace(/^\n/, '')).filter(Boolean).flatMap((one) => {
+    const [commit, message = ''] = one.split('\x1f');
+    const said = parseMergeSubject(message.split('\n')[0]);
+    return said ? [{ project: snapshot.work.project, ...said, life: { state: 'merged', at: null, commit }, message }] : [];
   });
 }
 

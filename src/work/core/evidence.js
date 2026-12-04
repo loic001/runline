@@ -17,8 +17,20 @@ export const researchPath = (change, task) => `openspec/changes/${change}/resear
  * @param {{ command: string, code: number, ms: number, head: string, tree: string | null, output: string }} ran
  * @returns {Evidence}
  */
-export function evidenceOf(ran) {
-  throw new Error(`not built: 5.1 (evidenceOf ${ran?.command})`);
+export function evidenceOf({ command, code, ms, head, tree, output }) {
+  const lines = output.replace(/\n$/, '').split('\n').slice(-TAIL_LINES).join('\n');
+  return { command, code, ms, head, tree, tail: lastBytes(lines, TAIL_BYTES) };
+}
+
+/** The end of a text, `most` bytes of UTF-8 at most, cut between characters. */
+function lastBytes(text, most) {
+  const encoder = new TextEncoder();
+  if (encoder.encode(text).length <= most) return text;
+  const chars = [...text];
+  let bytes = 0;
+  let from = chars.length;
+  while (from > 0 && bytes + encoder.encode(chars[from - 1]).length <= most) bytes += encoder.encode(chars[(from -= 1)]).length;
+  return chars.slice(from).join('');
 }
 
 /**
@@ -27,7 +39,19 @@ export function evidenceOf(ran) {
  * @returns {string[]}
  */
 export function trailersOf(records) {
-  throw new Error(`not built: 5.2 (trailersOf ${records?.length})`);
+  return records.map(({ command, code, ms }) => `${TESTED}${command.replace(/\s+/g, ' ')}, exit ${code}, ${duration(ms)}`);
+}
+
+const TESTED = 'Tested: ';
+const TRAILER = /^Tested: (.+), exit (-?\d+), (?:(\d+)h)?(?:(\d+)m)?(\d+)s$/;
+
+/** A duration in a trailer: `41s`, `3m12s`, `1h02m03s`, to the second. */
+function duration(ms) {
+  const all = Math.round(ms / 1000);
+  const [h, m, s] = [Math.floor(all / 3600), Math.floor((all % 3600) / 60), all % 60];
+  const two = (n) => String(n).padStart(2, '0');
+  if (h) return `${h}h${two(m)}m${two(s)}s`;
+  return m ? `${m}m${two(s)}s` : `${s}s`;
 }
 
 /**
@@ -38,7 +62,12 @@ export function trailersOf(records) {
  * @returns {Evidence[]}
  */
 export function readTrailers(message, commit) {
-  throw new Error(`not built: 5.2 (readTrailers ${commit})`);
+  return message.split('\n').flatMap((line) => {
+    const got = TRAILER.exec(line.trimEnd());
+    if (!got) return [];
+    const [, command, code, h = 0, m = 0, s] = got;
+    return [{ command, code: Number(code), ms: ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000, head: commit, tree: null, tail: '' }];
+  });
 }
 
 /**
