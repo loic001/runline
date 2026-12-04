@@ -261,6 +261,12 @@ The runner (`attempt.js`) runs the owned tests, then each named check, and repor
 
 `Evidence = { command, code, ms, head, tree, tail }`: one record per test and check command the runner or the merger ran, in order; `tree` when the worktree held exactly `head`; `tail` its last 20 lines, redacted, 2 KB at most. The merge commit carries one `Tested: <command>, exit <code>, <duration>` trailer per record, which `rebuild` reads back without the lines. `core/evidence.js` (Q).
 
+### One process: `runline work local`
+
+`runLocal` (`local.js`) is the coordinator and the machine `fleet.yaml` marks `local: true` in one process; it refuses a fleet whose coordinator is another machine, naming it. It is no second implementation: the coordinator is `coordinatorOf`, ticked by the same loop as `runCoordinator` (with the lock, the wake socket and the state beside `fleet.yaml`), and the machine is `createMachine` with `createRunner`, whose transport hands each Report line to `runSync`, the forced command's handler, in this process. The lines are the protocol's, so a machine over ssh may still sync to it. The machine keeps its clones and attempts in `localFolder(root)`, in the system's temporary folder, outside the root, as the merge checks are.
+
+After each tick it compares the attempts, merges and stage runs with the last look and prints what started, failed, merged, went live and waits for an approval. It ends when nothing moves without a person: no live attempt, no merge or stage phase under way, no item ready, running or queued for a merge, seen twice with every merge and stage command ended between. It then prints what waits and where each project's head is live, and `reportLines`. A stop (SIGINT, SIGTERM, or the `signal` a test gives) stops the machine's loop, stops each running attempt as requeued (`drain`), sends one last report without waiting for an answer, ticks once so the state holds the requeue, and gives the merges under way up, as `runCoordinator` does. A project whose remote has no integration branch gets one, from the remote's default branch, before the first tick.
+
 ### Modules of runline-runners
 
 | File | Owns | Part |

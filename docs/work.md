@@ -1,15 +1,62 @@
-# The two work files
+# Running work
 
-`runline work` will run the tasks of a project on your machines. Everything a person writes for it is in two files, in YAML, in a folder `.runline/`. Nothing else is configuration.
+`runline work` runs the open tasks of a project's OpenSpec plans with one coding agent per task, merges each finished task into an integration branch, and takes the merged commit through the stages of the project's release. This page goes the way a newcomer does: a first run on one machine, in two commands; then the two files that say what runs and where; then a fleet of machines.
+
+The examples are an invented project, `atlas`, with its people Maya and Sam, and an invented fleet. Every file below is read by the tests and every command below is run by them as written (`test/work/docs.test.js`).
+
+## First run, in two commands
+
+In the checkout of a project whose plans are in `openspec/changes`, with a remote it may push to:
+
+```sh
+runline work init
+runline work local
+```
+
+`runline work init` writes `.runline/work.yaml` from what the folder holds, when the project has none, and `.runline/fleet.yaml` with this machine alone: the coordinator, 2 agents at once, on the account `main`. It never writes over a file. `runline work local` then runs the coordinator and this machine in one process, with no ssh: the same loop, runner, merger and stage runner as a fleet, the machine's line handed to the coordinator in the process instead of over ssh. When the integration branch is not on the remote yet, it makes it from the remote's default branch, and says so.
+
+It says what it does as it goes, and once nothing moves without a person, it says what waits and where each commit is live, then prints the report (below, "The report"):
+
+```text
+runline work local: the coordinator and laptop in this process, 2 agents at once; attempts run in /tmp/runline-local-40897a712d07a1e3
+started   atlas/billing/1.1 work on laptop
+started   atlas/billing/1.1 review on laptop
+merged    atlas/billing/1.1 as e5c8e85c2546
+deploying e5c8e85c2546 to development
+live      e5c8e85c2546 in development
+started   atlas/billing/1.2 work on laptop
+merged    atlas/billing/1.2 as 4522df0d9ab2
+live      4522df0d9ab2 in staging
+waits     production waits for maya to approve 4522df0d9ab2
+
+Nothing more moves without a person:
+atlas: every task for agents is merged, 4522df0d9ab2 on integ/main
+  development        4522df0d9ab2 live, the head of integ/main
+  staging            4522df0d9ab2 live, the head of integ/main
+  production         nothing live yet
+                     4522df0d9ab2 waits for maya to approve it, through their key:
+                       runline work ctl approve --project atlas --stage production --commit 4522df0d9ab2f46258c438aab7f82caec0c9de42
+```
+
+What waits for a person: a task that names one (below, "Writing tasks.md"), until a person ticks it, and a stage that asks one to approve. A person approves through their own key on the coordinator, whose forced command names them (below, "Who asks"). On one machine you are the coordinator's user, so you run what that key would run, then start again:
+
+```sh
+SSH_ORIGINAL_COMMAND="runline work ctl approve --project atlas --stage production --commit <commit>" runline work ctl --as maya
+runline work local
+```
+
+With no coordinator running, the approval waits in the state and the next start applies it. Ctrl-C stops `runline work local`: its agents are stopped and the coordinator is told, so `runline work local` again starts them over from their last push, and runs nothing twice that ended. The machine keeps its clones and worktrees in a folder of the system's temporary folder named after the project's folder, outside it.
+
+## The two files
+
+Everything a person writes for `runline work` is in two files, in YAML, in a folder `.runline/`. Nothing else is configuration.
 
 | File | Where | Says |
 | --- | --- | --- |
 | `.runline/work.yaml` | in the repository of the project | what to build, and under which rules |
 | `.runline/fleet.yaml` | in the folder runline runs in | where work may run |
 
-A project never names a machine and a fleet never names a project, so one fleet serves many projects. No secret is ever a value in them: they hold names of accounts, of environment variables and of files.
-
-`runline work check` and `runline work init` read and write them and start nothing. `runline work coordinator`, `machine`, `sync` and `ctl` run the work (below, "Running the work"). The examples below are an invented project, `atlas`, and an invented fleet; every one of them is read by the tests (`test/work/docs.test.js`).
+A project never names a machine and a fleet never names a project, so one fleet serves many projects. No secret is ever a value in them: they hold names of accounts, of environment variables and of files. `runline work check` and `runline work init` read and write them and start nothing.
 
 ## The project: `.runline/work.yaml`
 
@@ -152,6 +199,88 @@ After the deployment, the check runs; with a `soak`, it runs again until that ti
 
 Every stage moves the branch `env/<name>` forward to the commit deployed there, and back only by its recorded way back. The deployment and check commands run on the release machine, which `.runline/fleet.yaml` names (by default the coordinator), outside every attempt, with an environment no attempt reads. A project never names a machine.
 
+## Agents, tags and named checks
+
+One agent runs every task unless the project names more. `agents.use` names the agents a group or a task may take, each on a runner, with a model and an effort when the runner takes them; `agents.default` is the agent of a task that names none, and `agents.review` the agent of every review. `tests.named` names the checks a group or a task adds to its tests. With them, a project can give the careful work to one runner, the quick work to another, and generated code to a script:
+
+```yaml
+# .runline/work.yaml
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, search]
+people: [maya, sam]
+
+tests:
+  full: npm test
+  folders:
+    packages/db: npm test -w db
+  named:                          # checks a group or a task adds with [check: <name>]
+    e2e: npm run e2e
+    types: npm run typecheck
+
+owners:
+  billing:
+    "1": [packages/db]
+    "2": [apps/web/src/billing]
+
+agents:
+  rules: .runline/rules.md
+  timeLimit: 2h
+  attempts: 3
+  fixes: 2                        # fix rounds before a failure counts
+  use:                            # the agents a group or a task may name
+    careful: { runner: claude, model: opus, effort: high }
+    quick: { runner: codex, model: gpt-5-codex, effort: low }
+    codegen: { runner: script, command: npm run db:generate }
+  default: careful                # the agent of a task that names none
+  review: careful                 # the agent of every review
+```
+
+| Key | Takes | Without it |
+| --- | --- | --- |
+| `tests.named` | by name, a command on one line. A name takes lower case letters, digits and dashes, 24 at most | no named check: `[check: <name>]` makes its task wait for a person |
+| `agents.fixes` | how many fix rounds an attempt gets before one failure counts, 0 to 5 | `2` |
+| `agents.use` | by name, an agent: `runner`, and `model`, `effort` or `command` as the runner takes them | one agent, `agents.command` or the default command |
+| `agents.use.<name>.runner` | `claude`, `codex`, `opencode` or `script` | refused |
+| `agents.use.<name>.model` | a word, no space | the runner's own default model |
+| `agents.use.<name>.effort` | `low`, `medium`, `high`, `xhigh` or `max`, for a runner that takes an effort | the runner's own default |
+| `agents.use.<name>.command` | a command on one line, split on spaces, no shell; `{file}`, `{text}`, `{model}` and `{effort}` are filled | the runner's command line. Required for `script` |
+| `agents.default` | a name of `agents.use` | the first agent of `agents.use` |
+| `agents.review` | a name of `agents.use`, not a `script` agent | an agent of another runner when the project declares two runners or more, else `agents.default` |
+
+`runline work check` refuses `agents.command` and `agents.use` written together, an unknown runner, a `model` or an `effort` for `script`, an `effort` for a runner that takes none, `{model}` in the command of an agent without a model, and a `default` or `review` that `agents.use` does not name, each with its file, line and key. It prints the agents, the named checks and the fix rounds, and the agent of each task it would start. A file without these keys reads as before: one agent, and 2 fix rounds.
+
+**Tags in `tasks.md`.** The choice of agent lives in `tasks.md`, the agents in `work.yaml`. A tag goes at the end of a `##` heading or of a task line, in square brackets; OpenSpec reads it as words of the title, and runline takes it off the title it shows and passes on:
+
+```markdown
+## 1. Client [agent: codegen]
+
+- [ ] 1.1 Generate the client from the schema
+
+## 2. Invoices page [agent: quick]
+
+- [ ] 2.1 Show the invoices, and verify the list is paged [check: e2e]
+  - Note: the table of the design.
+- [ ] 2.2 Find which totals the old page rounds, and write them down [research]
+  - Note: 2.3 reads it.
+- [ ] 2.3 Round the totals as the old page did [agent: careful] [check: types]
+```
+
+| Tag | On a heading | On a task line |
+| --- | --- | --- |
+| `[agent: <name>]` | every task of the group | this task, over its heading |
+| `[check: <name>, ...]` | added to every task of the group | added to this task |
+| `[research]` | every task of the group | this task |
+
+An agent or a check that `work.yaml` does not name, or `[research]` on a `script` agent, makes that task wait for a person, with the reason and the line; the other tasks run. `## 3. Wording (a person) [agent: quick]` still waits for a person.
+
+**Named checks.** A task's named checks run after its owned tests, with the agent's environment, in order. The first red one ends the proof: the attempt fails `named-check-red` with the check's name and command, and keeps its head.
+
+**Fix rounds.** Red owned tests, a red named check, review findings, a merge conflict that is not only ticks, and a red suite or merge review after the merge each get a `fix` attempt from the attempt's own pushed head, told what was found: the command and its last 60 lines, the findings, or the integration head to merge in with the files in conflict. A fix that ends done is reviewed again, and a clean review sends the item to the merge. A fix told a conflict must leave the integration head in its history. After `agents.fixes` rounds, one failure counts and the next `work` attempt starts from the integration head. A requeue counts no round and no failure. `runline work report` counts the rounds by cause.
+
+**Script and research tasks** (they come with group 4 of `openspec/changes/runline-runners/tasks.md`). A `script` agent runs its `command` and need not commit nor tick: the runner commits what changed, with the task's title as subject, and ticks the task in that commit. It has no review attempt. A `[research]` task must leave its document and its tick and nothing else: the instructions name the document's path.
+
 ## The fleet: `.runline/fleet.yaml`
 
 ```yaml
@@ -206,6 +335,28 @@ For each machine:
 The page reads the machines from this file, as it read them from `runline.hosts.json`. A refused or empty `fleet.yaml` does not stop the page: it shows the machine it runs on alone, and the terminal prints every problem. No work is placed and `runline work` stops until the file is read, and the older file beside it is never read in its place.
 
 The file holds the addresses of your machines. `runline work init` says so in its first line, and `runline work check` warns when git tracks the file in a repository that has a remote.
+
+A machine may hold one account of each runner, so it takes the tasks of each. `accounts.<label>.runner` takes `claude`, `codex` or `opencode`, `claude` by default; `machines.<name>.account` takes one label or a list of labels, one per runner at most. A `script` task needs no account:
+
+```yaml
+# .runline/fleet.yaml
+version: 1
+coordinator: alpha
+accounts:
+  main: subscription                          # runner claude, as before
+  team: { kind: subscription, runner: codex }
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/runline
+    account: [main, team]                     # one account per runner
+    slots: 16
+  beta:
+    ssh: dev@10.0.0.12
+    root: /srv/runline
+    account: main                             # takes Claude and script tasks only
+    slots: 8
+```
 
 ## Units are written
 
@@ -396,9 +547,20 @@ Writes both files in the folder (or in `--root <folder>`), every section with a 
 
 - the changes of `openspec/changes` that have a `tasks.md`, in the order of their names, the archive left out;
 - `npm test` when `package.json` has a test script, and the suite of each workspace that has one;
-- the machines of an older `runline.hosts.json`, converted, or else the machine it runs on. None has slots: they are shown, and given no work until you write `coordinator`, `accounts` and `slots`.
+- the machines of an older `runline.hosts.json`, converted, none with slots: they are shown, and given no work until you write `coordinator`, `accounts` and `slots`;
+- without such a file, the machine it runs on, ready to work: `local: true`, the coordinator, `account: main` with an account `main: subscription`, and `slots: 2`, so that `runline work local` runs right after.
 
 It never writes over a file. One that is there is left as it is, and init says so; run twice, it writes nothing. It writes through no link, and in no folder that is not there. Every word it writes is one the reader reads back as itself: a project named `yes`, a change named `0015` or a workspace named `@scope/pkg` is written in quotes. A workspace is written once however often it is listed, and what the reader would refuse (a folder named `constructor`, a path of more than 128 characters, a machine of that name) is left out and said. It reads regular files only, and asks whether a `tasks.md` is there without reading it. It says what is left to write: `integration` is set to `integ/main`, and a folder without a test script gets an empty `tests.full`, which `check` refuses until it is written. An old machines file that cannot be read is not converted, and `fleet.yaml` is then not written.
+
+## `runline work plan`
+
+It comes with group 6 of `openspec/changes/runline-runners/tasks.md`. An agent writes one OpenSpec change for a goal, and nothing runs:
+
+```text
+runline work plan "<goal>" [--change <name>] [--agent <name>] [--root <folder>]
+```
+
+The agent works in a temporary checkout of the integration branch, through the attempt runner, with the time limit and `guard.removeEnv`, on this machine; it takes no slot of the fleet. Only the change's folder is copied back, and only when the agent wrote nothing else. The change is then checked (`openspec validate` when it is on the path, the reader of `tasks.md`, the tags against `work.yaml`, the neighbouring lines), and the command prints its problems, the `run` and `owners` lines to add to `work.yaml`, and what would start. It never edits `work.yaml` and never commits: listing the change in `run` is the approval. It ends with 0 when the change passed every check, 1 otherwise, the change kept.
 
 ## In the editor
 
@@ -414,9 +576,9 @@ The readers and the schemas are tested against the same fixtures, and against ea
 
 It is still read, exactly as before, when there is no `.runline/fleet.yaml`, and with `--hosts <file>`. The terminal then says that it is the old format, naming the file. No work is placed from it. `runline work init` converts it; `every` is not carried over: a fleet reads every machine every 15 seconds.
 
-## Running the work
+## A fleet
 
-One machine of the fleet is the coordinator. It holds the queue, the leases and the state (`.runline/state.db`, beside `fleet.yaml`, in mode 600), and it merges and deploys. It runs in the folder of `fleet.yaml`, with each project's clone named once:
+On one machine, `runline work local` is the coordinator and the machine at once. On several, one machine of the fleet is the coordinator. It holds the queue, the leases and the state (`.runline/state.db`, beside `fleet.yaml`, in mode 600), and it merges and deploys. It runs in the folder of `fleet.yaml`, with each project's clone named once:
 
 ```text
 runline work coordinator --project /srv/atlas
@@ -520,6 +682,8 @@ An item is ready when the coordinator first sees its task open, and merged when 
 | suite and review of the merge | being merged: the full suite and the merge review |
 
 A numbered resource never holds an item: every ready item gets its number in the tick it is ready. From merged to each stage, the time goes to the deploy and check of a run that holds the item, a person's approval, a stopped stage, or the wait for the stage to take a newer commit.
+
+**Evidence** (it comes with group 5 of `openspec/changes/runline-runners/tasks.md`). Every test and check command the runner or the merger ran is kept as `{ command, code, ms, head, tail }`, the tail its last 20 lines, redacted. The merge commit carries one trailer per command of the item's last attempt and of the merge, as `Tested: npm test -w db, exit 0, 41s`, so the proof outlives the state file; the report lists each merged task with its commands, codes and times.
 
 ## What runline cannot protect
 

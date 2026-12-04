@@ -94,11 +94,24 @@ On the page, a row of buttons at the top: `All projects`, then each, with what i
 
 At the top, the project in view (or all): tasks done of all, `finishes ~18:40` with its P90, agents at work, stuck (no sign for 5 minutes or more) and what waits for you. Below, one row per plan: done, at work, stuck, `~18:40 (P90 21:10)`, the stuck first, then the latest finish; the plan opened says on how many tasks it rests and how sure it is. Measured, never guessed: a finished task lasts from the first sign of the agent asked `Task 2.3 of <change>` to the commit that ticked its box. Tasks that wait for a person (named in their title, or blocked in their lane file) are listed apart and never in the estimate. A thousand draws of the measured durations on the agents at work now give P50 and P90. Under 3 durations: `not enough finished tasks yet`. The whole method: `docs/estimates.md`.
 
-## The two work files
+## Run work on your machines
 
-`runline work` will run the tasks of a project on your machines. It is being built: today it reads its two files, and starts nothing. Both are YAML, in a folder `.runline/`, read strictly, and hold no secret. All of it: `docs/work.md`.
+`runline work` runs the open tasks of a project's OpenSpec plans with one coding agent per task, merges each finished task into an integration branch, and takes the merged commit through the project's stages. All of it: `docs/work.md`.
 
-`.runline/work.yaml`, in the repository of a project, says what to build and under which rules. Five lines are enough; the people, the owners of folders, the rules given to agents and what is enforced have defaults.
+The first run is on this machine, in the checkout of a project, in two commands:
+
+```sh
+runline work init
+runline work local
+```
+
+`runline work init` writes the two files below from what the folder holds, never over a file: when there is no older `runline.hosts.json`, the fleet is this machine alone, the coordinator, 2 agents at once. `runline work local` runs the coordinator and this machine in one process, with no ssh. It says what started, what merged, where each commit is live and what waits for a person and why, and ends with the report once nothing moves without a person. Ctrl-C stops its agents; `runline work local` again starts them over from their last push.
+
+### The two files
+
+Both are YAML, in a folder `.runline/`, read strictly, and hold no secret.
+
+`.runline/work.yaml`, in the repository of a project, says what to build and under which rules. Five lines are enough; the people, the owners of folders, the agents, the rules given to them and what is enforced have defaults.
 
 ```yaml
 # .runline/work.yaml
@@ -109,7 +122,9 @@ run: [billing, search]         # OpenSpec changes, in this order
 tests: { full: npm test }
 ```
 
-`.runline/fleet.yaml`, in the folder runline runs in, says where work may run. It names no project, so one fleet serves many. It replaces `runline.hosts.json`, which is still read when there is no `fleet.yaml`, as the old format: the terminal says so, and no work is placed from it. A `fleet.yaml` that is refused does not stop the page: it shows this machine alone, the terminal prints every problem, and the old file is never read in its place. The file holds the addresses of your machines: think before you commit it.
+### A fleet
+
+`.runline/fleet.yaml`, in the folder runline runs in, says where work may run. It names no project, so one fleet serves many. One machine is the coordinator: it holds the queue, merges and deploys (`runline work coordinator`); every other machine with slots runs `runline work machine` and reaches it over ssh, through a key whose forced command is `runline work sync`. It replaces `runline.hosts.json`, which is still read when there is no `fleet.yaml`, as the old format: the terminal says so, and no work is placed from it. A `fleet.yaml` that is refused does not stop the page: it shows this machine alone, the terminal prints every problem, and the old file is never read in its place. The file holds the addresses of your machines: think before you commit it.
 
 ```yaml
 # .runline/fleet.yaml
@@ -135,9 +150,10 @@ machines:
     root: /srv/atlas
 ```
 
-```
-runline work init    write both files, every section commented, from what the folder holds; never over a file
-runline work check   read both, print every problem with its file, line and key, or what was read
+`runline work check` reads both files, prints every problem with its file, line and key, or what was read and what would start now, and starts nothing:
+
+```sh
+runline work check
 ```
 
 An unknown key is refused with the nearest known one (`did you mean blockHosts?`), a number without its unit with the units it takes (`2h`, `16GB`, `20%`, `400 USD`), a value with the shape of a known key without printing it (best effort: `docs/work.md` says what it does not catch). `schemas/work.schema.json` and `schemas/fleet.schema.json` let an editor complete and underline while you type.
