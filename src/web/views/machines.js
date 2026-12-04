@@ -72,7 +72,7 @@ export function machineView({ machine: m, notes, now, act, filter }) {
       m.look === 'unreachable' ? ` since ${when(m.downSince, now)}.${metrics ? ' Its last state is shown, greyed.' : ''}` : ` ${m.why}`),
     m.error ? h('p', { class: 'note bad' }, m.error) : null,
     h('dl', { class: 'facts' },
-      fact('Where', m.local ? 'This machine, read here' : `Read over ssh as ${m.ssh}`),
+      fact('Where', m.local ? 'This machine, read here' : m.via === 'sync' ? `Not reached over ssh as ${m.ssh}: its load is the one its last sync told the coordinator, its agents are not shown` : `Read over ssh as ${m.ssh}`),
       fact('Host', metrics && [metrics.hostname, metrics.os].filter(Boolean).join(', ')),
       fact('Last read', m.lastReadAt === null ? 'never' : `${when(m.lastReadAt, now)}, ${span(now - m.lastReadAt)} ago`),
       m.look === 'unreachable' ? fact('Tries', `${m.failures} failed, next at ${when(m.nextAt, now)}`) : null,

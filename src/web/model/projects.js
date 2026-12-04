@@ -27,6 +27,8 @@ export function projectChoices(told, state) {
   const count = (scope) => ({
     working: scope.agents.filter((a) => a.state === 'running').length,
     open: scope.tasks.filter((t) => !t.done).length,
+    // A source not read holds tasks the count misses: it is said, never a quiet 0.
+    unread: scope.sources.filter((s) => s.error).length,
   });
   const all = state ? count(state) : null;
   return [

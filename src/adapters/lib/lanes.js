@@ -15,6 +15,23 @@ const ITEM = new RegExp(String.raw`^\s*[-*+]\s+(?:Task\s+)?(?:([A-Za-z][\w-]*)\s
 const SAYS_BLOCKED = new RegExp(String.raw`^\s*(?:[-*+]\s+)?(?:Task\s+)?(?:([A-Za-z][\w-]*)\s+)?${ID}\b[\s:,—-]*(?:is\s+)?blocked\b[\s:,.—-]*(.*)$`, 'i');
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const WORD = /^[\w-]+$/;
+
+/**
+ * How often each known name stands alone in the text, the names never said left out.
+ * A name of letters, digits, `_` and `-` alone is a whole word: one pass over the words
+ * counts them all, where a search per name would read the text once per change.
+ */
+function namesIn(text, known) {
+  const counts = new Map();
+  for (const [word] of text.matchAll(/[\w-]+/g)) if (known.has(word) && WORD.test(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
+  for (const name of known) {
+    if (WORD.test(name)) continue;
+    const n = text.match(new RegExp(`(^|[^\\w-])${escape(name)}(?![\\w-])`, 'g'))?.length ?? 0;
+    if (n) counts.set(name, n);
+  }
+  return counts;
+}
 
 /**
  * `{ starts: [{ change, id, at }], blocked: [{ change, id, text }] }`. `changes`: the names
@@ -23,7 +40,7 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function parseLane(text, changes) {
   const known = new Set(changes);
   // The change of the lane: the one it names most, when no other is named as often.
-  const counts = [...known].map((name) => [name, text.match(new RegExp(`(^|[^\\w-])${escape(name)}(?![\\w-])`, 'g'))?.length ?? 0]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
+  const counts = [...namesIn(text, known)].sort((a, b) => b[1] - a[1]);
   const own = counts.length && (counts.length === 1 || counts[0][1] > counts[1][1]) ? counts[0][0] : null;
   const which = (word) => (word && known.has(word) ? word : own);
   const starts = [];

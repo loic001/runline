@@ -21,16 +21,24 @@ import { SCHEMA, readSnapshot } from './core/schema.js';
  *   `{ input, output }` of one entry, opened on demand
  */
 
-/** Never throws. `previous` is the last good snapshot of this adapter. */
-export async function readSource(adapter, ctx, { previous = null, timeoutMs = 20_000 } = {}) {
+export const TIMEOUT_MS = 20_000;
+/** A first read finds every file cold, and the caches of the adapter empty: it has this many times longer. */
+export const FIRST = 6;
+
+/**
+ * Never throws. `previous` is the last good snapshot of this adapter. `timeoutMs`, by default
+ * `ctx.timeoutMs` or 20 s, bounds a read again; a read with no good snapshot before has FIRST times as long.
+ */
+export async function readSource(adapter, ctx, { previous = null, timeoutMs = ctx.timeoutMs ?? TIMEOUT_MS } = {}) {
   const { id, label } = adapter;
   const abort = new AbortController();
+  const limit = previous ? timeoutMs : timeoutMs * FIRST;
   let timer;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`no answer after ${timeoutMs} ms`));
+      reject(new Error(`no answer after ${limit < 1000 ? `${limit} ms` : `${Math.round(limit / 1000)} s`}`));
       abort.abort();
-    }, timeoutMs);
+    }, limit);
   });
   const work = async () => {
     const own = { ...ctx, signal: abort.signal };

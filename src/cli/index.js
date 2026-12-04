@@ -30,7 +30,7 @@ export async function main(args, { print, complain, onStop, update = null }) {
   if (options.help) return said(print(HELP));
   if (options.version) return said(print(`${JSON.parse(readFileSync(join(SRC, '../package.json'), 'utf8')).version}\n`));
 
-  const ctx = { root: resolve(options.root ?? process.cwd()), home: homedir(), now: Date.now };
+  const ctx = { root: resolve(options.root ?? process.cwd()), home: homedir(), now: Date.now, ...(options.timeoutMs && { timeoutMs: options.timeoutMs }) };
   let found = null;
   if (!options.demo) {
     try {
@@ -64,7 +64,7 @@ export async function main(args, { print, complain, onStop, update = null }) {
   try {
     // The demo answers nothing: its needs are invented, and the folder may be any.
     const readOnly = options.readOnly || options.demo;
-    const server = await start({ adapters: sources, root: ctx.root, title: options.demo ? 'Demo' : undefined, port: options.port, open: options.open, readOnly, fleet, projects, print, update: () => update?.notice() ?? null });
+    const server = await start({ adapters: sources, root: ctx.root, title: options.demo ? 'Demo' : undefined, port: options.port, open: options.open, readOnly, fleet, projects, print, update: () => update?.notice() ?? null, timeoutMs: ctx.timeoutMs });
     update?.begin();
     onStop(() => server.close());
     return null;

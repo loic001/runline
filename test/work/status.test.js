@@ -21,7 +21,7 @@ test('the status names each machine with its slots, items, leases and pace, each
   assert.deepEqual([status.kind, status.at, status.coordinator], ['work-status', T, ROWS.coordinator]);
   const [alpha, beta, laptop] = status.machines;
   assert.deepEqual(alpha, {
-    name: 'alpha', account: 'main', slots: 2, running: 1, free: 0, answering: true, lastSyncAt: T - 5_000, away: null, drained: null,
+    name: 'alpha', account: 'main', slots: 2, running: 1, free: 0, answering: true, lastSyncAt: T - 5_000, metrics: ROWS.machines.find((m) => m.name === 'alpha').metrics, away: null, drained: null,
     pace: { kind: 'half', percent: 85, window: 'week' },
     items: ['atlas/billing/1.1'],
     leases: [{ attempt: 'atlas/billing/1.1/a2', item: 'atlas/billing/1.1', expiresAt: T - 5_000 + LEASE_MS }],
@@ -60,10 +60,10 @@ test('5.3: an item gives its last evidence: of its newest attempt that has one, 
   assert.deepEqual(evidenceOf([]), [], 'nothing ran yet');
 });
 
-/** The key paths of a value: arrays as `[]`; null and the tagged unions `pace` and `wait` are leaves. */
+/** The key paths of a value: arrays as `[]`; null, the tagged unions `pace` and `wait`, and `metrics` (the shape of --json --metrics) are leaves. */
 function paths(value, at = '') {
   if (Array.isArray(value)) return value.flatMap((one) => paths(one, `${at}[]`));
-  if (value === null || typeof value !== 'object' || /\.(pace|wait)$/.test(at)) return [at];
+  if (value === null || typeof value !== 'object' || /\.(pace|wait|metrics)$/.test(at)) return [at];
   return Object.entries(value).flatMap(([key, one]) => paths(one, at ? `${at}.${key}` : key));
 }
 

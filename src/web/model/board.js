@@ -85,7 +85,8 @@ export function sourceNotes({ sources }, pending, now) {
     const late = age > LATE && `last read ${span(age)} ago`;
     if (s.status === 'error') return { id: s.id, label: s.label, tone: 'bad', text: `cannot be read: ${s.error}` };
     if (s.status === 'absent') return { id: s.id, label: s.label, tone: 'off', text: 'nothing in this folder' };
-    return { id: s.id, label: s.label, tone: lines || late ? 'part' : 'ok', text: [lines, late].filter(Boolean).join(', ') || 'read' };
+    // Read, but not all of it: a folder of the project could not be.
+    return { id: s.id, label: s.label, tone: lines || late || s.error ? 'part' : 'ok', text: [s.error, lines, late].filter(Boolean).join(', ') || 'read' };
   });
   return [...read, ...pending.map((id) => ({ id, label: id, tone: 'off', text: 'reading' }))];
 }

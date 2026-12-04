@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readSource } from '../src/adapter.js';
+import { TIMEOUT_MS, readSource } from '../src/adapter.js';
 
 const ctx = { root: '/nowhere', home: '/nowhere', now: () => 5000 };
 const snapshot = { schema: 1, source: { id: 'acme', label: 'Acme', status: 'ok', readAt: 5000 }, agents: [{ id: 'acme:a', label: 'a' }] };
@@ -41,7 +41,21 @@ test('a snapshot that cannot be trusted is an error', async () => {
 
 test('an adapter that hangs is told to stop and shown in error', async () => {
   let signal;
-  const got = await readSource(adapter({ read: (c) => { signal = c.signal; return new Promise(() => {}); } }), ctx, { timeoutMs: 20 });
-  assert.match(got.source.error, /20 ms/);
+  const got = await readSource(adapter({ read: (c) => { signal = c.signal; return new Promise(() => {}); } }), ctx, { previous: snapshot, timeoutMs: 20 });
+  assert.match(got.source.error, /no answer after 20 ms/);
   assert.equal(signal.aborted, true);
+});
+
+test('a first read has six times as long: its files are cold and its caches empty', async () => {
+  const hang = adapter({ read: () => new Promise(() => {}) });
+  const slow = adapter({ read: () => new Promise((done) => setTimeout(() => done(snapshot), 60)) });
+  assert.match((await readSource(hang, ctx, { timeoutMs: 20 })).source.error, /no answer after 120 ms/);
+  assert.equal((await readSource(slow, ctx, { timeoutMs: 20 })).source.status, 'ok');
+  assert.equal((await readSource(slow, ctx, { previous: snapshot, timeoutMs: 20 })).source.status, 'error');
+});
+
+test('the time a source has is the one the context gives, and 20 s when it gives none', async () => {
+  const hang = adapter({ read: () => new Promise(() => {}) });
+  assert.match((await readSource(hang, { ...ctx, timeoutMs: 30 }, { previous: snapshot })).source.error, /no answer after 30 ms/);
+  assert.equal(TIMEOUT_MS, 20_000);
 });

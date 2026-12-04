@@ -136,7 +136,8 @@ test('the work of a fleet, read in a folder of a project, reaches the page: the 
 test('a folder that cannot be read is counted, the others are read', async () => {
   const [acme] = projectAdapters([{ id: 'crm', label: 'crm', folders: ['/w/one', '/w/broken'] }], fake);
   const snapshot = await acme.read(ctx);
-  assert.deepEqual([snapshot.source.status, snapshot.source.skipped, snapshot.agents.length], ['ok', 2, 2]); // its own line, and the folder
+  // Read, but not whole: the folder is said, so that no count passes for whole.
+  assert.deepEqual([snapshot.source.status, snapshot.source.skipped, snapshot.agents.length, snapshot.source.error], ['ok', 1, 2, '1 of 2 folders not read: nope']);
   const [alone] = projectAdapters([{ id: 'crm', label: 'crm', folders: ['/w/broken'] }], fake);
   const bad = await alone.read(ctx);
   assert.deepEqual([bad.source.status, bad.source.error], ['error', 'nope']);

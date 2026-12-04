@@ -129,9 +129,10 @@ export const confidence = (n) => (n < 10 ? 'low' : n < 30 ? 'medium' : 'high');
 /**
  * One estimate. `tasks`: those of the plan, the project or all. `pools`: durations of
  * the change, of the project, of all, in that order of preference. `lanes`: tasks at work now.
- * `idle`: agents at work on no task, left out of the lanes.
+ * `idle`: agents at work on no task, left out of the lanes. `unread`: sources of these tasks
+ * that could not be read: their tasks are missing, so nothing is said to be done.
  */
-export function estimate({ tasks, pools, lanes, idle = 0, now, people = [], ticks = tasks.map((t) => t.tickedAt), runs, seed }) {
+export function estimate({ tasks, pools, lanes, idle = 0, unread = 0, now, people = [], ticks = tasks.map((t) => t.tickedAt), runs, seed }) {
   const gaps = tasks.filter(isGap);
   const real = tasks.filter((t) => !isGap(t));
   const done = real.filter((t) => t.done).length;
@@ -146,12 +147,13 @@ export function estimate({ tasks, pools, lanes, idle = 0, now, people = [], tick
   const limits = [];
   if (waiting.length) limits.push(`${waiting.length} ${waiting.length === 1 ? 'task waits' : 'tasks wait'} for a person, not counted`);
   if (gaps.length) limits.push('a part of the tasks cannot be read');
+  if (unread) limits.push(`${unread} ${unread === 1 ? 'source' : 'sources'} not read: ${unread === 1 ? 'its' : 'their'} tasks are missing`);
   const waited = real.filter((t) => t.done && waitsFor(t, people)).length;
   if (waited) limits.push(`${waited} finished ${waited === 1 ? 'task' : 'tasks'} waited for a person: ${waited === 1 ? 'its duration is' : 'their durations are'} left out`);
   if (idle) limits.push(`${idle} ${idle === 1 ? 'agent' : 'agents'} at work on no task, not counted`);
 
   if (!remaining) {
-    const says = waiting.length ? 'nothing left for agents' : !gaps.length ? 'all done' : real.length ? 'done as far as can be read' : 'its tasks cannot be read';
+    const says = waiting.length ? 'nothing left for agents' : !gaps.length && !unread ? 'all done' : real.length ? 'done as far as can be read' : 'its tasks cannot be read';
     return { ...base, eta: null, says, limits };
   }
   const chosen = pools.find((p) => p.durations.length >= ETA.own) ?? pools.findLast((p) => p.durations.length >= ETA.least);
@@ -184,7 +186,10 @@ export function forecast(state, { now = state.now, people = [], runs, seed } = {
   const idleOf = (agents) => agents.filter((a) => !a.taskId).length;
   const projectOf = (x) => x.project ?? null;
   const tasksOf = Map.groupBy(state.tasks, (t) => t.planId);
-  const names = [...new Set([...state.plans, ...state.agents].map(projectOf).filter((p) => p !== null))];
+  // A source with an error was not read, or not all of it: what it holds may be missing.
+  const unread = state.sources.filter((s) => s.error);
+  const unreadOf = (project) => unread.filter((s) => projectOf(s) === project).length;
+  const names = [...new Set([...state.plans, ...state.agents, ...unread].map(projectOf).filter((p) => p !== null))];
   const all = { name: names.length ? 'all projects' : 'all plans', durations: durations.map((d) => d.ms) };
   const ofProject = (project) => (project === null ? all : { name: 'its project', durations: durations.filter((d) => d.project === project).map((d) => d.ms) });
   const options = { now, people, runs, seed };
@@ -197,7 +202,7 @@ export function forecast(state, { now = state.now, people = [], runs, seed } = {
   const projects = new Map(names.map((project) => {
     const tasks = state.tasks.filter((t) => projectOf(t) === project);
     const idle = idleOf(running.filter((a) => projectOf(a) === project));
-    return [project, estimate({ tasks, pools: [ofProject(project), all], lanes: at(tasks).lanes, idle, ...options })];
+    return [project, estimate({ tasks, pools: [ofProject(project), all], lanes: at(tasks).lanes, idle, unread: unreadOf(project), ...options })];
   }));
-  return { plans, projects, all: estimate({ tasks: state.tasks, pools: [all], lanes: at(state.tasks).lanes, idle: idleOf(running), ...options }) };
+  return { plans, projects, all: estimate({ tasks: state.tasks, pools: [all], lanes: at(state.tasks).lanes, idle: idleOf(running), unread: unread.length, ...options }) };
 }

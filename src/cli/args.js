@@ -14,6 +14,7 @@ export const HELP = `runline: see where your coding agents are.
     --json --metrics   print what a hub reads of this machine: its load and its sources
     --projects <file>  the projects to read (by default runline.projects.json here)
     --plans <method>   pstack (by default), superpowers or all: whose plan files to read
+    --read-timeout <s> how long a source may take to answer, 20 by default; its first read has 6 times as long
     --help, --version
 
   runline work         run the tasks of a project on your machines: runline work --help
@@ -40,15 +41,22 @@ export function readArgs(args) {
       metrics: { type: 'boolean', default: false },
       projects: { type: 'string' },
       plans: { type: 'string' },
+      'read-timeout': { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', default: false },
     },
   });
-  const { 'no-open': closed, 'read-only': readOnly, port, hosts = null, root = null, projects = null, plans = 'pstack', ...flags } = values;
+  const { 'no-open': closed, 'read-only': readOnly, 'read-timeout': timeout, port, hosts = null, root = null, projects = null, plans = 'pstack', ...flags } = values;
   if (flags.metrics && !flags.json) throw new Error('--metrics goes with --json');
   for (const [name, value] of [['--hosts', hosts], ['--root', root], ['--projects', projects]]) if (value === '') throw new Error(`${name} needs a path`);
   if (!PLANS.includes(plans)) throw new Error(`--plans takes ${PLANS.join(', ')}, not ${plans || 'nothing'}`);
-  return { ...flags, plans, open: !closed, port: port === undefined ? null : readPort(port), readOnly, hosts, root, projects };
+  return { ...flags, plans, open: !closed, port: port === undefined ? null : readPort(port), readOnly, hosts, root, projects, timeoutMs: timeout === undefined ? null : readSeconds(timeout) };
+}
+
+function readSeconds(text) {
+  const seconds = /^\d{1,4}$/.test(text) ? Number(text) : 0;
+  if (seconds < 1 || seconds > 3600) throw new Error(`--read-timeout takes seconds, 1 to 3600, not ${text || 'nothing'}`);
+  return seconds * 1000;
 }
 
 function readPort(text) {

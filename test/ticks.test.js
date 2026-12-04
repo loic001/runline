@@ -105,6 +105,28 @@ test('the openspec adapter gives each task its tick, its lane start and its bloc
   assert.equal(snapshot.source.skipped, 0);
 });
 
+test('a lane file read again says what it says now, and a change added later is told', async () => {
+  const root = folder('lanes-again');
+  const change = (name) => {
+    mkdirSync(join(root, `openspec/changes/${name}`), { recursive: true });
+    writeFileSync(join(root, `openspec/changes/${name}/tasks.md`), '- [ ] 1.1 Draw\n- [ ] 1.2 Paint\n');
+  };
+  change('maps');
+  mkdirSync(join(root, 'loop/lanes'), { recursive: true });
+  const lane = join(root, 'loop/lanes/sea.md');
+  writeFileSync(lane, '# Lane maps\n- 1.1 started 2027-01-15T09:15:00Z\n');
+  const adapter = openspecAdapter({ list: async () => null, ticks: async () => null });
+  const laneOf = async () => Object.fromEntries((await adapter.read(ctx(root))).tasks.filter((t) => t.laneAt || t.blocked).map((t) => [t.id, [t.laneAt ?? null, t.blocked ?? null]]));
+  assert.deepEqual(await laneOf(), { 'openspec:maps:1.1': [at('2027-01-15T09:15:00Z'), null] });
+  writeFileSync(lane, '# Lane maps\n- 1.1 started 2027-01-15T09:15:00Z\n## Blocked\n- 1.2 no paint left\n');
+  assert.deepEqual(await laneOf(), { 'openspec:maps:1.1': [at('2027-01-15T09:15:00Z'), null], 'openspec:maps:1.2': [null, 'no paint left'] });
+  // The same file, unchanged, now names the change of a second plan most: its lines go there.
+  change('v2.sea');
+  writeFileSync(join(root, 'loop/lanes/v2.md'), 'v2.sea v2.sea\n- 1.1 started 2027-01-16T08:00:00Z\n');
+  const second = Object.entries(await laneOf()).filter(([id]) => !id.startsWith('openspec:maps:'));
+  assert.deepEqual(second.map(([id, said]) => [id.split(':').pop(), said]), [['1.1', [at('2027-01-16T08:00:00Z'), null]]]);
+});
+
 test('the same tick committed again later keeps its first time', async () => {
   const log = [
     '\x00aaa\x001', '', '--- a/openspec/changes/maps/tasks.md', '+++ b/openspec/changes/maps/tasks.md', '-- [ ] 1.1 Do it', '+- [x] 1.1 Do it',

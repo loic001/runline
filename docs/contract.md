@@ -39,6 +39,7 @@ An adapter gives facts (`startedAt`, `lastSignAt`, `evidence`). Only the core gi
 - Evidence that is there but cannot be read goes in `unread` on the attempt. Unknown lines go in `source.skipped`.
 - `activity` never carries commands or outputs: a title is the tool's own words, the first line of a message, or the program, a known sub-command and a file name. `entry` carries them, and the server redacts it.
 - A file that cannot be read is `unread` on what it belongs to. It must not hide the rest. A fault of the system is told by its code only: its text holds paths.
+- `readSource` gives a read 20 s (`--read-timeout <seconds>`, `ctx.timeoutMs`), and a first read six times as long: its files are cold and its caches empty. Past that the read is aborted and the source is in `error`, with its last good snapshot if any. A source of a project that reads several folders and could not read one of them is `ok` with `error` saying how many were not read. A source with `error` is never a quiet zero: the project switcher says `1 source not read` beside its count, and the finish of its project is never `all done`.
 
 ## The adapters
 
@@ -71,7 +72,7 @@ The `work` adapter reads `<root>/.runline/status.json` (below) and nothing else 
 | `answering` | false when the file is older than 60 seconds (`STATUS_STALE_MS`, by the clock of the machine that reads it, 60 s either way), or when it is missing and `.runline/fleet.yaml` names this machine as its coordinator; the page then says the coordinator is not answering |
 | `at` | when the coordinator wrote the file, ms; null when it is missing |
 | `coordinator` | its machine |
-| `machines[]` | `name`, `account`, `slots`, `running`, `free`, `answering`, `away`, `drained` (`{ by, why }` or null), `pace` (as in status.json), `items` (ids), `leases` (`{ attempt, item, expiresAt }`) |
+| `machines[]` | `name`, `account`, `slots`, `running`, `free`, `answering`, `lastSyncAt`, `metrics` (its load as its last sync told it, read as `--json --metrics` is), `away`, `drained` (`{ by, why }` or null), `pace` (as in status.json), `items` (ids), `leases` (`{ attempt, item, expiresAt }`) |
 | `items[]` | the open items, 400 at most, in queue order: `id`, `title`, `state`, `cause`, `machine`, `attempt`, `failures`, `evidence` (`{ command, code, ms, tail }`, 40 at most: what ran last to prove it) |
 | `merged[]` | `item`, `at`, `live`: the stage the merge is live in, or null; `evidence` (`{ command, code, ms, tail: null }`: what proved it) |
 
@@ -93,7 +94,8 @@ When `answering` is false the lists are empty: what an old file said is not show
 - `machineLook({ reachable, metrics })` gives `{ look, why }`: `saturated` and `busy` from `LIMITS`, `ok`, `unreachable`, or `reading` before the first answer. `nextMachine(machines)` gives `{ name, why }`: among machines that answer and are not saturated, the most `headroom` (the scarcer of `1 - loadPerCore / 1.5` and `(ramFree - 0.10) / 0.90`), then more free cores, then the name; `name: null` when none.
 - The fleet (`fleet.js`) reads this machine every 5 s and the others every `every` s, only while a page is open; after a failure twice as late each time, 5 minutes at most. It keeps the last 60 samples `{ readAt, cpu, ram, load }` of each.
 - Joining (`join.js`): this machine keeps its ids. Another machine's ids, `agentId` and `runId` get `<name>--` in front (`forge--claude:x`), so two machines never give the same id; `taskId` stays. Its plans and tasks keep their ids and join the snapshot of the same adapter here, their `place` becoming `<machine>: <place>`: the core's rule of worktrees then counts a tick once. Every source carries `machine`. A machine that does not answer keeps its last snapshots, in `error`: nobody of it is at work. What it sends that is not a snapshot becomes a source `<name>--unreadable-n` in error; it can never replace a source of here. A machine that sends no project (no `runline.projects.json` there) while this one reads projects: when its plans are of one project here and of no other, its folder is taken as that project, its ids and entries moved as runline does with the file; else it stays without a project, seen under all projects only.
-- The state carries `machines`: `{ id, name, rank, local, ssh, look, why, reachable, downSince, error, failures, lastReadAt, nextAt, skew, metrics, history }`, in the order of the file (`rank`). `diff` and `patch` treat it as the other lists.
+- A machine that ssh does not reach, or has not read yet, while the work source here says it synced within the lease with its load (`status.json`, `machines[].metrics`), shows that load: `reachable`, `via: 'sync'`, `lastReadAt` its last sync (`withSynced` of `join.js`). A laptop that takes no inbound ssh still syncs out, so it shows; its agents do not, as they travel only over ssh.
+- The state carries `machines`: `{ id, name, rank, local, ssh, look, why, reachable, downSince, error, failures, lastReadAt, nextAt, skew, metrics, history, via? }`, in the order of the file (`rank`). `diff` and `patch` treat it as the other lists.
 - `/api/attempts/:id/activity` of an agent of another machine gives `{ available: false, machine }`.
 
 ## Projects
@@ -121,6 +123,7 @@ What `runline work coordinator` writes for the page, schema 1, at `.runline/stat
 | `machines[].free` | how many more attempts it would take now: `headroom` of placement, 0 when it does not answer |
 | `machines[].answering` | it synced within the lease (3 minutes) |
 | `machines[].lastSyncAt` | its last sync, ms, or null |
+| `machines[].metrics` | its load as its last sync told it (the shape of `--json --metrics`), or null. The page shows it for a machine it cannot reach over ssh |
 | `machines[].away` | its own word for taking nothing (`on battery`), or null |
 | `machines[].drained` | null, or who drained it and why: |
 | `machines[].drained.by` | a person's name, or `runline` |

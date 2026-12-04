@@ -26,7 +26,7 @@ export function intoProject(snapshot, project, rename) {
 }
 
 /** One kind of adapter over every folder of a project. `parts`: `[{ folder, adapter }]`. */
-function combined(project, parts, bases, { timeoutMs = 20_000 } = {}) {
+function combined(project, parts, bases, { timeoutMs } = {}) {
   const base = parts[0].adapter;
   const id = `${base.id}-${project.id}`;
   const label = `${base.label}, ${project.label}`;
@@ -76,8 +76,9 @@ function combined(project, parts, bases, { timeoutMs = 20_000 } = {}) {
     const told = work ? { work } : {};
     // A folder that cannot be read is told; the others still are.
     if (!ok.length) return { schema: SCHEMA, source: { ...source, status: 'error', error: bad[0].source.error }, ...lists };
-    source.skipped += bad.length;
-    return { schema: SCHEMA, source: { ...source, status: 'ok' }, ...told, ...lists };
+    // Read, but not all of it: said in `error`, so that no count passes for whole.
+    const error = bad.length && `${bad.length} of ${snapshots.length} folders not read: ${bad[0].source.error}`;
+    return { schema: SCHEMA, source: { ...source, status: 'ok', ...(error && { error }) }, ...told, ...lists };
   }
 
   /** The first folder that knows the attempt answers. */

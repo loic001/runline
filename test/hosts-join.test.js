@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { merge } from '../src/core/index.js';
 import { forecast } from '../src/core/eta.js';
-import { joinMachines } from '../src/hosts/join.js';
+import { joinMachines, withSynced } from '../src/hosts/join.js';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -145,5 +145,20 @@ test('a machine without projects whose plans match no project, or two, is left a
     const s = merge(joinMachines({ local: { name: 'mac', snapshots: local }, remotes: [nico], now: NOW }), { now: NOW });
     const agent = s.agents.find((a) => a.label === 'nico agent');
     assert.deepEqual([agent.id, agent.project ?? null], ['nico--claude:a1', null]);
+  }
+});
+
+test('a machine ssh does not reach shows the load its last sync told the coordinator; its agents do not', () => {
+  const metrics = { hostname: 'mac', os: 'darwin', cores: 10, load: [1, 1, 1], cpu: 0.1, ram: { available: 12e9, total: 16e9, pressure: 'normal' }, swap: null, disk: { available: 3e11, total: 5e11 }, processes: null, uptime: 100, readAt: NOW - 20_000 };
+  const work = (machines, answering = true) => ({ id: 'work', status: 'ok', work: { answering, machines } });
+  const seen = { name: 'forge', local: false, ssh: 'dev@forge', reachable: true, metrics: { ...metrics, hostname: 'forge' }, look: 'ok', error: null };
+  const mac = { name: 'mac', local: false, ssh: 'dev@mac', reachable: false, downSince: NOW - MIN, metrics: null, look: 'unreachable', error: 'ssh: connection refused', lastReadAt: null };
+  const synced = [{ name: 'mac', answering: true, lastSyncAt: NOW - 20_000, metrics }, { name: 'forge', answering: true, lastSyncAt: NOW, metrics }];
+  const [forge, laptop] = withSynced([seen, mac], [work(synced)]);
+  assert.equal(forge, seen, 'a machine read over ssh is as it was read');
+  assert.deepEqual([laptop.look, laptop.reachable, laptop.via, laptop.error, laptop.lastReadAt, laptop.metrics], ['ok', true, 'sync', null, NOW - 20_000, metrics]);
+  // A sync too old, a coordinator that does not answer, or a sync without load: the machine stays unreachable.
+  for (const sources of [[work([{ ...synced[0], answering: false }])], [work(synced, false)], [work([{ ...synced[0], metrics: null }])], []]) {
+    assert.equal(withSynced([mac], sources)[0], mac);
   }
 });

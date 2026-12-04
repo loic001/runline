@@ -152,7 +152,7 @@ test('forecast: per plan, per project and for all, on the agents at work now', (
     { id: 'claude-ops:w', taskId: null, startedAt: NOW - MIN, state: 'running', project: 'ops' },
   ];
   const plans = ['a', 'b'].map((p) => ({ id: `openspec-crm:${p}`, title: p, project: 'crm' })).concat({ id: 'openspec-ops:c', title: 'c', project: 'ops' });
-  const got = forecast({ now: NOW, tasks, agents, plans });
+  const got = forecast({ now: NOW, sources: [], tasks, agents, plans });
   const a = got.plans.get('openspec-crm:a');
   assert.deepEqual([a.eta.pool, a.eta.basedOn, a.eta.p50 / MIN, a.eta.lanes, a.lanes], ['this plan', 8, 40, 1, 1]);
   const b = got.plans.get('openspec-crm:b');
@@ -163,7 +163,7 @@ test('forecast: per plan, per project and for all, on the agents at work now', (
   assert.ok(ops.limits.includes('1 agent at work on no task, not counted'));
   assert.deepEqual([got.all.remaining, got.all.lanes, got.all.eta.basedOn, got.all.pace.ticked], [4, 1, 8, 8]);
   // The same state gives the same answer.
-  assert.deepEqual(forecast({ now: NOW, tasks, agents, plans }).all.eta, got.all.eta);
+  assert.deepEqual(forecast({ now: NOW, sources: [], tasks, agents, plans }).all.eta, got.all.eta);
   assert.equal(ETA.runs, 1000);
 });
 
@@ -175,7 +175,7 @@ test('a finished task that waited for a person is not a duration, and is said', 
     task('6'),
   ];
   assert.deepEqual(durationsOf({ tasks, agents: [] }).map((d) => d.ms / MIN), [10, 10, 10]);
-  const got = forecast({ now: NOW, tasks, agents: [], plans: [{ id: 'openspec:p', title: 'p' }] }).plans.get('openspec:p');
+  const got = forecast({ now: NOW, sources: [], tasks, agents: [], plans: [{ id: 'openspec:p', title: 'p' }] }).plans.get('openspec:p');
   assert.deepEqual([got.eta.p50 / MIN, got.eta.p90 / MIN], [10, 10]);
   assert.ok(got.limits.includes('2 finished tasks waited for a person: their durations are left out'), got.limits.join(' | '));
 });
@@ -198,11 +198,20 @@ test('agents at work: one lane per task at work, the same way for a plan, its pr
     { id: 'b', taskId: 'openspec:p:1', startedAt: NOW - MIN, state: 'running', project: 'crm' }, // a reviewer of the same task
     ...['c', 'd', 'e'].map((id) => ({ id, taskId: null, startedAt: NOW - MIN, state: 'running', project: 'crm' })),
   ];
-  const got = forecast({ now: NOW, tasks, agents, plans: [{ id: 'openspec:p', title: 'p', project: 'crm' }] });
+  const got = forecast({ now: NOW, sources: [], tasks, agents, plans: [{ id: 'openspec:p', title: 'p', project: 'crm' }] });
   const plan = got.plans.get('openspec:p');
   const project = got.projects.get('crm');
   assert.deepEqual([plan.lanes, project.lanes, got.all.lanes], [1, 1, 1]);
   assert.equal(project.eta.p50, plan.eta.p50);
   assert.ok(project.limits.includes('3 agents at work on no task, not counted'), project.limits.join(' | '));
   assert.ok(!plan.limits.some((l) => l.includes('on no task')));
+});
+
+test('a source not read is said: its project is never all done, and the count says what is missing', () => {
+  const sources = [{ id: 'openspec-crm', label: 'OpenSpec', status: 'error', error: 'no answer after 120 s', readAt: NOW, project: 'crm' }];
+  const got = forecast({ now: NOW, sources, tasks: [], agents: [], plans: [] });
+  const crm = got.projects.get('crm');
+  assert.deepEqual([crm.says, crm.limits], ['its tasks cannot be read', ['1 source not read: its tasks are missing']]);
+  assert.equal(got.all.says, 'its tasks cannot be read');
+  assert.equal(forecast({ now: NOW, sources: [], tasks: [], agents: [], plans: [] }).all.says, 'all done');
 });

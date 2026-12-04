@@ -18,7 +18,7 @@ export const STATUS_MERGES = 100;
  * @property {'work-status'} kind
  * @property {number} at
  * @property {{ machine: string, pid: number, startedAt: number }} coordinator
- * @property {{ name: string, account: string | null, slots: number, running: number, free: number, answering: boolean, lastSyncAt: number | null, away: string | null, drained: { by: string, why: string } | null, pace: import('./types.js').Pace, items: string[], leases: { attempt: string, item: string, expiresAt: number }[] }[]} machines
+ * @property {{ name: string, account: string | null, slots: number, running: number, free: number, answering: boolean, lastSyncAt: number | null, metrics: object | null, away: string | null, drained: { by: string, why: string } | null, pace: import('./types.js').Pace, items: string[], leases: { attempt: string, item: string, expiresAt: number }[] }[]} machines
  * @property {{ id: string, project: string, change: string, task: string, title: string, state: string, cause: string | null, wait: import('./types.js').ItemWait | null, machine: string | null, attempt: string | null, failures: number, evidence: import('./types.js').Evidence[] }[]} items
  * @property {(import('./types.js').PersonWait & { project: string })[]} persons
  * @property {(import('./types.js').RefusedChange & { project: string })[]} refused
@@ -63,7 +63,7 @@ export function statusOf(rows) {
     return {
       name: m.name, account: shown.get(m.name), slots, running: mine.length,
       free: headroom({ slots, running: mine.length, limits: m.limits ?? null, metrics: row?.metrics ?? null, measured: row?.measured, pace: machinePace, drained: Boolean(row?.drained), away: Boolean(row?.away), reachable: answering }),
-      answering, lastSyncAt: row?.lastSyncAt ?? null, away: row?.away ?? null,
+      answering, lastSyncAt: row?.lastSyncAt ?? null, metrics: row?.metrics ?? null, away: row?.away ?? null,
       drained: row?.drained ? { by: row.drained.by, why: row.drained.why } : null,
       pace: machinePace,
       items: mine.map((a) => a.item),

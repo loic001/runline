@@ -36,12 +36,16 @@ test('a project keeps its own entries, and the attempts and stops of its agents'
 
 test('the switcher: all projects, then each, with counts; nothing for one folder', () => {
   const choices = projectChoices(told, two);
-  assert.deepEqual(choices.map((c) => [c.id, c.label, c.working, c.open]), [[null, 'All projects', 2, 7], ['harbour', 'harbour', 2, 7], ['ferry', 'ferry', 0, 0]]);
+  // The demo has a source that cannot be read, in harbour: the count says it is not whole.
+  assert.deepEqual(choices.map((c) => [c.id, c.label, c.working, c.open, c.unread]), [[null, 'All projects', 2, 7, 1], ['harbour', 'harbour', 2, 7, 1], ['ferry', 'ferry', 0, 0, 0]]);
   assert.deepEqual(projectChoices(null, demo), []);
   assert.equal(projectSwitch({ choices: [], chosen: null, act }), null);
   const view = projectSwitch({ choices, chosen: 'ferry', act });
   const buttons = findAll(view, (n) => n.tag === 'button');
-  assert.deepEqual(buttons.map((b) => [textOf(b), b.props['aria-pressed']]), [['All projects 2 at work · 7 open', 'false'], ['harbour 2 at work · 7 open', 'false'], ['ferry 0 open', 'true']]);
+  assert.deepEqual(buttons.map((b) => [textOf(b), b.props['aria-pressed']]), [['All projects 2 at work · 7 open · 1 source not read', 'false'], ['harbour 2 at work · 7 open · 1 source not read', 'false'], ['ferry 0 open', 'true']]);
+  // A project whose plans were never read is not a project with nothing open.
+  const unreadFerry = { ...two, sources: [...two.sources, { id: 'openspec-ferry', label: 'OpenSpec', status: 'error', error: 'no answer after 120 s', readAt: NOW, project: 'ferry' }] };
+  assert.equal(textOf(findAll(projectSwitch({ choices: projectChoices(told, unreadFerry), chosen: null, act }), (n) => n.tag === 'button')[2]), 'ferry 0 open · 1 source not read');
   assert.equal(view.props['aria-label'], 'Projects');
   buttons[1].props.onclick();
   assert.deepEqual(calls.at(-1), ['project', 'harbour']);

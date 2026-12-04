@@ -1,6 +1,8 @@
 // The one versioned schema. Reading a value keeps the known fields only, gives
 // the optional ones their default, and names what was refused.
 
+import { readMetrics } from './machines.js';
+
 export const SCHEMA = 1;
 export const KINDS = ['runs', 'agents', 'attempts', 'plans', 'tasks', 'needs', 'events'];
 export const RUN_OUTCOMES = ['completed', 'killed', 'failed'];
@@ -98,6 +100,8 @@ const WORK = { answering: need(bool), at: maybe(time), coordinator: maybe(short)
 const WORK_LISTS = {
   machines: {
     name: need(short), account: maybe(short), slots: need(count), running: need(count), free: need(count), answering: need(bool),
+    // its load as its last sync told the coordinator: the page shows it for a machine ssh does not reach
+    lastSyncAt: maybe(time), metrics: maybe((v) => readMetrics(v) ?? BAD),
     away: maybe(short), drained: maybe(object({ by: need(short), why: need(short) })), pace: need(pace),
     items: maybe(listOf(short), []), leases: maybe(listOf(object({ attempt: need(short), item: need(short), expiresAt: need(time) })), []),
   },

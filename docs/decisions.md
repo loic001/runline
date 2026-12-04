@@ -235,3 +235,14 @@ The time tests take the best of three readings and compare nothing under 300 ms:
 | --- | --- | --- |
 | pstack read as plans | `todo.md` and `.audit/*.todo.md`: one plan per file, a step done when ticked or settled with `skip:`. The decision log is not read. | The skill writes exactly these two forms. A skipped step is a decision, not unfinished work. |
 | `--plans pstack\|superpowers\|all`, `pstack` by default | Only the chosen method is read. OpenSpec, git, Claude Code and needs always are. | Loïc's rule: pstack by default, Superpowers on request. A machine asked over ssh reads the default, as `--plans` is not sent to it. |
+
+## 2026-12-04, a source not read is said, and big folders are read in time
+
+Seen on a real fleet (atlas: 2,400 commits, 118 branches, 115 worktrees; 9.4 GB of Claude Code logs on a Mac).
+
+| Choice | Done | Why |
+| --- | --- | --- |
+| A first read has six times as long | `readSource` gives 20 s, 2 minutes when the source has no good snapshot yet. `--read-timeout` sets the 20 s. | The Claude Code logs took 25.8 s cold and 0.6 s after; at 20 s the first read never ended, so its caches never filled. |
+| The OpenSpec adapter keeps what does not change | A lane file is parsed again only when its size or time changes, the same text once per read, a task title cleaned once. The names of changes in a lane are counted in one pass over its words. | 7,134 lane files (100 MB, 430 distinct) were read and parsed every 3 seconds: 11 s a read. Now 2.1 s after the first. The history of ticks was 0.2 s: caching it would not have helped. |
+| A source not read is never a zero | The project switcher says `N sources not read`; a project with such a source is never `all done`; a project of several folders with one not read says so in `error`. | atlas showed `0 open` with about 90 open tasks. |
+| A machine without inbound ssh shows | status.json carries each machine's load as its sync told it; the page uses it for a machine ssh does not reach. | A laptop with Remote Login off syncs out to the coordinator: its load was already there. Its agents still travel only over ssh. |

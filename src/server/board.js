@@ -2,7 +2,7 @@
 
 import { SCHEMA, diff, merge } from '../core/index.js';
 import { readSource } from '../adapter.js';
-import { joinMachines } from '../hosts/join.js';
+import { joinMachines, withSynced } from '../hosts/join.js';
 
 const REST = 10; // a source rests ten times as long as its reading took,
 const MOST = 60_000; // and one minute at most
@@ -14,7 +14,7 @@ const SETTLE = 100; // a source that watches may tell the same change several ti
  * `fleet`: the machines (hosts/fleet.js); their snapshots join the ones read here, and
  * the state carries them in `machines`. Without it, `machines` is empty.
  */
-export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 30_000, timeoutMs = 20_000, fleet = null } = {}) {
+export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 30_000, timeoutMs, fleet = null } = {}) {
   const listeners = new Set();
   let rev = 0;
   let snapshots = new Map(); // adapter id -> last snapshot
@@ -22,7 +22,8 @@ export function createBoard(adapters, ctx, { every = 3000, tick = 2000, grace = 
     const now = ctx.now();
     if (!fleet) return { ...merge(local, { now }), machines: [] };
     const joined = joinMachines({ local: { name: fleet.localName, snapshots: local }, remotes: fleet.remotes(), now });
-    return { ...merge(joined, { now }), machines: fleet.machines() };
+    const merged = merge(joined, { now });
+    return { ...merged, machines: withSynced(fleet.machines(), merged.sources) };
   };
   let state = stateOf([]);
   let stopReading = null;

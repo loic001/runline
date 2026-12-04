@@ -65,6 +65,18 @@ test('a fresh status gives the page its machines, items and merges, and an agent
   assert.deepEqual(readSnapshot(snapshot).problems, [], 'every field is one the schema keeps');
 });
 
+test('the load each machine told at its last sync reaches the state, cleaned as --json --metrics is', async () => {
+  const status = written(5_000, (s) => {
+    s.machines[0].metrics = { ...s.machines[0].metrics, cores: 'many', secret: CANARY };
+    return s;
+  });
+  const snapshot = await read(place({ status }));
+  const [alpha] = merge([snapshot], { now: NOW }).sources[0].work.machines;
+  assert.equal(alpha.lastSyncAt, NOW - 10_000);
+  assert.deepEqual([alpha.metrics.load, alpha.metrics.cores, 'secret' in alpha.metrics], [status.machines[0].metrics.load, null, false]);
+  assert.doesNotMatch(JSON.stringify(snapshot), new RegExp(CANARY));
+});
+
 test('the agent of a live attempt is at work while its machine syncs, and quiet after, never done', async () => {
   const state = merge([await read(root)], { now: NOW });
   assert.deepEqual(state.agents.map((a) => [a.id, a.state, a.machine]), [['work:atlas.billing.1.1', 'running', 'alpha']]);

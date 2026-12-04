@@ -213,6 +213,7 @@ runline --read-only                        no answers from the page, nothing wri
 runline --hosts machines.json              the machines to show, see Machines
 runline --projects runline.projects.json   several projects, see Projects
 runline --plans all                        whose plans to read: pstack (default), superpowers or all
+runline --read-timeout 60                  seconds a source may take, 20 by default (a first read has 6 times as long)
 runline --help                             every option
 ```
 

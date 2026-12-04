@@ -3,6 +3,7 @@
 
 import { hostname as osHostname } from 'node:os';
 import { join } from 'node:path';
+import { readMetrics } from '../core/machines.js';
 import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
 import { STATUS_SCHEMA, STATUS_STALE_MS, parseAttemptId } from '../work/core/index.js';
 import { fileInfo, readText } from './lib/files.js';
@@ -46,6 +47,7 @@ function workOf(status) {
     const m = copy(raw);
     return {
       name: words(m.name, 64), account: words(m.account, 64), slots: m.slots, running: m.running, free: m.free, answering: m.answering,
+      lastSyncAt: Number.isFinite(m.lastSyncAt) ? m.lastSyncAt : null, metrics: readMetrics(m.metrics),
       away: words(m.away), drained: isObject(m.drained) ? { by: words(m.drained.by, 64), why: words(m.drained.why) } : null, pace: m.pace,
       items: list(m.items).map((i) => words(i, 200)),
       leases: list(m.leases).map((l) => ({ attempt: words(copy(l).attempt, 200), item: words(copy(l).item, 200), expiresAt: copy(l).expiresAt })),

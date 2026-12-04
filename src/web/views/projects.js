@@ -11,7 +11,7 @@ export function projectSwitch({ choices, chosen, act }) {
         c.open === undefined ? null : h('span', { class: 'project-count' }, counts(c)))))));
 }
 
-const counts = ({ working, open }) => [working ? `${working} at work` : null, `${open} open`].filter(Boolean).join(' · ');
+const counts = ({ working, open, unread }) => [working ? `${working} at work` : null, `${open} open`, unread ? `${unread} ${unread === 1 ? 'source' : 'sources'} not read` : null].filter(Boolean).join(' · ');
 
 /**
  * When the work should end: one line per project in view, and for all of them.
