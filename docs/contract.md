@@ -115,7 +115,7 @@ What `runline work coordinator` writes for the page, schema 1, at `.runline/stat
 | `coordinator.pid` | its process |
 | `coordinator.startedAt` | when it started, ms; leases run from here after a restart |
 | `machines[].name` | each machine of fleet.yaml, in its order |
-| `machines[].account` | the account label declared for it, or null |
+| `machines[].account` | the label of its account of the default runner (`claude`), else of the first account it holds, or null |
 | `machines[].slots` | its slots; 0 for a machine shown only |
 | `machines[].running` | its live attempts (ordered or running) |
 | `machines[].free` | how many more attempts it would take now: `headroom` of placement, 0 when it does not answer |
@@ -136,7 +136,7 @@ What `runline work coordinator` writes for the page, schema 1, at `.runline/stat
 | `items[].task` | `2.2` |
 | `items[].title` | the words of the task |
 | `items[].state` | `waiting`, `ready`, `running`, `merge-queued`, `merging`, `merged`, `held`, `stopped` (docs/work-architecture.md) |
-| `items[].cause` | why: for `waiting` the wait (`order`, `depends`, `owner`), for `ready` why it was not started (`slots`, `machine`, `usage`, `owner`, `person`, `head`), for `running` the kind of attempt, for `stopped` and `held` the reason |
+| `items[].cause` | why: for `waiting` the wait (`order`, `depends`, `owner`), for `ready` why it was not started (`slots`, `machine`, `usage`, `owner`, `runner`: no machine holds an account of its agent's runner, `person`, `head`), for `running` the kind of attempt, for `stopped` and `held` the reason |
 | `items[].wait` | null, or `{ kind: order \| depends, after }`, `{ kind: owner, busy, folder }` |
 | `items[].machine` | the machine of its live attempt, or null |
 | `items[].attempt` | its live attempt, or the one being merged, or null |

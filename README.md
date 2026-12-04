@@ -107,6 +107,8 @@ runline work local
 
 `runline work init` writes the two files below from what the folder holds, never over a file: when there is no older `runline.hosts.json`, the fleet is this machine alone, the coordinator, 2 agents at once. `runline work local` runs the coordinator and this machine in one process, with no ssh. It says what started, what merged, where each commit is live and what waits for a person and why, and ends with the report once nothing moves without a person. Ctrl-C stops its agents; `runline work local` again starts them over from their last push.
 
+A stage that asks a person to approve waits for them. On one machine you type the approval, `runline work ctl approve --project atlas --stage production --commit <commit>`, then start again as that person, `runline work local --as maya`: maya must be in `people`, and the approval is recorded as said at the keyboard of the coordinator. That vouches for access to this unix user only. On a fleet, a person approves through their own ssh key (`docs/work.md`, "Who asks").
+
 ### The two files
 
 Both are YAML, in a folder `.runline/`, read strictly, and hold no secret.

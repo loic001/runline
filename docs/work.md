@@ -13,7 +13,7 @@ runline work init
 runline work local
 ```
 
-`runline work init` writes `.runline/work.yaml` from what the folder holds, when the project has none, and `.runline/fleet.yaml` with this machine alone: the coordinator, 2 agents at once, on the account `main`. It never writes over a file. `runline work local` then runs the coordinator and this machine in one process, with no ssh: the same loop, runner, merger and stage runner as a fleet, the machine's line handed to the coordinator in the process instead of over ssh. When the integration branch is not on the remote yet, it makes it from the remote's default branch, and says so.
+`runline work init` writes `.runline/work.yaml` from what the folder holds, when the project has none, and `.runline/fleet.yaml` with this machine alone: the coordinator, 2 agents at once, on the account `main`, and on an account named after each other runner the project's `agents.use` names (`codex: { kind: subscription, runner: codex }`). It never writes over a file. `runline work local` then runs the coordinator and this machine in one process, with no ssh: the same loop, runner, merger and stage runner as a fleet, the machine's line handed to the coordinator in the process instead of over ssh. When the integration branch is not on the remote yet, it makes it from the remote's default branch, and says so.
 
 It says what it does as it goes, and once nothing moves without a person, it says what waits and where each commit is live, then prints the report (below, "The report"):
 
@@ -38,14 +38,16 @@ atlas: every task for agents is merged, 4522df0d9ab2 on integ/main
                        runline work ctl approve --project atlas --stage production --commit 4522df0d9ab2f46258c438aab7f82caec0c9de42
 ```
 
-What waits for a person: a task that names one (below, "Writing tasks.md"), until a person ticks it, and a stage that asks one to approve. A person approves through their own key on the coordinator, whose forced command names them (below, "Who asks"). On one machine you are the coordinator's user, so you run what that key would run, then start again:
+What waits for a person: a task that names one (below, "Writing tasks.md"), until a person ticks it, and a stage that asks one to approve. On a fleet, a person approves through their own key on the coordinator, whose forced command names them (below, "Who asks"). On one machine you sit at the coordinator's keyboard: you type the approval, then start again as the person the stage names:
 
 ```sh
-SSH_ORIGINAL_COMMAND="runline work ctl approve --project atlas --stage production --commit <commit>" runline work ctl --as maya
-runline work local
+runline work ctl approve --project atlas --stage production --commit <commit>
+runline work local --as maya
 ```
 
-With no coordinator running, the approval waits in the state and the next start applies it. Ctrl-C stops `runline work local`: its agents are stopped and the coordinator is told, so `runline work local` again starts them over from their last push, and runs nothing twice that ended. The machine keeps its clones and worktrees in a folder of the system's temporary folder named after the project's folder, outside it.
+With no coordinator running, `runline work ctl` says at once that the request is queued for the next start, and ends with 1. `runline work local --as maya` is that start: maya must be a name of `people`, else it is refused and nothing starts. An `approve`, `refuse` or `repair` typed by your own unix user, for a project whose `people` list maya, then counts as maya's, while that run holds the lock or at its next start. The log says it was "said at the keyboard of the coordinator". It vouches for nothing more than access to this unix user (below, "Who asks"). Started with `--as maya` from the first run, `runline work local` says that production waits for maya to approve it "here" instead of "through their key".
+
+Ctrl-C stops `runline work local`: its agents are stopped and the coordinator is told, so `runline work local` again starts them over from their last push, and runs nothing twice that ended. The machine keeps its clones and worktrees in a folder of the system's temporary folder named after the project's folder, outside it.
 
 ## The two files
 
@@ -247,9 +249,28 @@ agents:
 | `agents.use.<name>.effort` | `low`, `medium`, `high`, `xhigh` or `max`, for a runner that takes an effort | the runner's own default |
 | `agents.use.<name>.command` | a command on one line, split on spaces, no shell; `{file}`, `{text}`, `{model}` and `{effort}` are filled | the runner's command line. Required for `script` |
 | `agents.default` | a name of `agents.use` | the first agent of `agents.use` |
-| `agents.review` | a name of `agents.use`, not a `script` agent | an agent of another runner when the project declares two runners or more, else `agents.default` |
+| `agents.review` | a name of `agents.use`, not a `script` agent | an agent of another runner when the project declares two runners or more (below, "Who reviews"), else `agents.default` |
 
 `runline work check` refuses `agents.command` and `agents.use` written together, an unknown runner, a `model` or an `effort` for `script`, an `effort` for a runner that takes none, `{model}` in the command of an agent without a model, and a `default` or `review` that `agents.use` does not name, each with its file, line and key. It prints the agents, the named checks and the fix rounds, and the agent of each task it would start. A file without these keys reads as before: one agent, and 2 fix rounds.
+
+**The runner table.** Each runner has one command line, built for each agent: `{model}` and `{effort}` become the agent's, and a part with no value is left out with its flag; `{text}` becomes the text of the instructions and `{file}` their path. An agent's own `command` replaces its runner's line.
+
+| Runner | Its line | A machine needs an account of it |
+| --- | --- | --- |
+| `claude` | `claude -p {text} --model {model} --effort {effort} --output-format stream-json --verbose` | yes |
+| `codex` | `codex exec --json --model {model} -c model_reasoning_effort={effort} {text}` | yes |
+| `opencode` | `opencode run --model {model} {text}` | yes |
+| `script` | the agent's `command` | no |
+
+The output of each runner is read with its own reader, for usage and limits (below, "Usage limits"). Claude's reader was checked on a real run. Codex's and OpenCode's are not yet: they pause the account at the first line that holds the limit words.
+
+**Who reviews.** When `agents.use` declares agents of two runners or more (a `script` agent does not count), a review runs on an agent of another runner than the one that did the work: `agents.review` when it is one, else `agents.default` when it is one, else the first such agent in the file. That agent must be one the fleet can run: a machine that takes work holds an account of its runner. When no machine does, the review does not wait forever. It runs on `agents.review` when the fleet can run it, else on `agents.default`, and `runline work check` (in its `reviews` row), `runline work ctl status` and `runline work report` say why:
+
+```text
+reviews: atlas: reviews are not cross-runner: no machine of the fleet holds an account of codex, so the work of claude agents is reviewed by careful (claude)
+```
+
+An account that a machine holds but that is paused or busy still makes the review wait for it. The merge review runs with the agent that reviewed the item.
 
 **Tags in `tasks.md`.** The choice of agent lives in `tasks.md`, the agents in `work.yaml`. A tag goes at the end of a `##` heading or of a task line, in square brackets; OpenSpec reads it as words of the title, and runline takes it off the title it shows and passes on:
 
@@ -279,7 +300,9 @@ An agent or a check that `work.yaml` does not name, or `[research]` on a `script
 
 **Fix rounds.** Red owned tests, a red named check, review findings, a merge conflict that is not only ticks, and a red suite or merge review after the merge each get a `fix` attempt from the attempt's own pushed head, told what was found: the command and its last 60 lines, the findings, or the integration head to merge in with the files in conflict. A fix that ends done is reviewed again, and a clean review sends the item to the merge. A fix told a conflict must leave the integration head in its history. After `agents.fixes` rounds, one failure counts and the next `work` attempt starts from the integration head. A requeue counts no round and no failure. `runline work report` counts the rounds by cause.
 
-**Script and research tasks** (they come with group 4 of `openspec/changes/runline-runners/tasks.md`). A `script` agent runs its `command` and need not commit nor tick: the runner commits what changed, with the task's title as subject, and ticks the task in that commit. It has no review attempt. A `[research]` task must leave its document and its tick and nothing else: the instructions name the document's path.
+**Script tasks.** An agent of runner `script` runs its `command` with no model, in the attempt's checkout, and need not commit nor tick. When it ends with 0, the runner commits what changed, with the task's title as subject and the task's line ticked in that commit, then runs the owned tests and the named checks as for any work. Its output is its log, never read for usage or a limit, and it needs no account. It has no review attempt; its merge still runs the full suite and the merge review.
+
+**Research tasks.** A `[research]` task is told `kind: research` and the path of its document, `openspec/changes/<change>/research/<task>.md`. It runs no test. It is done only when its commits add that document, new and not empty, tick its task, and change nothing else. Otherwise it fails: `no-commit` with no commit, `not-ticked`, `research-scope` naming the other files it changed, or `research-empty` naming the path when the document is missing, empty, or was there before. It is reviewed like any work.
 
 ## The fleet: `.runline/fleet.yaml`
 
@@ -313,7 +336,7 @@ machines:
 | `coordinator` | the name of the machine that holds the queue, one of `machines`; it may have no slots | no work is placed; the machines are shown |
 | `owner` | a person, written as a name of `people`: repairs a broken stage of a project whose work.yaml names no people | nobody may repair such a stage |
 | `release` | the machine that runs the deploy and check commands of the stages. Only the coordinator can be it today: the stages run in the coordinator's process, and `runline work check` and `runline work coordinator` refuse a fleet that names another machine | the coordinator |
-| `accounts` | by label, `subscription` or `api-key`; or `kind` with `monthlyCap`, what an api-key may spend in a month. A label, never a login | no machine can be given work |
+| `accounts` | by label, `subscription` or `api-key`; or `kind` with `monthlyCap`, what an api-key may spend in a month, and `runner`, the runner the account is for (below). A label, never a login | no machine can be given work |
 | `machines` | by name (a to z, digits, single dashes, 16 at most), 1 to 32 of them | refused |
 
 For each machine:
@@ -325,7 +348,7 @@ For each machine:
 | `root` | the folder of the project there, an absolute path | required, unless local |
 | `runline` | the absolute path of `bin/runline.js` there | the `runline` command of that machine |
 | `node` | `node`, or an absolute path to it; it goes with `runline` | `node` |
-| `account` | the label of the account its agents use, one of `accounts` | required with `slots` above 0 |
+| `account` | the label of the account its agents use, one of `accounts`; or a list of labels, one per runner at most | required with `slots` above 0 |
 | `slots` | how many agents at once, 0 to 256, written without a decimal point | the machine is shown on the page and never given work. So is one with `0`, which needs no account |
 | `limits` | `load`, a number; `freeMemory`, with its unit; `freeDisk`, a share. Beyond them it takes nothing | none written |
 | `only` | `on-power`, `awake`: when it may work | whenever it answers |
@@ -336,7 +359,7 @@ The page reads the machines from this file, as it read them from `runline.hosts.
 
 The file holds the addresses of your machines. `runline work init` says so in its first line, and `runline work check` warns when git tracks the file in a repository that has a remote.
 
-A machine may hold one account of each runner, so it takes the tasks of each. `accounts.<label>.runner` takes `claude`, `codex` or `opencode`, `claude` by default; `machines.<name>.account` takes one label or a list of labels, one per runner at most. A `script` task needs no account:
+A machine may hold one account of each runner, so it takes the tasks of each. `accounts.<label>.runner` takes `claude`, `codex` or `opencode`, `claude` by default; `machines.<name>.account` takes one label or a list of labels, one per runner at most. An item goes only to a machine that holds an account of its agent's runner; a `script` task needs no account. A ready item that no machine of the fleet can take for that reason waits, and `runline work report` counts that time as "no machine has an account of its runner":
 
 ```yaml
 # .runline/fleet.yaml
@@ -554,13 +577,46 @@ It never writes over a file. One that is there is left as it is, and init says s
 
 ## `runline work plan`
 
-It comes with group 6 of `openspec/changes/runline-runners/tasks.md`. An agent writes one OpenSpec change for a goal, and nothing runs:
+An agent writes one OpenSpec change for a goal, and nothing runs:
 
 ```text
-runline work plan "<goal>" [--change <name>] [--agent <name>] [--root <folder>]
+runline work plan "<goal>" [--change <name>] [--agent <name>] [--root <folder>] [--again]
 ```
 
-The agent works in a temporary checkout of the integration branch, through the attempt runner, with the time limit and `guard.removeEnv`, on this machine; it takes no slot of the fleet. Only the change's folder is copied back, and only when the agent wrote nothing else. The change is then checked (`openspec validate` when it is on the path, the reader of `tasks.md`, the tags against `work.yaml`, the neighbouring lines), and the command prints its problems, the `run` and `owners` lines to add to `work.yaml`, and what would start. It never edits `work.yaml` and never commits: listing the change in `run` is the approval. It ends with 0 when the change passed every check, 1 otherwise, the change kept.
+The change is named by `--change`, else by the goal in a few words. The agent is `--agent`, else `agents.default`, run on its runner's line with its model and effort. A name `agents.use` does not hold, or a `script` agent, is refused: a script cannot write a plan.
+
+It reads the project on the integration branch of the remote, after `git fetch`. In a folder whose remote does not hold that branch yet, or that has no remote, it reads the local integration branch, else the current branch. Its first line says which:
+
+```text
+Planning invoice-export with careful, in a temporary checkout of the local branch integ/main (this folder has no remote) at 4522df0d9ab2.
+```
+
+Before any agent starts, it refuses a change of that name already on that branch, or already in the folder unless `--again` is given. The agent works in a temporary checkout of that commit, through the attempt runner, with the time limit and `guard.removeEnv`, on this machine; it takes no slot of the fleet. Only `openspec/changes/<name>/` is copied back, and only when the agent wrote nothing else. The change is then checked (`openspec validate` when it is on the path, the reader of `tasks.md`, the tags against `work.yaml`, the neighbouring lines, the `## Owners` block below), and the command prints its problems, the `run` and `owners` lines to add to `work.yaml`, and what would start. It never edits `work.yaml` and never commits. It ends with these two lines:
+
+```text
+Listing the change in run is the approval: nothing runs before it.
+Nothing was started, .runline/work.yaml was not edited, and nothing was committed.
+```
+
+`--again` asks the agent again for the change in the folder, telling it each problem; a change that passes every check is left as it is, and the command ends with 0.
+
+| Exit | When | It says |
+| --- | --- | --- |
+| 0 | the change passed every check | `openspec/changes/x/: written by careful, and it passed every check.`, then the lines to write |
+| 1 | the change has problems: it is kept | each problem as `<file>:<line>: <message>`, then `2 problems: the change is kept for you to edit. Ask the agent again with them: runline work plan "<goal>" --change x --again` |
+| 1 | the name is taken | `openspec/changes/x/ exists already: choose another name with --change. Nothing was started.`, with `, or ask again with --again` when it is in the folder only |
+| 1 | the agent failed | `The planning agent ended with code 3. Nothing was copied.`, or wrote nothing, ran out of its time, 2h, was stopped, stopped at a usage limit; then the end of its log, when it wrote one |
+| 1 | the agent wrote elsewhere | `The planning agent wrote outside openspec/changes/x/: README.md, package.json. Nothing was copied.` |
+| 2 | a wrong command line, an agent not in `agents.use`, a `script` agent | why, then `Try runline work plan --help` |
+
+**The `## Owners` block.** The design of the change ends with a section `## Owners` that holds one YAML block: by group (or by task, `"2.1"`), the folders only that group writes, and an optional `waits`, by task, the task or the list of tasks of the same change it waits for. Every group with a task has an entry. The command turns the folders into the `owners` lines and `waits` into the `waits` of the `run` entry it prints:
+
+```text
+"1": [packages/db]
+"2": [apps/web/src/invoices]
+waits:
+  "2.1": "1.2"
+```
 
 ## In the editor
 
@@ -592,6 +648,8 @@ The machine's key on the coordinator forces the command and names the machine, s
 command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... beta
 ```
 
+A machine whose runline is older than the coordinator's speaks protocol v1, and its line is refused with `this coordinator speaks v2: update runline on beta`.
+
 The coordinator merges one finished item at a time per project into the integration branch, runs the full suite and a review agent on the merge, and pushes only when both pass. A merge runs beside the coordinator's loop: while a long suite runs, machines are still synced and given work. Two items of one change often tick adjacent lines of the same `tasks.md`, which git calls a conflict; a conflict that is only ticks in `tasks.md` files is merged as the union of the ticks. Any other conflict fails the attempt and keeps its head: a `fix` attempt starts from that head, told the integration head to merge in and the files in conflict, and counts as done only once that head is in its history. A red suite or merge review after the merge gets a fix the same way.
 
 Before merging, the merger reads the branch itself and refuses it, stopping the item for a person, when: the attempt is not the live one; a file of `guard.protect` is changed, renamed away or deleted; a numbered file takes a number another item holds; an added line has the shape of a secret; the branch was pushed to `main`, `dev` or the integration branch; the item's own task is not ticked; or a `tasks.md` of any change is changed in any other way than that one line going from `[ ]` to `[x]`. The runner holds a work or fix attempt to the same rule on task lists, so a done attempt is one the merger takes. The refused attempt is failed (`the merge was refused: ...`), so after `runline work ctl retry` the item starts again with a new work attempt. A merge review cut short by a restart of the coordinator is no verdict: the merge runs again and its review is asked again under a new id (`<item>/m<n>.2`), counting no failure.
@@ -612,20 +670,23 @@ command="runline work ctl --as maya",no-port-forwarding,no-X11-forwarding,no-age
 
 Maya then runs `ssh <coordinator> runline work ctl approve --project harbour --stage production --commit <sha>`. sshd runs the forced command and gives what she asked in `SSH_ORIGINAL_COMMAND`; ctl reads the request from there, and the request cannot name another person (`--as` or `--root` in it is refused). An `--as` that does not fit the shape of `people`, or written twice, is refused, never read as someone else.
 
+On one machine there is no key. `runline work local --as maya` names the person at the keyboard of the coordinator: maya must be a name of `people` of every project it runs. While that run holds the lock, or at its next start, an `approve`, `refuse` or `repair` typed by a session of the same unix user, for a project whose `people` list maya, is applied as maya's. The request log names her "(at the keyboard)", the result ends with "said at the keyboard of the coordinator", and the approval keeps `said: keyboard`. `runline work coordinator` refuses `--as`: on a fleet, a person approves through their own key.
+
 What runline vouches for today, and what it does not:
 
 - A request through a person's key is that person's, as far as the key is theirs alone.
-- `ctl` run on the coordinator without `--as` is a session, named by its unix user. A session is never a person: it never approves, refuses or repairs, even when its user is called `maya`. It may pause, resume, drain, unpause, retry and hold.
-- `--as` outside a forced command is refused. Anyone who runs as the coordinator's own unix user can still set `SSH_ORIGINAL_COMMAND` themselves, or write the state file directly: runline cannot tell them from the coordinator. Until the coordinator runs as its own system user, with its state in mode 600 and no other login to that user (task 5.5), an approval is only as strong as the access to that user.
+- A request said at the keyboard of `runline work local --as maya` vouches for nothing more than access to this unix user. Anyone who runs as that user, or starts `runline work local` with another name of `people`, approves as that person. It is for one machine whose user is one person.
+- `ctl` run on the coordinator without `--as` is a session, named by its unix user. A session is never a person: it never approves, refuses or repairs, even when its user is called `maya`, unless a local run started `--as maya` applies its request, as above. It may pause, resume, drain, unpause, retry and hold, and those stay the session's at the keyboard too.
+- `runline work ctl --as` outside a forced command is refused. Anyone who runs as the coordinator's own unix user can still set `SSH_ORIGINAL_COMMAND` themselves, or write the state file directly: runline cannot tell them from the coordinator. Until the coordinator runs as its own system user, with its state in mode 600 and no other login to that user (task 5.5), an approval is only as strong as the access to that user.
 - `RUNLINE_ATTEMPT` is set by the runner in each attempt's environment, and a caller that has it is an attempt, which never acts. It is the caller's own word: an agent that removes it is a session, and a session cannot approve. It cannot become a person without a person's key.
 
 A person or a session acts on the work with `runline work ctl` (`status`, `items`, `pause`, `resume`, `drain`, `unpause`, `retry`, `hold`, `log`, `approve`, `refuse`, `repair`). The coordinator applies each request in order and logs it with its caller for 90 days. What ctl prints may hold words a machine or an agent wrote: every line it prints has each control character shown as `?`. An attempt never acts. A request that `guard.forbid` names is refused and logged with the rule, whoever asks: with `forbid: [retry deploy]`, `runline work ctl retry --item atlas/billing/2.2` of a task titled "Deploy the worker" says `refused: the project forbids it: retry deploy`.
 
 ## The agent contract
 
-This is all a project author needs to write an agent of their own, scripted or real. `agents.command` names it; by default it is `claude -p {text} --output-format stream-json --verbose`.
+This is all a project author needs to write an agent of their own, scripted or real. An agent of `agents.use` runs its runner's line, or its own `command` (above, "The runner table"); `agents.command` is the one agent of a project that declares no `agents.use`. With neither, it is `claude -p {text} --output-format stream-json --verbose`.
 
-**How it is started.** The command is one line split on spaces, with no shell. `{file}` becomes the path of the instructions file and `{text}` its text; with neither, the path is added last. Its input is closed: nobody answers a question. It runs in a checkout of the project made for this attempt: for `work` and `fix`, on the attempt's branch `run/<change>/<task>/a<n>`; for `review`, on the commit under review, with no branch.
+**How it is started.** The command is one line split on spaces, with no shell. `{file}` becomes the path of the instructions file and `{text}` its text; with neither, the path is added last. Its input is closed: nobody answers a question. It runs in a checkout of the project made for this attempt: for `work`, `research` and `fix`, on the attempt's branch `run/<change>/<task>/a<n>`; for `review`, on the commit under review, with no branch; for `plan`, on the commit `runline work plan` read, with no branch.
 
 **The instructions file.** It begins with these lines, then a blank line, then the task, what counts as done and the rules of the project (`agents.rules`) word for word:
 
@@ -641,7 +702,7 @@ numbers: migrations 0015 (0015_*.sql)
 | Line | Holds |
 | --- | --- |
 | `project`, `change`, `task` | the item: `task` is the number of the line in `openspec/changes/<change>/tasks.md` |
-| `kind` | `work` (do the task), `fix` (fix what a review found, listed in the text) or `review` (judge the work, change nothing) |
+| `kind` | `work` (do the task), `research` (answer the task in the document the text names, and change nothing else), `fix` (fix what was found, listed in the text), `review` (judge the work, change nothing) or `plan` (write one change under `openspec/changes/<change>/` for `runline work plan`, and commit nothing) |
 | `folders` | the folders the task owns, comma separated; empty when it owns none |
 | `numbers` | the numbers reserved for it, as `<resource> <number> (<file name>)`, comma separated; empty when none |
 
@@ -660,7 +721,14 @@ An agent that runs `runline work ctl` with `RUNLINE_ATTEMPT` set is always refus
 
 **Time and failures.** An attempt that outlives `agents.timeLimit` is stopped (SIGTERM, then SIGKILL) and fails. A task fails `agents.attempts` times at most before it stops for a person (`runline work ctl retry`). A machine that is lost, drained or paused for usage requeues the attempt without a failure, and the next one starts from the last pushed commit.
 
-**Usage limits.** Only the stream's structured `rate_limit_event` with the status `rejected` pauses an account; words in the agent's answer, such as "rate limit reached", never do. The pause lasts until the reset the event names, an hour when it names none, and 8 days at most. A machine reports usage for its own account only, the one `.runline/fleet.yaml` gives it: a sample that names another account is dropped and the coordinator says so, and the machine is drained, as below. `runline work ctl unpause --account main` clears the pause of an account: its machines take work again until its next limit. The standard output and error are the attempt's log, kept on the coordinator 30 days. Every line of the log, every finding of a review and the output of red tests is redacted on the machine before it enters a report; the attempt's files there are in mode 600.
+**Usage limits.** Each line of the agent's output is read with its runner's reader. A limit message pauses the account the machine holds for that runner. These are limit messages:
+
+- for Claude, the stream's structured `rate_limit_event` with the status `rejected`, and the limit words in an error result. Words in its answer, such as "rate limit reached", never are;
+- for Codex, the limit words in its error events, in its agent messages and in any line that is not one of its events;
+- for OpenCode, the limit words in any line;
+- for every runner but a script, the limit words in a line the agent prints on its standard error. Such a line is read for those words only, never as a finding or as usage.
+
+The limit words are: a usage, session, weekly, daily or monthly limit; "you've hit your ... limit"; rate limit exceeded or reached; rate-limited; limit resets; quota exceeded; too many requests. The pause lasts until the reset the message names (Claude's event, or Codex's "try again at 3:05 PM", read on the machine's clock), an hour when it names none, and 8 days at most. A script's output is never read for a limit. A machine reports usage for its own account of each runner only, the ones `.runline/fleet.yaml` gives it: a sample that names another account is dropped and the coordinator says so, and the machine is drained, as below. `runline work ctl unpause --account main` clears the pause of an account: its machines take work again until its next limit. The standard output and error are the attempt's log, kept on the coordinator 30 days. Every line of the log, every finding of a review and the output of red tests is redacted on the machine before it enters a report; the attempt's files there are in mode 600.
 
 ## The report
 
@@ -674,6 +742,7 @@ An item is ready when the coordinator first sees its task open, and merged when 
 | waiting for the next tick | its attempt's end was read, and the coordinator had not decided its next step yet |
 | no free slot | ready, and every slot was taken |
 | no machine could take it | ready, slots were free, and no machine could take work: lost, drained, away or saturated |
+| no machine has an account of its runner | ready, and no machine of the fleet holds an account of its agent's runner |
 | usage pacing | ready, and the pace of the account withheld the slots that were free |
 | a folder owned by another item | waiting for, or not started beside, an item owning one of its folders |
 | order after another task | waiting for the task before it, or for a `waits` of work.yaml |
@@ -683,7 +752,7 @@ An item is ready when the coordinator first sees its task open, and merged when 
 
 A numbered resource never holds an item: every ready item gets its number in the tick it is ready. From merged to each stage, the time goes to the deploy and check of a run that holds the item, a person's approval, a stopped stage, or the wait for the stage to take a newer commit.
 
-**Evidence** (it comes with group 5 of `openspec/changes/runline-runners/tasks.md`). Every test and check command the runner or the merger ran is kept as `{ command, code, ms, head, tail }`, the tail its last 20 lines, redacted. The merge commit carries one trailer per command of the item's last attempt and of the merge, as `Tested: npm test -w db, exit 0, 41s`, so the proof outlives the state file; the report lists each merged task with its commands, codes and times.
+**Evidence.** Every test and check command the runner or the merger ran is kept as `{ command, code, ms, head, tree, tail }`: the commit it ran on, that commit's tree when the worktree held exactly it, and its last 20 lines, redacted, 2 KB at most. The merge commit carries one trailer per command, the attempt's then the merge suite's, as `Tested: npm test -w db, exit 0, 41s` (`3m12s`, `1h02m03s` for longer ones), so the proof outlives the state file: a rebuilt state reads them back, without the lines. The report lists them under "tested, per merged task", each merged task with its commands, codes and times.
 
 ## What runline cannot protect
 

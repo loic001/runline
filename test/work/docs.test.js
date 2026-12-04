@@ -119,7 +119,7 @@ const README_WORK = README.slice(README.indexOf('## Run work on your machines'),
 
 test('the first run, as README.md and docs/work.md write it: every command runs as written, in that order, and what local prints is what it prints', async (t) => {
   assert.deepEqual(commands(README_WORK), ['runline work init', 'runline work local', 'runline work check']);
-  assert.deepEqual(commands(FIRST_RUN), ['runline work init', 'runline work local', 'SSH_ORIGINAL_COMMAND="runline work ctl approve --project atlas --stage production --commit <commit>" runline work ctl --as maya', 'runline work local']);
+  assert.deepEqual(commands(FIRST_RUN), ['runline work init', 'runline work local', 'runline work ctl approve --project atlas --stage production --commit <commit>', 'runline work local --as maya']);
   const { world } = await import('./e2e/world.js');
   const { runLocal, localFolder } = await import('../../src/work/local.js');
   const { runCtl } = await import('../../src/work/ctl.js');
@@ -127,14 +127,16 @@ test('the first run, as README.md and docs/work.md write it: every command runs 
   t.after(() => rmSync(localFolder(w.root), { recursive: true, force: true }));
   t.after(w.cleanup);
   rmSync(join(w.root, FLEET_FILE)); // a project's checkout, with its work file and no fleet
+  const USER = { USER: 'lee' };
   const run = async (line) => {
     const { env, words: [runline, work, verb, ...rest] } = words(line.replaceAll('<commit>', w.integrationHead()));
     assert.deepEqual([runline, work], ['runline', 'work'], line);
     const out = [];
     const io = { print: (text) => out.push(text), complain: (text) => out.push(text), cwd: w.root, hostname: 'laptop' };
-    const code = verb === 'local' ? await runLocal(rest, { ...io, env: { ...w.env, ...env } })
-      // with no coordinator running, the approval waits for the next start: ctl says so when it stops waiting
-      : verb === 'ctl' ? await runCtl(rest, { ...io, env, timeoutMs: 100 })
+    // every command is typed by one unix user, the one at the keyboard of local --as maya
+    const code = verb === 'local' ? await runLocal(rest, { ...io, env: { ...w.env, ...USER, ...env } })
+      // with no coordinator running, the approval waits for the next start: ctl says so at once
+      : verb === 'ctl' ? await runCtl(rest, { ...io, env: { ...USER, ...env } })
         : await workMain([verb, ...rest], io);
     return { code, out: out.join('') };
   };
