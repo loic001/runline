@@ -30,8 +30,9 @@ test('the help of runline names runline work', () => {
 });
 
 test('every subcommand of runline-work is built, plan and local of runline-runners are said not built, and report without a state says so and ends with 1', async () => {
-  // R and S drop their command's group when they build it, and this line with it
-  assert.match(WORK_HELP, /Not built yet:\n  runline work plan {8}.*\n  runline work local {7}/);
+  // R drops its command's group when it builds it, and this line with it
+  assert.match(WORK_HELP, /Not built yet:\n  runline work plan {8}.*\n\n/);
+  assert.match(WORK_HELP, /^  runline work local {7}the coordinator and this machine in one process/m);
   const plan = await told(['plan', 'export invoices']);
   assert.deepEqual([plan.code, plan.err], [1, 'runline work plan is not built yet: it comes with group 6 of the plan (openspec/changes/runline-runners/tasks.md).\nNothing was started.\n']);
   const real = run('work', 'report', '--root', '/nowhere/at/all');

@@ -4,7 +4,7 @@
 // readings and the clock (test/work/e2e/world.js). The main run, then each fault alone.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ITEMS, ORDER, world } from './e2e/world.js';
 import { whereIs } from '../../src/work/core/release.js';
@@ -15,6 +15,8 @@ import { workMain } from '../../src/work/cli.js';
 import { recordOf } from '../../src/work/proof.js';
 import { reportOf } from '../../src/work/core/proof.js';
 import { STATE_FILE, openState } from '../../src/work/state.js';
+import { localFolder, runLocal } from '../../src/work/local.js';
+import { runCtl } from '../../src/work/ctl.js';
 
 /** Every item merged once, on the branch and in the state. */
 function assertMergedOnce(w, items) {
@@ -498,4 +500,114 @@ test('a merge conflict that is not only ticks: the fix merges the integration he
   assert.equal(merge.attempt, fix.id, `the fix is what merged: ${JSON.stringify(attemptsOf(w, conflicted.item).map((a) => [a.id, a.kind, a.from.slice(0, 7), a.life]))}`);
   assert.equal(gitSync(w.repo.remote, 'merge-base', '--is-ancestor', fix.spec.found.onto, w.state.get('attempts', fix.id).life.head), '', 'the fix holds the head it was told');
   assert.deepEqual(w.violations, []);
+});
+
+// ---------------------------------------------------------------- runline work local (7.1)
+
+const LOCAL_FLEET = `version: 1
+coordinator: laptop
+accounts:
+  main: subscription
+machines:
+  laptop:
+    local: true
+    account: main
+    slots: 2
+`;
+
+/** A folder of links to every program of the PATH but ssh, scp and sftp, made the whole PATH while the test runs. */
+function pathWithoutSsh(t, top) {
+  const bin = join(top, 'bin-no-ssh');
+  mkdirSync(bin, { recursive: true });
+  for (const dir of process.env.PATH.split(':')) {
+    let names = [];
+    try {
+      names = readdirSync(dir);
+    } catch {}
+    for (const name of names) {
+      if (/^(?:ssh|scp|sftp|slogin)/.test(name) || existsSync(join(bin, name))) continue;
+      symlinkSync(join(dir, name), join(bin, name));
+    }
+  }
+  const before = process.env.PATH;
+  process.env.PATH = bin;
+  t.after(() => {
+    process.env.PATH = before;
+  });
+  assert.equal(existsSync(join(bin, 'ssh')), false);
+  return bin;
+}
+
+async function local(w, { env = {}, signal } = {}) {
+  const out = [];
+  const code = await runLocal([], { print: (text) => out.push(text), complain: (text) => out.push(text), cwd: w.root, env: { ...w.env, PATH: process.env.PATH, ...env }, signal });
+  return { code, out: out.join('') };
+}
+
+test('7.1: runline work local runs the coordinator and laptop in one process with no ssh on the path: the tasks merge, go live stage after stage, and a restart after maya approves takes production', async (t) => {
+  const w = world({ small: true });
+  t.after(() => rmSync(localFolder(w.root), { recursive: true, force: true }));
+  t.after(w.cleanup);
+  writeFileSync(join(w.root, '.runline/fleet.yaml'), LOCAL_FLEET);
+  pathWithoutSsh(t, w.top);
+  const first = await local(w);
+  assert.equal(first.code, 0, first.out);
+  const items = ['atlas/billing/1.1', 'atlas/billing/1.2'];
+  assert.deepEqual(w.mergesOnBranch().map((m) => m.item).toSorted(), items, first.out);
+  const head = w.integrationHead();
+  assert.deepEqual(w.deploys().filter((d) => d.commit === head).map((d) => d.stage), ['development', 'staging'], 'the head went through the stages without a person');
+  assert.equal(w.runsOf('production').at(-1).life.state, 'awaiting-approval');
+  // what a newcomer reads as it goes, then at the end
+  assert.match(first.out, /^runline work local: the coordinator and laptop in this process, 2 agents at once; attempts run in /m);
+  assert.match(first.out, /^started +atlas\/billing\/1\.1 work on laptop$/m);
+  assert.match(first.out, /^merged +atlas\/billing\/1\.2 as [0-9a-f]{12}$/m);
+  assert.match(first.out, new RegExp(`^live +${head.slice(0, 12)} in staging$`, 'm'));
+  assert.match(first.out, new RegExp(`^waits +production waits for maya to approve ${head.slice(0, 12)}$`, 'm'));
+  assert.match(first.out, /\nNothing more moves without a person:\n/);
+  assert.match(first.out, new RegExp(`runline work ctl approve --project atlas --stage production --commit ${head}\\n`));
+  assert.match(first.out, /^2 tasks merged in /m, 'the report ends it');
+  assert.equal(w.state.list('attempts').filter((a) => a.machine !== 'laptop').length, 0);
+
+  // maya approves through her key while nothing runs: the request waits for the next start
+  const asked = await runCtl(['--as', 'maya'], { cwd: w.root, env: { SSH_ORIGINAL_COMMAND: `runline work ctl approve --project atlas --stage production --commit ${head}` }, print: () => {}, complain: () => {}, timeoutMs: 50 });
+  assert.equal(asked, 1, 'not answered yet: no coordinator runs');
+  const again = await local(w);
+  assert.equal(again.code, 0, again.out);
+  assert.deepEqual(w.deploys().filter((d) => d.stage === 'production').map((d) => d.commit), [head]);
+  assert.match(again.out, new RegExp(`^live +${head.slice(0, 12)} in production$`, 'm'));
+  assert.doesNotMatch(again.out, /^started /m, 'nothing ran twice');
+});
+
+test('7.1: runline work local refuses a fleet whose coordinator is another machine, and names it', async (t) => {
+  const w = world({ small: true });
+  t.after(w.cleanup);
+  writeFileSync(join(w.root, '.runline/fleet.yaml'), LOCAL_FLEET.replace('coordinator: laptop', 'coordinator: alpha').replace('machines:\n', 'machines:\n  alpha:\n    ssh: dev@10.0.0.11\n    root: /srv/atlas\n'));
+  const got = await local(w);
+  assert.deepEqual(got, { code: 1, out: '.runline/fleet.yaml names alpha as coordinator, and this machine is laptop: runline work local runs the coordinator here. Write coordinator: laptop, or run runline work coordinator on alpha. Nothing was started.\n' });
+  assert.equal(w.state.list('attempts').length, 0);
+});
+
+test('7.1: Ctrl-C stops the attempts of runline work local, no agent is left, and the next start converges', async (t) => {
+  const w = world({ small: true, plan: { 'billing/1.1 work 1': { hang: true } } });
+  t.after(() => rmSync(localFolder(w.root), { recursive: true, force: true }));
+  t.after(w.cleanup);
+  writeFileSync(join(w.root, '.runline/fleet.yaml'), LOCAL_FLEET.replace('slots: 2', 'slots: 1'));
+  const stop = new AbortController();
+  const running = local(w, { signal: stop.signal });
+  const hang = join(w.dirs.agent, 'atlas_billing_1.1_a1.hang');
+  for (const end = Date.now() + 30_000; !existsSync(hang); await new Promise((r) => setTimeout(r, 20))) assert.ok(Date.now() < end, 'the agent never started');
+  stop.abort();
+  const first = await running;
+  assert.equal(first.code, 0, first.out);
+  assert.match(first.out, /^stopped +atlas\/billing\/1\.1 work: stopped with runline work local, it starts again$/m);
+  assert.match(first.out, /\nStopped\. /);
+  assert.throws(() => process.kill(Number(readFileSync(hang, 'utf8')), 0), 'the agent is gone');
+  assert.deepEqual(w.state.get('attempts', 'atlas/billing/1.1/a1').life.state, 'requeued');
+
+  const second = await local(w);
+  assert.equal(second.code, 0, second.out);
+  assert.deepEqual(w.mergesOnBranch().map((m) => m.item).toSorted(), ['atlas/billing/1.1', 'atlas/billing/1.2']);
+  assert.deepEqual(w.state.list('attempts').filter((a) => a.kind === 'work').map((a) => [a.id, a.life.state]).toSorted(), [
+    ['atlas/billing/1.1/a1', 'requeued'], ['atlas/billing/1.1/a2', 'done'], ['atlas/billing/1.2/a1', 'done'],
+  ]);
 });
