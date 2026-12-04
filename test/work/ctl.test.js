@@ -14,7 +14,7 @@ import { readWork } from '../../src/work/core/work-file.js';
 import { RELEASE_VERBS } from '../../src/work/core/release.js';
 
 const item = (task, over = {}) => ({ id: `atlas/billing/${task}`, project: 'atlas', change: 'billing', task, group: '2', title: `Task ${task}`, folders: [], numbered: [], rank: 0, wait: null, ...over });
-const machine = (name) => ({ name, lastSyncAt: 1, metrics: null, accountSeen: null, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1 } });
+const machine = (name) => ({ name, lastSyncAt: 1, metrics: null, accountsSeen: {}, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1 } });
 const world = ({ forbids = [], items = [item('2.1'), item('2.2', { title: 'Deploy the worker' })] } = {}) => {
   const state = openFakeState();
   state.put('machines', machine('alpha'));

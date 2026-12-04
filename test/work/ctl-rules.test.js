@@ -11,7 +11,7 @@ const view = (over = {}) => deepFreeze({
   now: 100,
   projects: [{ project: 'atlas', people: ['maya', 'sam'], stages: [], forbids: [] }, { project: 'harbour', people: [], stages: [], forbids: [] }],
   items: [item('2.1'), item('2.2', { title: 'Deploy the worker' })],
-  controls: [], machines: [{ name: 'alpha', lastSyncAt: 90, metrics: null, accountSeen: null, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1 } }, { name: 'beta', lastSyncAt: 80, metrics: null, accountSeen: null, away: null, drained: { by: 'sam', why: 'reboot', at: 50 }, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1 } }],
+  controls: [], machines: [{ name: 'alpha', lastSyncAt: 90, metrics: null, accountsSeen: {}, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1 } }, { name: 'beta', lastSyncAt: 80, metrics: null, accountsSeen: {}, away: null, drained: { by: 'sam', why: 'reboot', at: 50 }, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1 } }],
   stageRuns: [], approvals: [], log: [], attempts: [], merges: [], ...over,
 });
 const request = (verb, args = {}, caller = MAYA, seq = 1) => deepFreeze({ seq, at: 90, caller, verb, args, life: { state: 'pending' } });

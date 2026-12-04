@@ -13,9 +13,10 @@ const IMPLEMENTATIONS = [
 
 const NOW = 10_000_000;
 const METRICS = { cores: 32, load: [2, 2, 2], ram: { total: 64e9, available: 60e9, pressure: 'normal' }, disk: { total: 1e12, available: 8e11 } };
-const machine = (name, slots, more = {}) => ({
-  row: { name, lastSyncAt: NOW - 5_000, metrics: METRICS, accountSeen: 'main', away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1e9 } },
-  slots, limits: null, account: slots ? 'main' : null, pace: { kind: 'free' }, ...more,
+/** A machine of the view; `pace`: the pace of its account of the default runner, held when it has slots. */
+const machine = (name, slots, { pace = { kind: 'free' }, ...more } = {}) => ({
+  row: { name, lastSyncAt: NOW - 5_000, metrics: METRICS, accountsSeen: { claude: 'main' }, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1e9 } },
+  slots, limits: null, paces: slots ? { claude: pace } : {}, ...more,
 });
 const run = (task) => ({ spec: { ...ORDERS.run[0], id: `atlas/billing/${task}/a1`, task, branch: `run/billing/${task}/a1`, folders: [] }, folders: [] });
 const VIEW = deepFreeze({

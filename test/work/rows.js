@@ -20,8 +20,8 @@ export const rowsAt = (T) => ({
     ],
   },
   machines: [
-    { name: 'alpha', lastSyncAt: T - 5_000, metrics: roomy, accountSeen: 'main', away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1e9 } },
-    { name: 'beta', lastSyncAt: T - 4 * 60_000, metrics: roomy, accountSeen: 'main', away: 'on battery', drained: { by: 'maya', why: 'its disk is full', at: T - 60_000 }, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1e9 } },
+    { name: 'alpha', lastSyncAt: T - 5_000, metrics: roomy, accountsSeen: { claude: 'main' }, away: null, drained: null, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1e9 } },
+    { name: 'beta', lastSyncAt: T - 4 * 60_000, metrics: roomy, accountsSeen: { claude: 'main' }, away: 'on battery', drained: { by: 'maya', why: 'its disk is full', at: T - 60_000 }, measured: { loadPerAttempt: 1.8, memoryPerAttempt: 1e9 } },
   ],
   attempts: [
     { id: 'atlas/billing/1.1/a2', item: 'atlas/billing/1.1', n: 2, kind: 'work', machine: 'alpha', branch: 'run/billing/1.1/a2', from: C1, orderedAt: T - 60_000, life: { state: 'running', startedAt: T - 55_000, head: null }, pushed: null, spec: null },

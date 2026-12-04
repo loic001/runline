@@ -157,7 +157,8 @@ export const stageBranch = (stage) => `env/${stage}`;
 
 // ---------------------------------------------------------------- attempts (parts B, C, D)
 
-/** @typedef {'work' | 'review' | 'fix'} AttemptKind */
+/** @typedef {'work' | 'review' | 'fix' | 'plan'} AttemptKind  a plan is run by `runline work plan` on its own machine */
+/** The kinds an order carries: a plan never crosses the wire. */
 export const ATTEMPT_KINDS = Object.freeze(['work', 'review', 'fix']);
 
 /**
@@ -304,6 +305,7 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {{ name: string, command: string }[]} [checks]  the named checks of the task, run in order after the owned tests; [] or absent: none
  * @property {string | null} [research]  a research task: the path of its document, `openspec/changes/<change>/research/<task>.md`; null otherwise
  * @property {Found | null} [found]   a fix: why the attempt it follows was found wanting (a review's findings included); null otherwise
+ * @property {string} [instructions]  a plan: its whole text, written by `runline work plan`; absent on every order
  */
 
 /**
@@ -383,7 +385,7 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {MachineName} name
  * @property {Ms | null} lastSyncAt
  * @property {object | null} metrics
- * @property {string | null} accountSeen
+ * @property {Partial<Record<RunnerName, string>>} accountsSeen  by runner, the account its attempts last reported
  * @property {string | null} away     the machine's own word from its last report: it takes nothing now
  * @property {{ by: string, why: string, at: Ms } | null} drained
  * @property {{ loadPerAttempt: number, memoryPerAttempt: number }} measured  defaults 1.8 and 1 GB
@@ -420,11 +422,12 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {ItemId} item
  * @property {AttemptId} attempt
  * @property {{ state: 'merging', startedAt: Ms }
- *   | { state: 'merged', at: Ms, commit: Sha, startedAt?: Ms, suite?: { skipped: string, tree: Sha, by: AttemptId } }
- *   | { state: 'red', at: Ms, output: string, startedAt?: Ms }
+ *   | { state: 'merged', at: Ms, commit: Sha, startedAt?: Ms, suite?: { skipped: string, tree: Sha, by: AttemptId }, evidence?: Evidence[] }
+ *   | { state: 'red', at: Ms, output: string, startedAt?: Ms, evidence?: Evidence[] }
  *   | { state: 'refused', at: Ms, rule: string, file: string | null }} life
  *   `suite`: the full suite was not run on the merge, because the attempt `by` ran that command
- *   green on the very tree the merge holds.
+ *   green on the very tree the merge holds. `evidence`: merged, what its `Tested:` trailers carry (the
+ *   attempt's records, then the suite's); red, its suite's record.
  */
 
 /** Who asked. Read from the forced command or the environment, never from the request. @typedef {{ kind: 'person', name: string } | { kind: 'session', name: string } | { kind: 'attempt', attempt: AttemptId }} Caller */

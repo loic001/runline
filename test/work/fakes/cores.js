@@ -28,7 +28,7 @@ export function fakePlace({ now, startedAt, machines, live, runs }) {
     const since = Math.max(m.row.lastSyncAt ?? 0, startedAt);
     if (now - since > LEASE_MS) for (const a of live.filter((x) => x.machine === m.row.name)) out.push({ kind: 'stop', attempt: a.id, why: 'lost' });
   }
-  const free = new Map(machines.filter((m) => m.pace.kind !== 'paused' && m.pace.kind !== 'none' && now - Math.max(m.row.lastSyncAt ?? 0, startedAt) <= LEASE_MS)
+  const free = new Map(machines.filter((m) => Object.values(m.paces).some((pace) => pace.kind !== 'paused' && pace.kind !== 'none') && now - Math.max(m.row.lastSyncAt ?? 0, startedAt) <= LEASE_MS)
     .map((m) => [m.row.name, m.slots - live.filter((a) => a.machine === m.row.name).length]));
   const liveItems = new Set(live.map((a) => a.item));
   for (const { spec } of runs) {

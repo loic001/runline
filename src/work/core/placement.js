@@ -178,8 +178,6 @@ export function place(view, { overlap = foldersOverlap } = {}) {
 
 /** The runner of an order; a v1 order, or a spec with no agent, runs the default runner's line. */
 export const runnerOf = (spec) => spec?.agent?.runner ?? DEFAULT_RUNNER;
-/** A machine's paces by runner. The view of a one-runner fleet may give one `pace`: its default runner's. */
-const pacesOf = (machine) => machine.paces ?? { [DEFAULT_RUNNER]: machine.pace };
 /** Whether a machine that holds accounts of these runners (any record keyed by runner) can run `runner`: a script needs none. */
 const canRun = (byRunner, runner) => !RUNNERS[runner].account || runner in byRunner;
 /** Room for a run of `runner`: the machine's, within what its account of that runner allows. */
@@ -216,7 +214,7 @@ function machineRooms({ now, startedAt, machines, live }) {
   const rooms = [];
   for (const machine of machines) {
     const { row, slots, limits } = machine;
-    const paces = pacesOf(machine);
+    const { paces } = machine;
     const mine = live.filter((a) => a.machine === row.name);
     if (now > renewedAt(row, startedAt) + LEASE_MS) {
       for (const attempt of mine) stop(attempt, 'lost');
@@ -257,7 +255,7 @@ export function whyNotStarted(view, placements, { overlap = foldersOverlap } = {
   const started = new Set(starts.map((p) => parseAttemptId(p.spec.id).item));
   const startedFolders = view.runs.filter((r) => started.has(parseAttemptId(r.spec.id).item) && r.folders.length).map((r) => r.folders);
   const free = { kind: 'free' };
-  const unpaced = place({ ...view, machines: view.machines.map((m) => ({ ...m, paces: Object.fromEntries(Object.keys(pacesOf(m)).map((runner) => [runner, free])) })) }, { overlap });
+  const unpaced = place({ ...view, machines: view.machines.map((m) => ({ ...m, paces: Object.fromEntries(Object.keys(m.paces).map((runner) => [runner, free])) })) }, { overlap });
   const startsUnpaced = new Set(unpaced.filter((p) => p.kind === 'start').map((p) => parseAttemptId(p.spec.id).item));
   const { rooms } = machineRooms(view);
   const out = new Map();
@@ -269,7 +267,7 @@ export function whyNotStarted(view, placements, { overlap = foldersOverlap } = {
     const freeSlots = able.reduce((sum, r) => sum + Math.max(0, r.slots - r.running), 0);
     const startedThere = starts.filter((p) => able.some((r) => r.name === p.machine)).length;
     out.set(item, folders.length && startedFolders.some((other) => overlap(folders, other) !== null) ? 'owner'
-      : !view.machines.some((m) => canRun(pacesOf(m), runner)) ? 'runner'
+      : !view.machines.some((m) => canRun(m.paces, runner)) ? 'runner'
         : startsUnpaced.has(item) ? 'usage'
           : freeSlots > startedThere ? 'machine' : 'slots');
   }
