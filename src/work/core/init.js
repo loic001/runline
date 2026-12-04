@@ -108,14 +108,16 @@ export function fleetYaml({ machines }) {
  * The fleet init writes when it finds no older runline.hosts.json: this machine, `local: true`,
  * the coordinator, with `account: main`, an account `main: subscription` and `slots: 2`, every
  * other section as a comment, so `runline work init` then `runline work local` is a first run. 7.2.
- * @param {{ name: string }} machine  this machine, under the name `fleetYaml` would give it
+ * `runners`: the other runners the project's agents declare (not Claude's, not a script): each gets
+ * an account of its name on this machine, so their work is placed too.
+ * @param {{ name: string, runners?: string[] }} machine  this machine, under the name `fleetYaml` would give it
  * @returns {string}
  */
-export function readyFleetYaml({ name }) {
-  return fleetText({ machines: [{ name, local: true }], ready: true });
+export function readyFleetYaml({ name, runners = [] }) {
+  return fleetText({ machines: [{ name, local: true }], ready: true, runners });
 }
 
-function fleetText({ machines, ready }) {
+function fleetText({ machines, ready, runners = [] }) {
   const first = w(machines[0].name);
   return lines(
     '# This file holds the addresses of your machines: keep it out of a repository that others read.',
@@ -128,7 +130,7 @@ function fleetText({ machines, ready }) {
     ready ? `coordinator: ${first}` : `# coordinator: ${first}`,
     '',
     '# The accounts of the agents (accounts), as labels: subscription, or api-key with what it may spend.',
-    ready ? ['accounts:', '  main: subscription', '  # spare: { kind: api-key, monthlyCap: 400 USD }'] : ['# accounts:', '#   main: subscription', '#   spare: { kind: api-key, monthlyCap: 400 USD }'],
+    ready ? ['accounts:', '  main: subscription', ...runners.map((runner) => `  ${runner}: { kind: subscription, runner: ${runner} }`), '  # spare: { kind: api-key, monthlyCap: 400 USD }'] : ['# accounts:', '#   main: subscription', '#   spare: { kind: api-key, monthlyCap: 400 USD }'],
     '',
     '# Where work may run (machines), by name. local: true is the machine runline runs on;',
     '# another one is reached over ssh, as',
@@ -140,7 +142,7 @@ function fleetText({ machines, ready }) {
     '#     limits: { load: 28, freeMemory: 16GB, freeDisk: 20% }   # beyond them it takes nothing',
     '#     only: [on-power, awake]     # when it may work',
     'machines:',
-    machines.flatMap((machine) => (machine.local ? [`  ${k(machine.name)}:`, '    local: true', ...(ready ? ['    account: main', '    slots: 2                      # agents at once'] : [])] : [
+    machines.flatMap((machine) => (machine.local ? [`  ${k(machine.name)}:`, '    local: true', ...(ready ? [`    account: ${runners.length ? `[main, ${runners.join(', ')}]` : 'main'}`, '    slots: 2                      # agents at once'] : [])] : [
       `  ${k(machine.name)}:`,
       `    ssh: ${w(machine.ssh)}`,
       `    root: ${w(machine.root)}`,

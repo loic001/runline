@@ -7,7 +7,8 @@ import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { FLEET_FILE, HOSTS_FILE, aloneHosts, readFleet, readHosts } from '../hosts/config.js';
 import { isRegular, readCapped, why } from '../hosts/read.js';
-import { WORK_FILE, WORK_SHAPES, fleetYaml, printable, projectName, readWork, readyFleetYaml, sameFolder, shown, workYaml } from './core/index.js';
+import { DEFAULT_RUNNER, RUNNERS, WORK_FILE, WORK_SHAPES, fleetYaml, printable, projectName, readWork, readyFleetYaml, sameFolder, shown, workYaml } from './core/index.js';
+import { agentsOf } from './core/work-file.js';
 
 export const INIT_HELP = `runline work init: write ${WORK_FILE} and ${FLEET_FILE}, every section commented.
 
@@ -71,6 +72,14 @@ async function findWork(root) {
   return { project: taken({ project }) ? project : 'project', changes, full, folders: suites, notes };
 }
 
+/** The runners other than the default the work file of this folder declares agents of, which need an account; none without one. */
+async function otherRunners(root) {
+  const text = await readCapped(join(root, WORK_FILE)).catch(() => null);
+  const work = text === null ? null : readWork(text).work;
+  if (!work) return [];
+  return [...new Set(Object.values(agentsOf(work).use).map((agent) => agent.runner))].filter((runner) => runner !== DEFAULT_RUNNER && RUNNERS[runner].account);
+}
+
 /** The fleet file: the machines of an old runline.hosts.json, shown only, or this one ready to work. Throws with words. */
 async function findFleet(root, hostname) {
   let text;
@@ -80,7 +89,9 @@ async function findFleet(root, hostname) {
     if (why(error)) throw new Error(why(error));
     if (error.code !== 'ENOENT') throw new Error(`it cannot be read (${error.code ?? 'unknown error'})`);
     const [here] = aloneHosts(hostname);
-    return { text: readyFleetYaml(here), said: `this machine alone, ${here.name}, the coordinator, 2 agents at once on the account main.`, notes: ['Then runline work local runs the work here, with no ssh.'] };
+    const runners = await otherRunners(root);
+    const on = runners.length ? `the accounts main and ${runners.map((runner) => `${runner} (runner ${runner})`).join(' and ')}` : 'the account main';
+    return { text: readyFleetYaml({ ...here, runners }), said: `this machine alone, ${here.name}, the coordinator, 2 agents at once on ${on}.`, notes: ['Then runline work local runs the work here, with no ssh.'] };
   }
   let raw;
   try {

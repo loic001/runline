@@ -158,6 +158,22 @@ test('7.2: with no older machines file, the fleet is this machine, the coordinat
   assert.deepEqual([whole.problems, Object.keys(whole.fleet.accounts)], [[], ['main']]);
 });
 
+test('a work file that declares agents of other runners gets a ready fleet with an account of each on this machine', async (t) => {
+  const root = workplace(t).copy('config/init-folder', 'atlas-app');
+  rmSync(join(root, 'runline.hosts.json'));
+  mkdirSync(join(root, '.runline'), { recursive: true });
+  writeFileSync(join(root, '.runline/work.yaml'), 'version: 1\nproject: atlas\nintegration: integ/main\nrun: []\ntests: { full: npm test }\nagents:\n  use:\n    careful: { runner: claude, model: opus }\n    quick: { runner: codex, model: gpt-5-codex }\n    gen: { runner: script, command: npm run gen }\n  default: careful\n');
+  const got = await init(root);
+  assert.equal(got.code, 0, got.err);
+  assert.match(got.out, /^Wrote \.runline\/fleet\.yaml: this machine alone, box, the coordinator, 2 agents at once on the accounts main and codex \(runner codex\)\.$/m);
+  const fleet = readFleet(text(root, 'fleet.yaml'));
+  assert.deepEqual(fleet.problems, []);
+  assert.deepEqual(plain(fleet.fleet.accounts), { main: { kind: 'subscription', monthlyCap: null }, codex: { kind: 'subscription', monthlyCap: null, runner: 'codex' } });
+  assert.deepEqual(fleet.fleet.machines.map((m) => [m.name, m.accounts, m.slots]), [['box', ['main', 'codex'], 2]]);
+  const checked = await run('check', root);
+  assert.equal(checked.code, 0, checked.err + checked.out);
+});
+
 test('an old machines file that cannot be read is not converted: fleet.yaml is not written, and why is said', async (t) => {
   const root = workplace(t).copy('config/init-folder', 'atlas-app');
   writeFileSync(join(root, 'runline.hosts.json'), '[{ "name": "alpha", "ssh": "dev@10.0.0.11; reboot", "root": "/srv/atlas", "runline": "/opt/runline.js" }]');
