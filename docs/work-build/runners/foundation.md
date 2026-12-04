@@ -65,3 +65,12 @@ Each names what it changed and why; a person may overturn each.
 - A real agent fixing anything: every agent here is scripted.
 - How a real agent answers "merge this head in" (`git merge <sha>` in its instructions).
 - Linux; real machines.
+
+## `npm test`, whole, twice
+
+| Run | Head | Tests | Pass | Fail |
+| --- | --- | --- | --- | --- |
+| 1 | 4ab1e3d | 1608 | 1608 | 0 |
+| 2 | 4ab1e3d | 1608 | 1608 | 0 |
+
+The base, da54ed9, ran 1578 of 1578.
