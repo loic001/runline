@@ -67,6 +67,28 @@ test('a session never approves, refuses nor repairs, even when its user has the 
   }
 });
 
+test('at the keyboard of a local run started --as maya, a session of the same user approves, refuses and repairs as maya, said so; nothing else changes', () => {
+  const stage = { name: 'production', from: 'merges', deploy: { kind: 'branch' }, check: 'c', soakMs: 0, approve: ['maya'], rollback: null };
+  const state = openFakeState();
+  const viewAt = (now) => ({ now, projects: [{ project: 'atlas', people: ['maya'], stages: [stage], forbids: [] }, { project: 'harbour', people: ['sam'], stages: [stage], forbids: [] }], items: [], controls: [], machines: [], stageRuns: [], approvals: [], log: [] });
+  const ask = (name, verb, project = 'atlas') => submit(state, { caller: { kind: 'session', name }, verb, args: { project, stage: 'production', commit: SHA('a') } }, 1000);
+  const mine = ask('lee', 'approve');
+  const other = ask('kim', 'approve');
+  const elsewhere = ask('lee', 'approve', 'harbour');
+  const pause = submit(state, { caller: { kind: 'session', name: 'lee' }, verb: 'pause', args: { project: 'atlas' } }, 1000);
+  applyRequests(state, viewAt, 2000, { keyboard: { person: 'maya', user: 'lee' } });
+  assert.deepEqual(life(state, mine), { state: 'applied', at: 2000, result: 'maya approved aaaaaaaaaaaa for production, said at the keyboard of the coordinator' });
+  assert.deepEqual(state.list('approvals').map((a) => [a.by, a.said]), [['maya', 'keyboard']]);
+  assert.deepEqual(state.since('requests', mine - 1)[0].caller, { kind: 'person', name: 'maya', said: 'keyboard' }, 'the log says who, and how');
+  assert.match(life(state, other).rule, /^a session is not a named person/, 'another unix user is a session still');
+  assert.match(life(state, elsewhere).rule, /^a session is not a named person/, 'for this project only: harbour does not list maya');
+  assert.deepEqual(state.since('requests', pause - 1)[0].caller, { kind: 'session', name: 'lee' }, 'a pause stays the session\'s');
+  const fleet = openFakeState();
+  const seq = submit(fleet, { caller: { kind: 'session', name: 'lee' }, verb: 'approve', args: { project: 'atlas', stage: 'production', commit: SHA('a') } }, 1000);
+  applyRequests(fleet, viewAt, 2000);
+  assert.match(life(fleet, seq).rule, /^a session is not a named person/, 'no keyboard person, as a fleet coordinator: never');
+});
+
 test('through the key of a person, the request is the person\'s, whatever the asked command claims', async () => {
   const root = mkdtempSync(join(tmpdir(), 'runline-ctl-'));
   const w = world();

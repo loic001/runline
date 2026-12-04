@@ -141,7 +141,7 @@ function stillNow(state, runner) {
 const mark = (state) => JSON.stringify([state.list('attempts').length, state.list('merges').map((m) => m.life.state), state.list('stageRuns').map((r) => r.life.state)]);
 
 /** What waits, and where each project's work is live, said at the end. */
-function whereThingsAre(state, snapshots) {
+function whereThingsAre(state, snapshots, keyboard) {
   const lines = [];
   const items = state.get('meta', 'items')?.items ?? {};
   const runs = state.list('stageRuns').sort((a, b) => a.seq - b.seq);
@@ -163,12 +163,34 @@ function whereThingsAre(state, snapshots) {
       const waiting = own.find((r) => r.life.state === 'awaiting-approval');
       lines.push(`  ${stage.name.padEnd(18)} ${live ? `${short(live.commit)} live${live.commit === snapshot.integrationHead ? `, the head of ${integration}` : ''}` : 'nothing live yet'}`);
       if (waiting) {
-        lines.push(`  ${''.padEnd(18)} ${short(waiting.commit)} waits for ${stage.approve.join(' or ')} to approve it, through their key:`,
+        const here = keyboard && stage.approve.includes(keyboard.person) && snapshot.work.people.includes(keyboard.person);
+        lines.push(`  ${''.padEnd(18)} ${short(waiting.commit)} waits for ${stage.approve.join(' or ')} to approve it, ${here ? 'here' : 'through their key'}:`,
           `  ${''.padEnd(18)}   runline work ctl approve --project ${project} --stage ${stage.name} --commit ${waiting.commit}`);
       }
     }
   }
   return lines;
+}
+
+/**
+ * Why `person` cannot sit at this keyboard, or null: every project run here must list them in
+ * `people`, as its work file in the folder says.
+ * @param {string} person
+ * @param {string[]} projects
+ */
+async function notAPersonOf(person, projects) {
+  for (const folder of projects) {
+    let text;
+    try {
+      text = await readFile(join(folder, WORK_FILE), 'utf8');
+    } catch {
+      return `${folder} has no ${WORK_FILE}: runline work local --as reads its people`;
+    }
+    const { work } = readWork(text);
+    if (!work) return `${WORK_FILE} of ${folder} is refused: runline work check says why`;
+    if (!work.people.includes(person)) return `${person} is not in people of ${work.project} (${work.people.join(', ') || 'none'}): runline work local --as names one of them`;
+  }
+  return null;
 }
 
 /**
@@ -187,6 +209,20 @@ export async function runLocal(args, io) {
   const root = resolve(cwd, option(args, '--root').at(-1) ?? '.');
   const projects = option(args, '--project').map((p) => resolve(cwd, p));
   if (!projects.length) projects.push(root);
+  const named = option(args, '--as');
+  if (named.length > 1) {
+    await complain('--as is given twice: one person sits at this keyboard. Nothing was started.\n');
+    return 2;
+  }
+  let keyboard = null;
+  if (named.length) {
+    const why = await notAPersonOf(named[0], projects);
+    if (why) {
+      await complain(`${why}. Nothing was started.\n`);
+      return 1;
+    }
+    keyboard = { person: named[0], user: env.USER || env.LOGNAME || 'unknown' };
+  }
   const path = join(root, FLEET_FILE);
   let text;
   try {
@@ -214,16 +250,16 @@ export async function runLocal(args, io) {
     snapshots.set(folder, snapshot);
     return snapshot;
   };
-  return hostCoordinator({ root, projects, machine: here.name, env, complain, readProject: remember, signal: io.signal }, async ({ state, coordinator, signal }) => {
+  return hostCoordinator({ root, projects, machine: here.name, env, complain, readProject: remember, keyboard, signal: io.signal }, async ({ state, coordinator, signal }) => {
     for (const folder of projects) {
       const said = await integrationOf(folder);
       if (said) await print(`${said}\n`);
     }
-    return runBoth({ root, here, env, print, complain, signal, state, coordinator, snapshots, TICK_MS });
+    return runBoth({ root, here, env, print, complain, signal, state, coordinator, snapshots, TICK_MS, keyboard });
   });
 }
 
-async function runBoth({ root, here, env, print, complain, signal, state, coordinator, snapshots, TICK_MS }) {
+async function runBoth({ root, here, env, print, complain, signal, state, coordinator, snapshots, TICK_MS, keyboard }) {
   const { clock } = await import('./clock.js');
   const { createRunner } = await import('./attempt.js');
   const { createMachine, onBattery } = await import('./machine.js');
@@ -259,7 +295,7 @@ async function runBoth({ root, here, env, print, complain, signal, state, coordi
   });
 
   const approversOf = (project, stage) => [...snapshots.values()].find((s) => s.work?.project === project)?.work.release?.stages.find((s) => s.name === stage)?.approve ?? [];
-  await say(`runline work local: the coordinator and ${here.name} in this process, ${many(here.slots, 'agent')} at once; attempts run in ${folder}`);
+  await say(`runline work local: the coordinator and ${here.name} in this process, ${many(here.slots, 'agent')} at once; ${keyboard ? `approvals typed at this keyboard count as ${keyboard.person}; ` : ''}attempts run in ${folder}`);
   // the machine's loop ends when this one does: at the end of the work, or when stopped
   const machineStop = new AbortController();
   const machineRun = agent.run(AbortSignal.any([signal, machineStop.signal]));
@@ -295,7 +331,7 @@ async function runBoth({ root, here, env, print, complain, signal, state, coordi
     for (const line of changesOf(last, seen(state), approversOf)) await say(line);
     if (ended) {
       await say('\nNothing more moves without a person:');
-      for (const line of whereThingsAre(state, [...snapshots.values()])) await say(line);
+      for (const line of whereThingsAre(state, [...snapshots.values()], keyboard)) await say(line);
       const { recordOf } = await import('./proof.js');
       await say(`\n${reportLines(reportOf(recordOf(state))).join('\n')}`);
     } else {
@@ -322,6 +358,9 @@ async function stopAll({ runner, agent, coordinator, machineRun, setHold }) {
 export const LOCAL_HELP = `runline work local: the coordinator and this machine in one process, with no ssh.
 
   runline work local
+    --as <person>         you, at this keyboard: one of people. A runline work ctl approve, refuse
+                          or repair typed by this unix user counts as that person, for the projects
+                          that list them, while this run holds the lock or at its next start
     --root <folder>       the folder of .runline/fleet.yaml and of the state; this one by default
     --project <folder>    a project's checkout, repeated; the root by default
 

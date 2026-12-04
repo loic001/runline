@@ -110,17 +110,37 @@ function verdictOf(request, view) {
   }
 }
 
+const AT_THE_KEYBOARD = new Set(['approve', 'refuse', 'repair']);
+
+/**
+ * Who a request is applied as. `keyboard`: the person a local run was started as (`runline work
+ * local --as maya`); a session of the same unix user then approves, refuses and repairs as that
+ * person, said at the keyboard, for a project whose people name them. A fleet coordinator has none.
+ * @param {import('./core/types.js').Request} request
+ * @param {import('./core/ctl-rules.js').CtlView} view
+ * @param {{ person: string, user: string } | null} keyboard
+ */
+function asApplied(request, view, keyboard) {
+  const { caller, verb, args } = request;
+  if (!keyboard || caller.kind !== 'session' || caller.name !== keyboard.user || !AT_THE_KEYBOARD.has(verb)) return request;
+  if (!view.projects.some((p) => p.project === args.project && p.people.includes(keyboard.person))) return request;
+  return { ...request, caller: { kind: 'person', name: keyboard.person, said: 'keyboard' } };
+}
+
 /**
  * Called by the coordinator's tick: applies pending requests in seq order through
  * core/ctl-rules.js decide, writes their effects and their life. Run twice, applies each once.
  * @param {import('./core/types.js').State} state
  * @param {(now: number) => import('./core/ctl-rules.js').CtlView} viewAt
  * @param {number} now
+ * @param {{ keyboard?: { person: string, user: string } | null }} [local]  `runline work local --as`'s person and unix user
  * @returns {void}
  */
-export function applyRequests(state, viewAt, now) {
-  for (const request of state.list('requests', (row) => row.life.state === 'pending')) {
-    const verdict = verdictOf(request, seen(viewAt(now), state));
+export function applyRequests(state, viewAt, now, { keyboard = null } = {}) {
+  for (const pending of state.list('requests', (row) => row.life.state === 'pending')) {
+    const view = seen(viewAt(now), state);
+    const request = asApplied(pending, view, keyboard);
+    const verdict = verdictOf(request, view);
     state.transaction(() => {
       if (verdict.ok) for (const effect of verdict.effects) write(state, effect, request, now);
       const life = verdict.ok ? { state: 'applied', at: now, result: verdict.result } : { state: 'refused', at: now, rule: verdict.rule };

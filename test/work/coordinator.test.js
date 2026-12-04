@@ -309,6 +309,14 @@ test('a second coordinator exits naming the holder of the lock, and changes noth
   rmSync(root, { recursive: true });
 });
 
+test('a fleet coordinator never takes --as: a person is counted through their key only', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'runline-as-'));
+  const said = [];
+  const code = await runCoordinator(['--root', root, '--as', 'maya'], { print: (t) => said.push(t), complain: (t) => said.push(t), cwd: root, hostname: 'alpha' });
+  assert.deepEqual([code, said.join('')], [2, 'runline work coordinator takes no --as: on a fleet a person approves through their own key. runline work local --as <person> is for one machine, at its keyboard.\n']);
+  rmSync(root, { recursive: true });
+});
+
 test('a fleet whose release machine is not the coordinator is refused at start, with what to change, and nothing is written', async () => {
   const root = mkdtempSync(join(tmpdir(), 'runline-release-'));
   mkdirSync(join(root, '.runline'));

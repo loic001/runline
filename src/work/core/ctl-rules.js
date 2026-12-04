@@ -58,7 +58,7 @@ const MAX_VALUE = 200;
 const LOG_LINES = 50;
 const LIVE = new Set(['ordered', 'running']);
 
-const nameOf = (caller) => (caller.kind === 'attempt' ? `attempt ${caller.attempt}` : caller.kind === 'session' ? `${caller.name} (session)` : caller.name);
+const nameOf = (caller) => (caller.kind === 'attempt' ? `attempt ${caller.attempt}` : caller.kind === 'session' ? `${caller.name} (session)` : caller.said === 'keyboard' ? `${caller.name} (at the keyboard)` : caller.name);
 const lastControl = (view, item) => view.controls.findLast((control) => control.item === item) ?? null;
 
 function control(request, view, kind, reason) {

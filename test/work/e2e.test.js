@@ -597,9 +597,9 @@ function pathWithoutSsh(t, top) {
   return bin;
 }
 
-async function local(w, { env = {}, signal } = {}) {
+async function local(w, { env = {}, signal, args = [] } = {}) {
   const out = [];
-  const code = await runLocal([], { print: (text) => out.push(text), complain: (text) => out.push(text), cwd: w.root, env: { ...w.env, PATH: process.env.PATH, ...env }, signal });
+  const code = await runLocal(args, { print: (text) => out.push(text), complain: (text) => out.push(text), cwd: w.root, env: { ...w.env, PATH: process.env.PATH, ...env }, signal });
   return { code, out: out.join('') };
 }
 
@@ -635,6 +635,33 @@ test('7.1: runline work local runs the coordinator and laptop in one process wit
   assert.deepEqual(w.deploys().filter((d) => d.stage === 'production').map((d) => d.commit), [head]);
   assert.match(again.out, new RegExp(`^live +${head.slice(0, 12)} in production$`, 'm'));
   assert.doesNotMatch(again.out, /^started /m, 'nothing ran twice');
+});
+
+test('local --as maya: an approval typed at this keyboard counts as maya, said so, at the next start; a person not in people is refused; ctl answers at once', async (t) => {
+  const w = world({ small: true });
+  t.after(() => rmSync(localFolder(w.root), { recursive: true, force: true }));
+  t.after(w.cleanup);
+  writeFileSync(join(w.root, '.runline/fleet.yaml'), LOCAL_FLEET);
+  const env = { USER: 'lee' };
+  const zoe = await local(w, { env, args: ['--as', 'zoe'] });
+  assert.deepEqual(zoe, { code: 1, out: 'zoe is not in people of atlas (maya, sam): runline work local --as names one of them. Nothing was started.\n' });
+  const first = await local(w, { env, args: ['--as', 'maya'] });
+  assert.equal(first.code, 0, first.out);
+  assert.match(first.out, /^runline work local: the coordinator and laptop in this process, 2 agents at once; approvals typed at this keyboard count as maya; attempts run in /m);
+  const head = w.integrationHead();
+  assert.equal(w.runsOf('production').at(-1).life.state, 'awaiting-approval');
+  assert.match(first.out, new RegExp(`waits for maya to approve it, here:\\n +runline work ctl approve --project atlas --stage production --commit ${head}\\n`));
+  const said = [];
+  const started = Date.now();
+  const asked = await runCtl(['approve', '--project', 'atlas', '--stage', 'production', '--commit', head], { cwd: w.root, env, print: (text) => said.push(text), complain: (text) => said.push(text) });
+  assert.equal(asked, 1);
+  assert.ok(Date.now() - started < 5_000, 'no 30 s wait');
+  assert.match(said.join(''), /^no coordinator runs here: request #\d+ is queued and is applied at the next start/);
+  const again = await local(w, { env, args: ['--as', 'maya'] });
+  assert.equal(again.code, 0, again.out);
+  assert.deepEqual(w.deploys().filter((d) => d.stage === 'production').map((d) => d.commit), [head]);
+  assert.deepEqual(w.state.list('approvals').map((a) => [a.by, a.said, a.commit]), [['maya', 'keyboard', head]]);
+  assert.equal(w.state.list('requests').at(-1).life.result, `maya approved ${head.slice(0, 12)} for production, said at the keyboard of the coordinator`);
 });
 
 test('7.1: runline work local refuses a fleet whose coordinator is another machine, and names it', async (t) => {

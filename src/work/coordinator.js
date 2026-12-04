@@ -70,6 +70,7 @@ export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, r
  * @property {(rows: Parameters<typeof statusOf>[0]) => Promise<void>} [writeStatus]  task 6.1, every 15 s; none: no status.json
  * @property {(line: string) => void} [say]   what went wrong in a worker or a project, for the person
  * @property {ReturnType<typeof createWake>} [wake]  ends the wait between two ticks when something the loop waits for happened
+ * @property {{ person: string, user: string } | null} [keyboard]  runline work local --as: whose word a session of `user` approves with (ctl applyRequests); never on a fleet
  */
 
 /**
@@ -112,7 +113,7 @@ export function createCoordinator(deps) {
 
     applyInbox(state, parts, now, { held: new Map(fleet.machines.map((m) => [m.name, accountsOf(fleet, m)])), say });
     const queues = snapshots.map((snapshot) => ({ snapshot, queue: parts.buildQueue({ work: snapshot.work, tasks: snapshot.tasks, active: activeItems(state, snapshot.work.project) }) }));
-    parts.applyRequests(state, (at) => ctlView(state, queues, fleet, at), now);
+    parts.applyRequests(state, (at) => ctlView(state, queues, fleet, at), now, { keyboard: deps.keyboard ?? null });
     if (state.get('meta', 'branches')) decide(fleet, queues, now);
 
     const stepping = [...workers];
@@ -606,14 +607,14 @@ export function reviewer(runner, wait) {
  *   idle: the stage commands and the merges started so far have ended (`merges: false`: the stage commands only);
  *   halt: the merges under way are given up, as by a process that dies, and a later coordinator runs them again
  */
-export function coordinatorOf({ clock, state, root, projects, machine, env, say, fleet, readProject = realReadProject, reviewWait }) {
+export function coordinatorOf({ clock, state, root, projects, machine, env, say, fleet, readProject = realReadProject, reviewWait, keyboard = null }) {
   // the merge reviews run outside the root, with the environment each merge gives (`checkEnv`); none given, nothing but PATH.
   // A review is read the moment its agent ends; two seconds is only the fallback
   const reviewEnded = createWake(clock);
   const review = reviewer(createRunner({ clock, folder: outsideRoot(root, join(checksFolder(root), 'reviews')), env: { PATH: env.PATH ?? '/usr/bin:/bin' }, onEnd: reviewEnded.ring }), reviewWait ?? (() => reviewEnded.wait(2_000)));
   const wake = createWake(clock);
   const workersOf = projectWorkers({ clock, state, root, env, review, onEnd: wake.ring, say });
-  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, wake, writeStatus: statusWriter(root) }), idle: workersOf.idle, halt: workersOf.halt, wake };
+  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, wake, writeStatus: statusWriter(root), keyboard }), idle: workersOf.idle, halt: workersOf.halt, wake };
 }
 
 /**
@@ -668,6 +669,10 @@ function option(args, name) {
 /** `runline work coordinator [--root <folder>] [--project <folder>]... [--machine <name>]`. Gives the exit code. */
 export async function runCoordinator(args, io) {
   const { print, complain, cwd = process.cwd(), hostname = osHostname() } = io;
+  if (args.some((arg) => arg === '--as' || arg.startsWith('--as='))) {
+    await complain('runline work coordinator takes no --as: on a fleet a person approves through their own key. runline work local --as <person> is for one machine, at its keyboard.\n');
+    return 2;
+  }
   const root = resolve(cwd, option(args, '--root').at(-1) ?? '.');
   const projects = option(args, '--project').map((p) => resolve(cwd, p));
   if (!projects.length) projects.push(cwd);
@@ -706,10 +711,11 @@ export async function runCoordinator(args, io) {
  * merge under way is given up, not waited for (its suite may take long, and the next start runs it
  * again), the stage commands end, the state closes and the lock is released. Gives `body`'s
  * exit code, or 1 when another coordinator holds the lock.
- * @param {{ root: string, projects: string[], machine: string, env: Record<string, string>, complain: (text: string) => void | Promise<void>, readProject?: (folder: string) => Promise<object>, signal?: AbortSignal }} options
+ * `keyboard`: the person `runline work local --as` names, with its unix user (applyRequests); a fleet coordinator gives none.
+ * @param {{ root: string, projects: string[], machine: string, env: Record<string, string>, complain: (text: string) => void | Promise<void>, readProject?: (folder: string) => Promise<object>, keyboard?: { person: string, user: string } | null, signal?: AbortSignal }} options
  * @param {(held: { state: ReturnType<typeof import('./state.js').openState>, coordinator: ReturnType<typeof coordinatorOf>, signal: AbortSignal }) => Promise<number>} body
  */
-export async function hostCoordinator({ root, projects, machine, env, complain, readProject, signal: outer }, body) {
+export async function hostCoordinator({ root, projects, machine, env, complain, readProject, keyboard = null, signal: outer }, body) {
   const { LOCK_FILE, takeLock, Held } = await import('./lock.js');
   let lock;
   try {
@@ -729,7 +735,7 @@ export async function hostCoordinator({ root, projects, machine, env, complain, 
     const { clock } = await import('./clock.js');
     const state = openState(join(root, STATE_FILE));
     try {
-      const coordinator = coordinatorOf({ clock, state, root, projects, machine, env, say: (line) => complain(`${line}\n`), readProject });
+      const coordinator = coordinatorOf({ clock, state, root, projects, machine, env, say: (line) => complain(`${line}\n`), readProject, keyboard });
       // sync and ctl ring this socket when they append what the loop waits for; without it, the loop ticks by its period
       const listener = await listenWake(join(root, WAKE_FILE), coordinator.wake.ring).catch(async (error) => {
         await complain(`the wake socket cannot listen (${error.message}): the loop ticks every ${TICK_MS / 1000} s only\n`);

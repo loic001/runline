@@ -199,7 +199,9 @@ function targetOf(args, view) {
 }
 
 const short = (commit) => commit.slice(0, 12);
-const NOT_A_PERSON = 'a session is not a named person, whatever its user name: approve, refuse and repair come through the key of a person, whose forced command names them';
+const NOT_A_PERSON = 'a session is not a named person, whatever its user name: approve, refuse and repair come through the key of a person, whose forced command names them, or at the keyboard of runline work local --as <person>';
+/** How a person's word came, when not through their key. */
+const saidAt = (caller) => (caller.said === 'keyboard' ? ', said at the keyboard of the coordinator' : '');
 
 /**
  * The verdict of a named person on one commit for one stage. Refused, with the rule: from an
@@ -236,8 +238,8 @@ const judge = (verdict) => (request, view) => {
   } else if (own.ran.has(args.commit) && !(own.busy?.commit === args.commit && own.busy.life.state === 'awaiting-approval')) {
     return no(`${stage.name} already ran ${short(args.commit)}: a verdict is given before a run`);
   }
-  const approval = { project: project.project, stage: stage.name, commit: args.commit, verdict, by: caller.name, at: view.now, request: request.seq };
-  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} ${verdict === 'approve' ? 'approved' : 'refused'} ${short(args.commit)} for ${stage.name}${offer}` };
+  const approval = { project: project.project, stage: stage.name, commit: args.commit, verdict, by: caller.name, at: view.now, request: request.seq, ...(caller.said && { said: caller.said }) };
+  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} ${verdict === 'approve' ? 'approved' : 'refused'} ${short(args.commit)} for ${stage.name}${offer}${saidAt(caller)}` };
 };
 
 /**
@@ -273,8 +275,8 @@ function repair(request, view) {
   if (stage.from === 'merges' && view.merges && !view.merges.some((m) => m.project === project.project && m.life.state === 'merged' && m.life.commit === args.commit)) {
     return no(`${short(args.commit)} is not merged into ${project.project}: a first stage takes merged commits`);
   }
-  const approval = { project: project.project, stage: stage.name, commit: args.commit, verdict: 'repair', by: caller.name, at: view.now, request: request.seq };
-  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} repairs ${stage.name} with ${short(args.commit)}: it is deployed, and ${stageBranch(stage.name)} moved to it` };
+  const approval = { project: project.project, stage: stage.name, commit: args.commit, verdict: 'repair', by: caller.name, at: view.now, request: request.seq, ...(caller.said && { said: caller.said }) };
+  return { ok: true, effects: [{ kind: 'approval', approval }], result: `${caller.name} repairs ${stage.name} with ${short(args.commit)}: it is deployed, and ${stageBranch(stage.name)} moved to it${saidAt(caller)}` };
 }
 
 /**

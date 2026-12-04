@@ -432,7 +432,12 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  *   attempt's records, then the suite's); red, its suite's record.
  */
 
-/** Who asked. Read from the forced command or the environment, never from the request. @typedef {{ kind: 'person', name: string } | { kind: 'session', name: string } | { kind: 'attempt', attempt: AttemptId }} Caller */
+/**
+ * Who asked. Read from the forced command or the environment, never from the request. A person
+ * with `said: 'keyboard'` is a session of a local run's unix user, applied as the person that run
+ * was started as (`runline work local --as`): it vouches for access to that user, not for a key.
+ * @typedef {{ kind: 'person', name: string, said?: 'keyboard' } | { kind: 'session', name: string } | { kind: 'attempt', attempt: AttemptId }} Caller
+ */
 
 /**
  * One `runline work ctl` call, appended by ctl, applied in `seq` order by the coordinator.
@@ -497,7 +502,7 @@ export const STAGE_MOVES = Object.freeze({
   'rolling-back>broken': 'E: the way back failed; a person is asked',
 });
 
-/** A person's verdict on one commit for one stage; `repair` names the commit that takes a broken stage out of `broken`. @typedef {{ project: string, stage: string, commit: Sha, verdict: 'approve' | 'refuse' | 'repair', by: string, at: Ms, request: number }} Approval */
+/** A person's verdict on one commit for one stage; `repair` names the commit that takes a broken stage out of `broken`; `said: 'keyboard'`, given at the keyboard of a local run, not through a key. @typedef {{ project: string, stage: string, commit: Sha, verdict: 'approve' | 'refuse' | 'repair', by: string, at: Ms, request: number, said?: 'keyboard' }} Approval */
 
 // ---------------------------------------------------------------- the state (part B)
 
