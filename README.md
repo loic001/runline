@@ -99,7 +99,7 @@ flowchart LR
   P["Plan: tasks.md"] --> Q["Coordinator<br/>one tick, event-driven"]
   Q -->|"orders, over ssh"| M1["Machine alpha"]
   Q -->|"orders, over ssh"| M2["Machine beta"]
-  M1 -->|"attempt, then review"| MQ["Merge queue<br/>full suite, one at a time"]
+  M1 -->|"attempt, then review"| MQ["Merge queue<br/>full suite, one at a time or in batches"]
   M2 -->|"attempt, then review"| MQ
   MQ --> I["Integration branch"]
   I --> S1["Development"] --> S2["Staging"]
@@ -157,6 +157,8 @@ Two runs of each setting agree within 0.1 %. No attempt failed. Against the prev
 - **No polling.** "Waiting for the next tick" fell from about 5 minutes a run to under 3 seconds.
 - **Back-to-back merges.** The gap between two merges fell from a median 4.5 seconds to 0.
 - **The longest chain first.** Time lost to a folder owned by another task fell from 3.9 to 7.8 minutes a run to about 3.2.
+
+**Merges in batches.** With `merge: { batch: 3 }` in the work file, up to three finished tasks share one full suite. On the same plan, interleaved against batches of one, the merge queue fell by about three quarters (10.5 and 11.9 min to 160 and 136 s) and production came 10 to 11 % sooner. No batch was red.
 
 What this does not show: a comparison with another tool, or a gain with real agents. No tool listed below was measured. If you need that number, `docs/proof.md` says how to rerun the measure on your own plan.
 
