@@ -118,3 +118,16 @@ The same four runs, `tools/measure-ab.sh` with the settings above, at runline `6
 | B2 | alpha 1 | 121.3 | 7.2 min | 980 s | 121.1, 7.2 min, 979 s |
 
 No attempt failed or was requeued; production ended on the integration head every time; `--compare` says each pair agrees within a tenth. Against integration 3, tasks an hour moved by −1.0 % to +0.2 % and time to production by −1.0 % to +0.8 %, the medians did not move: the wave cost nothing measurable. A1 started at load 10 to 13, three times the proof's, and lost 1 % at most.
+
+## Merges in batches of three
+
+Setting A only (alpha 2, beta 2), the settings above, at runline `005d13d` (branch `merge-batch-impl`) for every run. X is harbour `3f572d6` as it is (`merge.batch` 1, the merger as before); Y is the same harbour with `merge: { batch: 3 }` added and nothing else (`aab1c6d`, a local bench branch). Interleaved X1 Y1 X2 Y2, 2026-12-04, load at the starts 5.7 to 11.6.
+
+| Run | merge.batch | Tasks an hour | Ready to merged, median | The merge queue | Suite and review of the merge | Idle slot time | To production on the head |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| X1 | 1 | 201.1 | 3.4 min | 10.5 min | 6.5 min | 57 % | 666 s |
+| Y1 | 3 | 220.0 | 176 s | 160 s | 7.3 min | 53 % | 592 s |
+| X2 | 1 | 198.1 | 3.5 min | 11.9 min | 6.9 min | 57 % | 664 s |
+| Y2 | 3 | 212.6 | 166 s | 136 s | 7.3 min | 54 % | 598 s |
+
+29 merged each run, no attempt failed, no batch was red, production on the integration head every time. `--compare` says X1 and X2 agree within a tenth, and so do Y1 and Y2. Batches of three cut the merge queue by about three quarters, the median from ready to merged by about a fifth, and the time to production by 10 to 11 %; tasks an hour rose 7 to 9 %. A simulation calibrated on the runs above had predicted 17 % to the last merge: the order between tasks (about 67 min of item time in every run) now bounds the run, and batching does not shorten it.
