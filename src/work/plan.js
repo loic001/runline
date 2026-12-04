@@ -79,8 +79,13 @@ async function attempt({ spec, env }) {
       ended = resolve;
     });
     const runner = createRunner({ clock, folder: temp, env, onEnd: () => ended() });
+    // the agent leads its own process group: a person who stops the command stops it too
+    const stop = () => runner.stop(spec.id, 'person');
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
     runner.start(spec);
-    await end;
+    await end.finally(() => {
+      for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, stop);
+    });
     const [report] = runner.report();
     const log = runner.logs().map((chunk) => chunk.text).join('').trimEnd().split('\n').slice(-LOG_LINES).join('\n');
     if (report.state !== 'done') return { report, log };
@@ -221,7 +226,7 @@ export async function runPlan(args, io) {
   await print(`Planning ${change} with ${name}, in a temporary checkout of ${work.integration} at ${project.integrationHead.slice(0, 12)}.\n`);
   const ran = await attempt({ spec, env });
   if (ran.report.state !== 'done') {
-    const reason = ran.report.state === 'requeued' ? `stopped (${ran.report.why === 'usage' ? 'a usage limit' : ran.report.why})`
+    const reason = ran.report.state === 'requeued' ? (ran.report.why === 'usage' ? 'stopped at a usage limit' : 'was stopped')
       : ran.report.reason.kind === 'time-limit' ? `ran out of its time, ${work.agents.timeLimit.written}`
         : ran.report.reason.kind === 'no-commit' ? 'wrote nothing'
           : `ended with code ${ran.report.reason.code}`;

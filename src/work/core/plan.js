@@ -264,7 +264,8 @@ export function planProblems({ change, files, work }) {
   if (read) {
     const open = tasks.filter((task) => !task.done);
     const numbers = new Set(tasks.map((task) => task.task));
-    const ownedElsewhere = new Map(Object.entries(work.owners).filter(([other]) => other !== change)
+    // a folder has one owner in work.yaml: of another change, or of another group of this plan
+    const owned = new Map(Object.entries(work.owners).filter(([other]) => other !== change)
       .flatMap(([other, groups]) => Object.entries(groups).flatMap(([key, folders]) => folders.map((folder) => [sameFolder(folder), `${other} ${key}`]))));
     const bare = [...new Set(open.filter((task) => ownerKey(read.owners, task.task) === null).map((task) => task.group))];
     for (const one of bare) design(read.at, `group ${one} has no owner: every group with a task has an entry`);
@@ -274,8 +275,11 @@ export function planProblems({ change, files, work }) {
       owners[key] = [];
       for (const { line: at, folder } of folders) {
         if (!FOLDER.test(folder)) design(at, `owners "${key}": ${folder} is not a folder of the project (a path from its root, without ..)`);
-        else if (ownedElsewhere.has(sameFolder(folder))) design(at, `owners "${key}": ${folder} is owned by ${ownedElsewhere.get(sameFolder(folder))} already`);
-        else owners[key].push(sameFolder(folder));
+        else if (owned.has(sameFolder(folder))) design(at, `owners "${key}": ${folder} is owned by ${owned.get(sameFolder(folder))} already`);
+        else {
+          owned.set(sameFolder(folder), `${change} ${key}`);
+          owners[key].push(sameFolder(folder));
+        }
       }
     }
     for (const [task, { line, after }] of Object.entries(read.waits)) {

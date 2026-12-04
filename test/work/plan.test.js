@@ -3,6 +3,7 @@
 // a scripted planning agent (test/work/e2e/planner.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -390,4 +391,38 @@ test('e2e: a plan made while the coordinator runs places nothing until a person 
   // listed: its first task is placed, and the one that waits is not
   await w.until(() => planned(w.state).length > 0);
   assert.deepEqual([...new Set(planned(w.state).map((a) => a.item))], ['atlas/invoice-export/1.1']);
+});
+
+test('6.2: one folder given to two groups of the plan is a problem, as work.yaml would refuse it', () => {
+  const design = '# Design\n\n## Owners\n\n```yaml\n"1": [db/csv]\n"2": [db/csv/]\n```\n';
+  const { problems, owners } = planProblems({ change: 'invoice-export', files: filesOf('good', { 'design.md': design }), work: workOf() });
+  assert.deepEqual(problems.map((p) => [where([p])[0], p.message]), [['design.md:7', 'owners "2": db/csv/ is owned by invoice-export 1 already']]);
+  assert.deepEqual(owners, { 1: ['db/csv'], 2: [] });
+});
+
+test('6.1: a plan stopped by the person (SIGINT) stops its agent, copies nothing and ends with 1', async () => {
+  const p = project();
+  const dir = mkdtempSync(join(tmpdir(), 'runline-planner-'));
+  const child = spawn(process.execPath, [join(import.meta.dirname, '../../bin/runline.js'), 'work', 'plan', GOAL, '--change', 'invoice-export', '--root', p.repo.folder], {
+    env: { PATH: pathWithout(), HOME: tmpdir(), PLANNER: 'hang', PLANNER_DIR: dir }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let err = '';
+  child.stderr.on('data', (text) => { err += text; });
+  const ended = new Promise((resolve) => child.once('close', resolve));
+  const pidFile = join(dir, 'pid');
+  for (const end = Date.now() + 20_000; !existsSync(pidFile); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error('the planner never started');
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  child.kill('SIGINT');
+  assert.equal(await ended, 1, err);
+  assert.match(err, /The planning agent was stopped\. Nothing was copied\./);
+  const alive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.equal(alive(), false, 'the planner was stopped with the command');
+  assert.equal(existsSync(p.change()), false);
 });
