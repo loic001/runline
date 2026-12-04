@@ -58,3 +58,28 @@ Read first: `docs/work-architecture.md`, section "runline-runners", then `founda
 | 7.1 | `e2e.test.js` "7.1: ..." (three): merges, stages and a restart after maya approves with no `ssh` on the PATH; another coordinator refused; Ctrl-C then a restart. `local.test.js` (refusals, help) |
 | 7.2 | `init.test.js` "7.2: ..." and "an empty folder ..."; the first test still holds that a converted file gives no slots |
 | 8.1 | `docs.test.js`: every yaml example read; "the first run ..." runs the commands as written; "the tags of docs/work.md ..." |
+
+## The newcomer's path on the demo, timed
+
+`RUNLINE_DEMO=../runline-demo node --test test/work/newcomer.test.js`, on this Mac (shared with the other builders' runs), demo at 9c097ed, `SCRIPTED_MS=300 SLOW=0`:
+
+| Step | Time |
+| --- | --- |
+| `runline work local`, first run: 29 tasks merged, dev and staging on the head, production waiting for maya | 426 s |
+| maya's approval through her forced command, no coordinator running (ctl waits 30 s, then says queued) | 30 s |
+| `runline work local` again: production deployed and checked | 6 s |
+| the whole test | 467 s |
+
+The same first run by hand, with less else on the machine, took about 5 minutes; its report: 29 tasks merged in 3.5 min, the largest limiter the order of the plans (63 % of ready to merged), then "no machine could take it" (15 %), which is the load the machine measured. The last minute is staging's 60 s soak of the final head. A first run that failed on the way left the demo's services up, because each stage runs in a checkout of its own and the test looked for them in the wrong folder; the test now gives `ENVS_DIR` and stops them by `deploy/stop.sh all`.
+
+## `npm test`, whole
+
+| Head | Tests | Pass | Fail | Skipped |
+| --- | --- | --- | --- | --- |
+| 6636294 + the newcomer test's fix | 1617 | 1616 | 0 | 1 (the newcomer's test, without `RUNLINE_DEMO`) |
+
+## Unverified
+
+- A real agent: every run here is scripted.
+- A remote machine syncing over ssh to a `runline work local` coordinator: the protocol allows it, no test runs it.
+- Linux; the machine folder in a temporary folder that the system cleans between two runs (the next start then finds no record and the coordinator requeues what it lost).

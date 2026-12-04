@@ -50,12 +50,12 @@ test('the newcomer\'s path: init then local on a fresh clone of harbour merges e
   git(top, 'clone', '-q', '--bare', DEMO, remote);
   git(top, 'clone', '-q', remote, harbour);
   const env = {
-    ...process.env, DEPLOY_TOKEN: 'harbour-local', SCRIPTED_MS: '300', SLOW: '0',
+    // each stage runs in a checkout of its own: ENVS_DIR puts the three services' folders in one place
+    ...process.env, DEPLOY_TOKEN: 'harbour-local', SCRIPTED_MS: '300', SLOW: '0', ENVS_DIR: join(top, 'envs'),
     PORT_DEV: String(await freePort()), PORT_STAGING: String(await freePort()), PORT_PRODUCTION: String(await freePort()),
   };
-  const clone = join(harbour, '.runline/clones/harbour');
   t.after(() => {
-    if (existsSync(join(clone, 'deploy/stop.sh'))) execFileSync(join(clone, 'deploy/stop.sh'), ['all'], { cwd: clone, env, stdio: 'ignore' });
+    execFileSync(join(harbour, 'deploy/stop.sh'), ['all'], { cwd: harbour, env, stdio: 'ignore' });
     rmSync(localFolder(harbour), { recursive: true, force: true });
     rmSync(top, { recursive: true, force: true });
   });
@@ -70,9 +70,9 @@ test('the newcomer\'s path: init then local on a fresh clone of harbour merges e
   const head = git(remote, 'rev-parse', 'integ/main');
   const open = PLANS.flatMap((plan) => git(remote, 'show', `integ/main:openspec/changes/${plan}/tasks.md`).split('\n').filter((line) => line.startsWith('- [ ] ')).map((line) => `${plan} ${line.split(' ')[3]}`));
   assert.deepEqual(open, ['booking-flow 4.1', 'booking-flow 4.2', 'service-surface 2.4', 'service-surface 2.5'], 'only the tasks of maya and those after them are open');
-  const live = (stage) => readFileSync(join(clone, '.envs', stage, 'history'), 'utf8').trim().split('\n').at(-1);
+  const live = (stage) => readFileSync(join(env.ENVS_DIR, stage, 'history'), 'utf8').trim().split('\n').at(-1);
   assert.deepEqual([live('dev'), live('staging')], [head, head], 'dev and staging serve the head of integ/main');
-  assert.equal(existsSync(join(clone, '.envs/production/history')), false, 'nothing reaches production before maya approves');
+  assert.equal(existsSync(join(env.ENVS_DIR, 'production/history')), false, 'nothing reaches production before maya approves');
   assert.match(first.out, /^integ\/main was not on the remote: made from its default branch at [0-9a-f]{12}; finished work is merged there$/m);
   assert.match(first.out, /^merged +harbour\/berth-inventory\/1\.1 as [0-9a-f]{12}$/m);
   assert.match(first.out, new RegExp(`^ +runline work ctl approve --project harbour --stage production --commit ${head}$`, 'm'));
