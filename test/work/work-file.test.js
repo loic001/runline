@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WORK_FILE, describeWork, formatProblem, readWork } from '../../src/work/core/index.js';
-import { AGENT_COMMAND_DEFAULT } from '../../src/work/core/work-file.js';
+import { AGENT_COMMAND_DEFAULT, agentsOf, reviewerOf } from '../../src/work/core/work-file.js';
 import { CLASSES, SECRETS, SECRET_PARTS, assertMarked, fixtures, plain } from './fixtures.js';
 
 const ALL = fixtures('work');
@@ -253,4 +253,65 @@ test('check tells the stages in order and the agent command, and the docs show w
   const docs = readFileSync(join(import.meta.dirname, '../../docs/work.md'), 'utf8');
   for (const line of RELEASE_LINES.slice(2)) assert.ok(docs.includes(line), line);
   assert.ok(docs.includes('`agents.command`') && docs.includes(AGENT_COMMAND_DEFAULT));
+});
+
+// ---------------------------------------------------------------- agents and named checks (runline-runners 1.1)
+
+test('1.1: a file without agents.use reads as before, and agentsOf gives its one agent with every default', () => {
+  for (const name of ['ok-smallest', 'ok-whole', 'ok-release']) {
+    const { work, defaults } = read(name);
+    assert.deepEqual(Object.keys(work.agents), ['rules', 'timeLimit', 'attempts', 'command'], name);
+    assert.deepEqual(Object.keys(work.tests), ['full', 'folders'], name);
+    assert.ok(!defaults.some((d) => /^agents\.(use|default|review|fixes)$|^tests\.named$/.test(d.key)), name);
+  }
+  assert.deepEqual(agentsOf(read('ok-smallest').work), {
+    use: { default: { name: 'default', runner: 'claude', model: null, effort: null, command: null } }, default: 'default', review: null, fixes: 2, named: {},
+  });
+  assert.equal(agentsOf(read('ok-release').work).use.default.command, 'node scripts/agent.mjs {file}', 'agents.command is the one agent');
+});
+
+test('1.1: the two-runner file of the design is read, with its named checks, its fix rounds and the defaults it names', () => {
+  const { work, defaults, problems } = read('ok-agents');
+  assert.deepEqual(problems, []);
+  assert.deepEqual(work.tests.named, { e2e: 'npm run e2e', types: 'npm run typecheck' });
+  assert.deepEqual(work.agents, {
+    rules: '.runline/rules.md', timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3, command: null, fixes: 2,
+    use: {
+      careful: { name: 'careful', runner: 'claude', model: 'opus', effort: 'high', command: null },
+      quick: { name: 'quick', runner: 'codex', model: 'gpt-5-codex', effort: 'low', command: null },
+      codegen: { name: 'codegen', runner: 'script', model: null, effort: null, command: 'npm run db:generate' },
+    },
+    default: 'careful', review: 'careful',
+  });
+  assert.ok(!defaults.some((d) => d.key === 'agents.command'), 'agents.use is the agent: no default agent is named');
+  const plan = agentsOf(work);
+  assert.deepEqual([Object.keys(plan.use), plan.default, plan.review, plan.fixes, plan.named.e2e], [['careful', 'quick', 'codegen'], 'careful', 'careful', 2, 'npm run e2e']);
+  const own = read('ok-agents-own-line');
+  assert.deepEqual(own.problems, []);
+  assert.deepEqual(agentsOf(own.work), {
+    use: { local: { name: 'local', runner: 'opencode', model: 'qwen3-coder', effort: null, command: 'opencode run --model {model} --file {file}' } }, default: 'local', review: null, fixes: 0, named: {},
+  });
+  assert.deepEqual(own.defaults.filter((d) => d.key.startsWith('agents.')).map((d) => d.key), ['agents.rules', 'agents.timeLimit', 'agents.attempts', 'agents.default', 'agents.review']);
+});
+
+test('1.1: every refusal of agents and named checks names its file, its line and its key, all at once', () => {
+  for (const name of ['no-agents-shapes', 'only-agents-unknown']) {
+    const { work, problems } = readWork(fixture(name).text, { file: '.runline/work.yaml' });
+    assert.equal(work, null);
+    assertMarked(assert, fixture(name), problems);
+    assert.ok(problems.every((p) => p.file === '.runline/work.yaml'));
+  }
+});
+
+test('1.1: the review runs on an agent of another runner when the project has two, else on agents.review, else the default', () => {
+  const plan = agentsOf(read('ok-agents').work);
+  assert.equal(reviewerOf(plan, 'careful'), 'quick', 'claude work: the codex agent looks again');
+  assert.equal(reviewerOf(plan, 'quick'), 'careful', 'codex work: agents.review, of another runner');
+  assert.equal(reviewerOf(plan, 'codegen'), null, 'a script has no review attempt');
+  const one = { ...plan, use: { careful: plan.use.careful, deep: { ...plan.use.careful, name: 'deep', model: 'opus-max' }, codegen: plan.use.codegen } };
+  assert.equal(reviewerOf({ ...one, review: 'deep' }, 'careful'), 'deep', 'one runner: agents.review');
+  assert.equal(reviewerOf({ ...one, review: null }, 'deep'), 'careful', 'one runner, no agents.review: the default');
+  assert.equal(reviewerOf(agentsOf(read('ok-smallest').work), 'default'), 'default');
+  const three = { ...plan, review: null, default: 'codegen', use: { codegen: plan.use.codegen, careful: plan.use.careful, quick: plan.use.quick, other: { ...plan.use.quick, name: 'other' } } };
+  assert.equal(reviewerOf(three, 'quick'), 'careful', 'neither review nor default of another runner: the first such agent in the file');
 });

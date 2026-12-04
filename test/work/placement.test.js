@@ -231,6 +231,7 @@ test('on a snapshot of a plan, the queue and placement agree: the chain takes th
   const work = {
     version: 1, project: 'atlas', integration: 'integ/main', people: [], numbered: {}, tests: { full: 'npm test', folders: {} },
     run: [{ change: 'billing', waits: [] }], owners: { billing: { 1: ['packages/api'], 3: ['packages/api/src/routes/meta'] } },
+    agents: { rules: null, timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3, command: null },
   };
   const queue = buildQueue({ work, tasks: { billing: tasksMd([['1. Api', ['1.1 Done', true], ['1.2 Quotes', false], ['1.3 Bookings', false]], ['3. Meta', ['3.1 Version', true], ['3.2 Stats', false]]]) }, active: [] });
   const runs = queue.items.filter((i) => !i.wait).map((i) => behindRun(i.task, i.folders, i.behind));

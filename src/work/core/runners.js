@@ -19,6 +19,9 @@ export const RUNNERS = Object.freeze({
   script: Object.freeze({ line: null, model: false, effort: false, account: false, readers: 'none' }),
 });
 
+/** The efforts a runner that takes one may be given. */
+export const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
+
 /** The runners, in the order of the table. */
 export const RUNNER_NAMES = Object.freeze(Object.keys(RUNNERS));
 

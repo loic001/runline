@@ -15,15 +15,16 @@ const workOf = (over = {}) => ({
 });
 const run = (...changes) => changes.map((change) => (typeof change === 'string' ? { change, waits: [] } : change));
 const ids = (queue) => queue.items.map((i) => i.id);
+const NO_TAGS = { agent: null, checks: [], research: false };
 
 // ---------------------------------------------------------------- 2.1
 
 test('readTasks gives each numbered task with its group, title, heading and tick', () => {
   const text = tasksMd([['1. Store', ['1.1 Make the table', true], ['1.2 Fill the table', false]], ['2. Read', ['2.1 Read the table', false]]]);
   assert.deepEqual(readTasks(text, 'billing'), [
-    { change: 'billing', task: '1.1', group: '1', title: 'Make the table', heading: '1. Store', done: true },
-    { change: 'billing', task: '1.2', group: '1', title: 'Fill the table', heading: '1. Store', done: false },
-    { change: 'billing', task: '2.1', group: '2', title: 'Read the table', heading: '2. Read', done: false },
+    { change: 'billing', task: '1.1', group: '1', title: 'Make the table', heading: '1. Store', done: true, line: 5, tags: NO_TAGS },
+    { change: 'billing', task: '1.2', group: '1', title: 'Fill the table', heading: '1. Store', done: false, line: 6, tags: NO_TAGS },
+    { change: 'billing', task: '2.1', group: '2', title: 'Read the table', heading: '2. Read', done: false, line: 10, tags: NO_TAGS },
   ]);
 });
 
@@ -51,7 +52,7 @@ test('one item per open task of a listed change, none for a ticked task, an arch
 test('an item carries its change, task, group, title and rank; the tick seen after a merge removes it', () => {
   const before = { work: workOf(), tasks: { billing: tasksMd([['1. S', ['1.1 Make it', false], ['1.2 Fill it', false]]]) }, active: [] };
   const [first] = buildQueue(before).items;
-  assert.deepEqual({ ...first }, { id: 'atlas/billing/1.1', project: 'atlas', change: 'billing', task: '1.1', group: '1', title: 'Make it', folders: [], numbered: [], rank: 0, behind: 1, wait: null });
+  assert.deepEqual({ ...first }, { id: 'atlas/billing/1.1', project: 'atlas', change: 'billing', task: '1.1', group: '1', title: 'Make it', folders: [], numbered: [], rank: 0, behind: 1, agent: 'default', checks: [], research: false, wait: null });
   const after = { ...before, tasks: { billing: tasksMd([['1. S', ['1.1 Make it', true], ['1.2 Fill it', false]]]) } };
   assert.deepEqual(ids(buildQueue(after)), ['atlas/billing/1.2']);
   assert.equal(buildQueue(after).items[0].wait, null, 'with the task before ticked, it no longer waits');
@@ -302,4 +303,85 @@ test('two items that want one folder: the one with more behind it ranks first, w
   const reversed = workOf({ run: run('service'), owners: { service: { 1: ['packages/api/src/routes/meta'], 3: ['packages/api'] } } });
   const flipped = { service: tasksMd([['1. Meta', ['1.2 Stats', false]], ['3. Api', ['3.3 Bookings', false], ['3.4 Cancel', false]]]) };
   assert.equal(buildQueue({ work: reversed, tasks: flipped, active: [] }).items[0].id, 'atlas/service/3.3', 'written later, ranked first: one task waits behind it');
+});
+
+// ---------------------------------------------------------------- tags (runline-runners 1.3)
+
+const DESIGN_TASKS = `# Tasks
+
+## 1. Client [agent: codegen]
+
+- [ ] 1.1 Generate the client from the schema
+
+## 2. Invoices page [agent: quick]
+
+- [ ] 2.1 Show the invoices, and verify the list is paged [check: e2e]
+  - Note: the table of the design.
+- [ ] 2.2 Find which totals the old page rounds, and write them down [research]
+  - Note: 2.3 reads it.
+- [ ] 2.3 Round the totals as the old page did [agent: careful] [check: types]
+
+## 3. Wording (a person) [agent: quick]
+
+- [ ] 3.1 Choose the words of the invoice
+`;
+const AGENTS = {
+  tests: { full: 'npm test', folders: {}, named: { e2e: 'npm run e2e', types: 'npm run typecheck' } },
+  agents: {
+    rules: null, timeLimit: { ms: 7_200_000, written: '2h' }, attempts: 3, command: null,
+    use: {
+      careful: { name: 'careful', runner: 'claude', model: 'opus', effort: 'high', command: null },
+      quick: { name: 'quick', runner: 'codex', model: 'gpt-5-codex', effort: 'low', command: null },
+      codegen: { name: 'codegen', runner: 'script', model: null, effort: null, command: 'npm run db:generate' },
+    },
+    default: 'careful', review: 'careful',
+  },
+  owners: { billing: { 1: ['packages/db'], 2: ['apps/web/src/billing'], 3: ['docs'] } },
+};
+
+test('1.3: tags at the end of a heading or a task line are read and taken off the titles', () => {
+  const tasks = readTasks(DESIGN_TASKS, 'billing');
+  assert.deepEqual(tasks.map((t) => [t.task, t.title, t.heading, t.line, t.tags]), [
+    ['1.1', 'Generate the client from the schema', '1. Client', 5, { agent: 'codegen', checks: [], research: false }],
+    ['2.1', 'Show the invoices, and verify the list is paged', '2. Invoices page', 9, { agent: 'quick', checks: ['e2e'], research: false }],
+    ['2.2', 'Find which totals the old page rounds, and write them down', '2. Invoices page', 11, { agent: 'quick', checks: [], research: true }],
+    ['2.3', 'Round the totals as the old page did', '2. Invoices page', 13, { agent: 'careful', checks: ['types'], research: false }],
+    ['3.1', 'Choose the words of the invoice', '3. Wording (a person)', 17, { agent: 'quick', checks: [], research: false }],
+  ]);
+  const one = readTasks('## 4. Both [check: e2e] [research]\n\n- [ ] 4.1 Read and check [check: types, e2e]  \n- [ ] 4.2 Words [not a tag] in a [title]\n', 'billing');
+  assert.deepEqual(one.map((t) => [t.title, t.heading, t.tags]), [
+    ['Read and check', '4. Both', { agent: null, checks: ['e2e', 'types'], research: true }],
+    ['Words [not a tag] in a [title]', '4. Both', { agent: null, checks: ['e2e'], research: true }],
+  ]);
+});
+
+test('1.3: each task gets its agent, its checks and its research flag; a person heading still waits; the default runs a task that names none', () => {
+  const queue = buildQueue({ work: workOf(AGENTS), tasks: { billing: DESIGN_TASKS } });
+  const by = Object.fromEntries(queue.items.map((i) => [i.task, [i.title, i.agent, i.checks, i.research]]));
+  assert.deepEqual(by, {
+    1.1: ['Generate the client from the schema', 'codegen', [], false],
+    2.1: ['Show the invoices, and verify the list is paged', 'quick', ['e2e'], false],
+    2.2: ['Find which totals the old page rounds, and write them down', 'quick', [], true],
+    2.3: ['Round the totals as the old page did', 'careful', ['types'], false],
+  });
+  assert.deepEqual(queue.persons.map((p) => [p.task, p.title]), [['3.1', 'Choose the words of the invoice']], '(a person) before a tag still waits');
+  const plain = buildQueue({ work: workOf(), tasks: { billing: tasksMd([['1. Store', ['1.1 Make the table', false]]]) } });
+  assert.deepEqual([plain.items[0].agent, plain.items[0].checks, plain.items[0].research], ['default', [], false]);
+});
+
+test('1.3: an unknown agent or check, or research on a script, makes only that task wait for a person, with its line', () => {
+  const text = `## 1. Client
+
+- [ ] 1.1 Make the client [agent: careless]
+- [ ] 1.2 Check the client [check: e2e, lint]
+- [ ] 1.3 Study the client [agent: codegen] [research]
+- [ ] 1.4 Ship the client
+`;
+  const queue = buildQueue({ work: workOf({ ...AGENTS, owners: {} }), tasks: { billing: text } });
+  assert.deepEqual(queue.persons.map((p) => [p.task, p.line, p.reason]), [
+    ['1.1', 3, 'names the agent careless, which agents.use does not declare: openspec/changes/billing/tasks.md:3'],
+    ['1.2', 4, 'names the check lint, which tests.named does not declare: openspec/changes/billing/tasks.md:4'],
+    ['1.3', 5, 'is research on codegen, a script agent: a script cannot answer in words: openspec/changes/billing/tasks.md:5'],
+  ]);
+  assert.deepEqual(queue.items.map((i) => [i.task, i.wait?.kind ?? null]), [['1.4', 'order']], 'the other tasks of the change are still items');
 });

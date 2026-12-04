@@ -3,7 +3,8 @@
 // Pure: a snapshot of the project in, a Queue out. Built by tasks 2.1 to 2.4.
 
 import { itemId, parseItemId } from './types.js';
-import { sameFolder } from './work-file.js';
+import { agentsOf, sameFolder } from './work-file.js';
+import { RUNNERS } from './runners.js';
 
 /** @typedef {import('./types.js').Task} Task */
 /** @typedef {import('./types.js').Item} Item */
@@ -25,27 +26,72 @@ const CHECKBOX = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]\s*(\S.*)$/;
 const NUMBERED = /^(\d+(?:\.\d+){0,2})\.?\s+(\S.*)$/;
 const TASK = /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){0,2}$/;
 
+const TAG = /\s*\[\s*(?:agent:\s*([^\][,\s]+)|check:\s*([^\][]*[^\][\s])|(research))\s*\]\s*$/i;
+
 /**
- * The tasks of one tasks.md, with their group and heading. 2.1.
+ * The tags at the end of a heading or a task line (`[agent: <name>]`, `[check: <name>, ...]`,
+ * `[research]`), read from the end, and the words before them. Anything else in brackets is words.
+ * @param {string} words
+ * @returns {{ text: string, tags: import('./types.js').TaskTags }}
+ */
+function tagsOf(words) {
+  const tags = { agent: null, checks: [], research: false };
+  let text = words;
+  for (let got = TAG.exec(text); got; got = TAG.exec(text)) {
+    if (got[1] && tags.agent === null) tags.agent = got[1];
+    if (got[2]) tags.checks.unshift(...got[2].split(',').map((name) => name.trim()).filter(Boolean));
+    if (got[3]) tags.research = true;
+    text = text.slice(0, got.index);
+  }
+  return { text: text.trim(), tags };
+}
+
+/**
+ * The tasks of one tasks.md, with their group, heading, line and tags. A task's agent is its own
+ * tag over its heading's; its checks are both, the heading's first; it is research when either says so. 2.1.
  * @param {string} text
  * @param {string} change
  * @returns {Task[]}
  */
 export function readTasks(text, change) {
   const found = new Map();
-  let heading = '';
-  for (const line of String(text).split(/\r?\n/)) {
+  let heading = { text: '', tags: tagsOf('').tags };
+  String(text).split(/\r?\n/).forEach((line, i) => {
     const head = line.match(/^##\s+(\S.*?)\s*$/);
     if (head) {
-      heading = head[1];
-      continue;
+      heading = tagsOf(head[1]);
+      return;
     }
     const [, tick, rest] = line.match(CHECKBOX) ?? [];
     const [, task, title] = rest?.match(NUMBERED) ?? [];
-    if (!task || !TASK.test(task) || found.has(task)) continue;
-    found.set(task, { change, task, group: task.split('.')[0], title: title.trim(), heading, done: /x/i.test(tick) });
-  }
+    if (!task || !TASK.test(task) || found.has(task)) return;
+    const own = tagsOf(title);
+    const tags = {
+      agent: own.tags.agent ?? heading.tags.agent,
+      checks: [...new Set([...heading.tags.checks, ...own.tags.checks])],
+      research: own.tags.research || heading.tags.research,
+    };
+    found.set(task, { change, task, group: task.split('.')[0], title: own.text, heading: heading.text, done: /x/i.test(tick), line: i + 1, tags });
+  });
   return [...found.values()];
+}
+
+/**
+ * Why a task's tags make it wait for a person, or null: an agent or a check work.yaml does not
+ * declare, or research on an agent that runs no model.
+ * @param {Task} task
+ * @param {import('./types.js').AgentPlan} plan
+ * @returns {string | null}
+ */
+function tagReason(task, plan) {
+  const where = `openspec/changes/${task.change}/tasks.md:${task.line}`;
+  const { agent, checks, research } = task.tags ?? { agent: null, checks: [], research: false };
+  if (agent !== null && !Object.hasOwn(plan.use, agent)) return `names the agent ${agent}, which agents.use does not declare: ${where}`;
+  const unknown = checks.find((name) => !Object.hasOwn(plan.named, name));
+  if (unknown !== undefined) return `names the check ${unknown}, which tests.named does not declare: ${where}`;
+  const runner = plan.use[agent ?? plan.default]?.runner;
+  if (research && runner && !RUNNERS[runner].model) return `is research on ${agent ?? plan.default}, a ${runner} agent: a ${runner} cannot answer in words: ${where}`;
+  return null;
 }
 
 /**
@@ -80,6 +126,7 @@ export function buildQueue({ work, tasks, active = [] }) {
     return at ? [{ id, folders: foldersOf(at.change, at.task) }] : [];
   });
 
+  const plan = agentsOf(work);
   const items = [];
   const persons = [];
   const refused = [];
@@ -106,6 +153,11 @@ export function buildQueue({ work, tasks, active = [] }) {
         persons.push({ change, task: task.task, title: task.title, reason });
         continue;
       }
+      const tagged = tagReason(task, plan);
+      if (tagged) {
+        persons.push({ change, task: task.task, title: task.title, reason: tagged, line: task.line });
+        continue;
+      }
       const id = itemId(project, change, task.task);
       const folders = foldersOf(change, task.task);
       // of the tasks it waits for, the first still open
@@ -115,6 +167,7 @@ export function buildQueue({ work, tasks, active = [] }) {
         id, project, change, task: task.task, group: task.group, title: task.title, folders,
         numbered: Object.keys(work.numbered).filter((name) => folders.some((f) => holds(sameFolder(f), sameFolder(work.numbered[name].folder)))),
         rank: items.length, behind: 0,
+        agent: task.tags.agent ?? plan.default, checks: [...task.tags.checks], research: task.tags.research,
         wait: before ? { kind: 'order', after: itemId(project, change, before.task) }
           : needs ? { kind: 'depends', after: itemId(project, needs.change, needs.task) }
             : other ? { kind: 'owner', busy: other.id, folder: foldersOverlap(folders, other.folders) } : null,

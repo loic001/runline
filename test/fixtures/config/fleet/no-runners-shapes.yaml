@@ -1,0 +1,10 @@
+version: 1
+accounts:
+  main: subscription
+  build: { kind: subscription, runner: script }   #! accounts.build.runner | takes claude, codex or opencode
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/runline
+    account: []   #! machines.alpha.account | lists no account
+    slots: 4

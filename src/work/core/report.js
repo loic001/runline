@@ -4,7 +4,8 @@ import { printable } from './secret.js';
 import { parseItemId, stageBranch } from './types.js';
 import { byRoom } from './placement.js';
 import { buildQueue, foldersOverlap, touchingTicks } from './queue.js';
-import { sameFolder } from './work-file.js';
+import { agentsOf, sameFolder } from './work-file.js';
+import { RUNNERS } from './runners.js';
 
 const LABEL = 11;
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -50,22 +51,43 @@ export function describeWork(work, defaults, file) {
     `${file}: read. Project ${work.project}; finished work is merged into ${work.integration}.`,
     ...row('run', [run.length ? run.map((item) => item.change).join(', then ') : 'nothing: no change is listed', ...waits]),
     ...(people.length ? row('people', [people.join(', ')]) : []),
-    ...row('tests', [`full: ${tests.full}`, ...Object.entries(tests.folders).map(([folder, command]) => `${folder}: ${command}`)]),
+    ...row('tests', [`full: ${tests.full}`, ...Object.entries(tests.folders).map(([folder, command]) => `${folder}: ${command}`),
+      ...Object.entries(tests.named ?? {}).map(([name, command]) => `check ${name}: ${command}`)]),
     ...(owned.length ? row('owners', owned) : []),
     ...row('numbered', Object.entries(numbered).map(([name, { folder, name: files }]) => `${name}: ${folder.replace(/\/$/, '')}/${files}`)),
-    ...row('agents', [`${agents.rules ? `rules ${agents.rules}` : 'no rules of the project'}, ${agents.timeLimit.written} at most for one attempt, ${many(agents.attempts, 'attempt')} for a task`,
-      ...(agents.command ? [`agent: ${agents.command}`] : [])]),
+    ...row('agents', agentLines(work)),
     ...row('guard', guarded),
     ...(release ? row('release', release.stages.map(stageLine)) : []),
     ...defaultsOf(defaults, 'none, every section is written'),
   ]);
 }
 
+/**
+ * The agents row: as before for a file without agents.use or agents.fixes; with them, the fix
+ * rounds, each agent with its runner, and who reviews.
+ */
+function agentLines(work) {
+  const { agents } = work;
+  const plan = agentsOf(work);
+  const rounds = agents.use || agents.fixes !== undefined ? `, ${many(plan.fixes, 'fix round')} before a failure counts` : '';
+  const head = `${agents.rules ? `rules ${agents.rules}` : 'no rules of the project'}, ${agents.timeLimit.written} at most for one attempt, ${many(agents.attempts, 'attempt')} for a task${rounds}`;
+  if (!agents.use) return [head, ...(agents.command ? [`agent: ${agents.command}`] : [])];
+  const told = (agent) => (RUNNERS[agent.runner].line ? [agent.model && `model ${agent.model}`, agent.effort && `effort ${agent.effort}`, agent.command && `runs ${agent.command}`] : [`runs ${agent.command}`]);
+  const each = Object.values(plan.use).map((agent) => `${agent.name}: ${[agent.runner, ...told(agent)].filter(Boolean).join(', ')}${agent.name === plan.default ? '; the default' : ''}`);
+  const families = new Set(Object.values(plan.use).filter((agent) => RUNNERS[agent.runner].line).map((agent) => agent.runner));
+  const first = plan.review ?? plan.default;
+  const reviews = families.size > 1 ? `reviews: an agent of another runner than the work's; ${first} when it is one` : `reviews: ${first}`;
+  return [head, ...each, reviews];
+}
+
 const reach = (machine) => (machine.local ? 'this machine' : `over ssh ${machine.ssh} in ${machine.root}`);
 
 /** The lines that tell a fleet file as it was read. */
 export function describeFleet(fleet, defaults, file) {
-  const accounts = Object.entries(fleet.accounts).map(([label, { kind, monthlyCap }]) => `${label} (${kind}${monthlyCap ? `, ${monthlyCap.written} a month at most` : ''})`);
+  const accounts = Object.entries(fleet.accounts).map(([label, { kind, monthlyCap, runner }]) => `${label} (${kind}${monthlyCap ? `, ${monthlyCap.written} a month at most` : ''}${runner ? `, ${runner}` : ''})`);
+  const accountsOf = (machine) => (machine.accounts
+    ? `accounts ${machine.accounts.map((label) => `${label} (${fleet.accounts[label]?.runner ?? 'claude'})`).join(', ')}`
+    : `account ${machine.account}`);
   return clean([
     `${file}: read. ${many(fleet.machines.length, 'machine')}; ${fleet.coordinator ? `the coordinator is ${fleet.coordinator}` : 'no coordinator'}.`,
     ...(accounts.length ? row('accounts', [accounts.join(', ')]) : []),
@@ -74,7 +96,7 @@ export function describeFleet(fleet, defaults, file) {
       const { load, freeMemory, freeDisk } = machine.limits;
       const limits = [load !== null && `above a load of ${load}`, freeMemory && `under ${freeMemory.written} of memory free`, freeDisk && `under ${freeDisk.written} of the disk free`].filter(Boolean);
       return row(machine.name, machine.work ? [
-        `${many(machine.slots, 'slot')}, account ${machine.account}, ${reach(machine)}`,
+        `${many(machine.slots, 'slot')}, ${accountsOf(machine)}, ${reach(machine)}`,
         ...(limits.length ? [`takes nothing ${limits.join(', ')}`] : []),
         ...(machine.only.length ? [`only ${machine.only.join(', ')}`] : []),
       ] : [`shown only: ${machine.slots === 0 ? '0 slots' : 'no slots'}, never given work; ${reach(machine)}`]);
@@ -130,7 +152,7 @@ export function describePlan(work, fleet, tasks) {
   return clean([
     'What would be done now:',
     ...(work.run.length ? [] : row('queued', ['nothing: run lists no change'])),
-    ...(started.length ? row('start', started.map(({ item, machine }) => `${taskOf(item.id)} on ${machine}`)) : work.run.length ? row('start', ['nothing']) : []),
+    ...(started.length ? row('start', started.map(({ item, machine }) => `${taskOf(item.id)} on ${machine}${work.agents.use ? `, agent ${item.agent}` : ''}`)) : work.run.length ? row('start', ['nothing']) : []),
     ...row('waiting', waiting),
     ...row('person', queue.persons.map((p) => `${p.change} ${p.task} waits for a person: ${p.reason}`)),
     ...row('refused', queue.refused.map((r) => `${r.change}: ${r.reason}`)),

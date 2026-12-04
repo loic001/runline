@@ -119,6 +119,23 @@
           "additionalProperties": {
             "$ref": "#/$defs/command"
           }
+        },
+        "named": {
+          "description": "Checks a group or a task adds with [check: <name>]: e2e: npm run e2e. Each read by sh -c.",
+          "type": "object",
+          "propertyNames": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/key"
+              },
+              {
+                "$ref": "#/$defs/name"
+              }
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/command"
+          }
         }
       }
     },
@@ -192,7 +209,7 @@
       }
     },
     "agents": {
-      "description": "What agents are told, how long an attempt may last, how many a task gets, and which agent runs.",
+      "description": "What agents are told, how long an attempt may last, how many a task gets, how many fix rounds it gets, and which agents run: agents.command for one agent, or agents.use for named agents, not both.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -223,7 +240,53 @@
         "command": {
           "$ref": "#/$defs/command",
           "description": "The agent an attempt runs, on one line, without a shell: {file} becomes the instructions file, {text} its text; with neither, the file is added last. By default claude -p {text} --output-format stream-json --verbose."
+        },
+        "fixes": {
+          "description": "How many fix rounds an attempt gets before one failure counts: 0 to 5, without a decimal point. By default 2.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "use": {
+          "description": "The agents a group or a task may name with [agent: <name>], by name: careful: { runner: claude, model: opus, effort: high }.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/key"
+              },
+              {
+                "$ref": "#/$defs/name"
+              }
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/agent"
+          }
+        },
+        "default": {
+          "$ref": "#/$defs/name",
+          "description": "The agent of a task that names none: a name of agents.use. By default the first."
+        },
+        "review": {
+          "$ref": "#/$defs/name",
+          "description": "The agent that reviews, a name of agents.use that is not a script. With two runners or more, an agent of another runner than the work's reviews."
         }
+      },
+      "not": {
+        "required": [
+          "command",
+          "use"
+        ]
+      },
+      "dependentRequired": {
+        "default": [
+          "use"
+        ],
+        "review": [
+          "use"
+        ]
       }
     },
     "guard": {
@@ -604,6 +667,172 @@
           "description": "The command of the way back. By default the way back deploys the last commit that passed."
         }
       }
+    },
+    "name": {
+      "description": "The name of an agent of agents.use or a check of tests.named: lower case letters, digits and dashes, 24 at most.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{0,23}$"
+    },
+    "model": {
+      "description": "The name of a model, one word with no space, as opus or gpt-5-codex. Without it, the runner's own default model.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/words"
+        }
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,63}$"
+    },
+    "effort": {
+      "description": "How hard the model works: low, medium, high, xhigh or max. Without it, the runner's own default.",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "agent": {
+      "description": "An agent: its runner, and the model, effort and command its runner takes.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "runner"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "model"
+                  ]
+                },
+                {
+                  "not": {
+                    "required": [
+                      "command"
+                    ],
+                    "properties": {
+                      "command": {
+                        "pattern": "\\{model\\}"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "runner": {
+              "description": "The coding agent it runs: claude, codex, opencode, or script for a plain command.",
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            },
+            "model": {
+              "$ref": "#/$defs/model"
+            },
+            "effort": {
+              "$ref": "#/$defs/effort"
+            },
+            "command": {
+              "$ref": "#/$defs/command",
+              "description": "The agent's own command line, split on spaces, no shell: {file}, {text}, {model} and {effort} are filled. Without it, its runner's line."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "runner"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "model"
+                  ]
+                },
+                {
+                  "not": {
+                    "required": [
+                      "command"
+                    ],
+                    "properties": {
+                      "command": {
+                        "pattern": "\\{model\\}"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "runner": {
+              "description": "The coding agent it runs: claude, codex, opencode, or script for a plain command. OpenCode takes no effort.",
+              "const": "opencode"
+            },
+            "model": {
+              "$ref": "#/$defs/model"
+            },
+            "command": {
+              "$ref": "#/$defs/command",
+              "description": "The agent's own command line, split on spaces, no shell: {file}, {text}, {model} and {effort} are filled. Without it, its runner's line."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "runner",
+            "command"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "model"
+                  ]
+                },
+                {
+                  "not": {
+                    "required": [
+                      "command"
+                    ],
+                    "properties": {
+                      "command": {
+                        "pattern": "\\{model\\}"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "runner": {
+              "description": "The coding agent it runs: claude, codex, opencode, or script for a plain command. A script takes no model and no effort, and needs its command.",
+              "const": "script"
+            },
+            "command": {
+              "$ref": "#/$defs/command",
+              "description": "The agent's own command line, split on spaces, no shell: {file}, {text}, {model} and {effort} are filled. Without it, its runner's line."
+            }
+          }
+        }
+      ]
     }
   }
 }

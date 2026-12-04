@@ -1,0 +1,11 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing]
+tests: { full: npm test }
+agents:
+  use:
+    careful: { runner: claude }
+    codegen: { runner: script, command: npm run db:generate }
+  default: carefull   #! agents.default | is not an agent of agents.use, did you mean careful?
+  review: codegen   #! agents.review | is a script agent: a script runs a command and cannot review

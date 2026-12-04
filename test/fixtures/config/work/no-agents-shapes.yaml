@@ -1,0 +1,21 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing]
+tests:
+  full: npm test
+  named:
+    E2E: npm run e2e   #! tests.named.E2E | is not the name of a check
+agents:
+  fixes: 7   #! agents.fixes | takes a whole number of fix rounds, 0 to 5
+  command: claude -p {text}   #! agents.command | goes without agents.use
+  use:
+    careful: { runner: claud }   #! agents.use.careful.runner | takes claude, codex, opencode or script, did you mean claude?
+    quick: { runner: codex, effort: lots }   #! agents.use.quick.effort | takes low, medium, high, xhigh or max
+    slow: { runner: opencode, effort: high }   #! agents.use.slow.effort | runner opencode takes no effort
+    codegen: { runner: script, model: opus, command: npm run gen }   #! agents.use.codegen.model | a script agent runs its command with no model
+    nothing: { runner: script }   #! agents.use.nothing.command | is missing: a script agent runs its command
+    blind:
+      runner: claude
+      command: claude -p {text} --model {model}   #! agents.use.blind.command | names {model}, and the agent has no model
+    Big: { runner: claude }   #! agents.use.Big | is not the name of an agent

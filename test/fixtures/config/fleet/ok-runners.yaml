@@ -1,0 +1,16 @@
+version: 1
+coordinator: alpha
+accounts:
+  main: subscription
+  team: { kind: subscription, runner: codex }
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/runline
+    account: [main, team]
+    slots: 16
+  beta:
+    ssh: dev@10.0.0.12
+    root: /srv/runline
+    account: main
+    slots: 8

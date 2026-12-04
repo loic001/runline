@@ -4,12 +4,12 @@ Every code task starts with a failing test. Agents are fakes except in 2.5, 6.4 
 
 ## 1. Agents and tags in the two files
 
-- [ ] 1.1 Read `agents.use`, `agents.default`, `agents.review`, `agents.fixes` and `tests.named` in `src/work/core/work-file.js`, test first with fixtures, and verify the five-line file and a file with `agents.command` read as before, the two-runner file of the design is accepted, and each refusal of the design names its file, line and key, all at once
+- [x] 1.1 Read `agents.use`, `agents.default`, `agents.review`, `agents.fixes` and `tests.named` in `src/work/core/work-file.js`, test first with fixtures, and verify the five-line file and a file with `agents.command` read as before, the two-runner file of the design is accepted, and each refusal of the design names its file, line and key, all at once
   - Note: the schemas follow in 1.4.
-- [ ] 1.2 Read `runner` on accounts and a list in `machines.<name>.account` in `src/hosts/config.js`, test first, and verify the fleet of the design is accepted, two accounts of one runner on a machine are refused with the line, and a fleet without `runner` reads as before
-- [ ] 1.3 Read the tags `[agent: ]`, `[check: ]` and `[research]` at the end of headings and task lines in `src/work/core/queue.js`, test first, and verify the `tasks.md` of the design gives each task its agent, checks and research flag, titles come without tags, `(a person)` before a tag still waits, and an unknown agent or check makes only that task wait with its line
-- [ ] 1.4 Extend `schemas/work.schema.json` and `schemas/fleet.schema.json`, test first in `test/work/schemas.test.js`, and verify every new fixture gets the reader's verdict, rules between two places excepted as in 1.4c of `runline-work`
-- [ ] 1.5 Print the agents, the named checks and the fix rounds in `runline work check`, and the agent of each task in "what would be done now", test first, and verify the output on the design's project
+- [x] 1.2 Read `runner` on accounts and a list in `machines.<name>.account` in `src/hosts/config.js`, test first, and verify the fleet of the design is accepted, two accounts of one runner on a machine are refused with the line, and a fleet without `runner` reads as before
+- [x] 1.3 Read the tags `[agent: ]`, `[check: ]` and `[research]` at the end of headings and task lines in `src/work/core/queue.js`, test first, and verify the `tasks.md` of the design gives each task its agent, checks and research flag, titles come without tags, `(a person)` before a tag still waits, and an unknown agent or check makes only that task wait with its line
+- [x] 1.4 Extend `schemas/work.schema.json` and `schemas/fleet.schema.json`, test first in `test/work/schemas.test.js`, and verify every new fixture gets the reader's verdict, rules between two places excepted as in 1.4c of `runline-work`
+- [x] 1.5 Print the agents, the named checks and the fix rounds in `runline work check`, and the agent of each task in "what would be done now", test first, and verify the output on the design's project
 
 ## 2. Runners and one contract
 

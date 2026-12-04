@@ -321,3 +321,25 @@ test('a release machine other than the coordinator is a problem: the stages run 
   const same = await check(place(t, { work: WORK['ok-release'], fleet: FLEET['ok-release'].replace('release: beta', 'release: alpha') }));
   assert.equal(same.code, 0, same.err);
 });
+
+test('1.5: check prints the agents, the named checks, the fix rounds, the accounts per runner and the agent of each task it would start', async (t) => {
+  const root = place(t, { work: WORK['ok-agents'], fleet: FLEET['ok-runners'] });
+  mkdirSync(join(root, 'openspec/changes/billing'), { recursive: true });
+  writeFileSync(join(root, 'openspec/changes/billing/tasks.md'), '## 1. Client [agent: codegen]\n\n- [ ] 1.1 Generate the client from the schema\n\n## 2. Invoices page [agent: quick]\n\n- [ ] 2.1 Show the invoices, and verify the list is paged [check: e2e]\n- [ ] 2.2 Round the totals [agent: careful] [check: types]\n');
+  mkdirSync(join(root, 'openspec/changes/search'), { recursive: true });
+  writeFileSync(join(root, 'openspec/changes/search/tasks.md'), '## 1. Index [agent: careless]\n\n- [ ] 1.1 Index the accounts\n');
+  const got = await check(root);
+  assert.deepEqual([got.code, got.err], [0, '']);
+  assert.match(got.out, /\n  tests      full: npm test\n {13}packages\/db: npm test -w db\n {13}check e2e: npm run e2e\n {13}check types: npm run typecheck\n/);
+  assert.match(got.out, /\n  agents     rules \.runline\/rules\.md, 2h at most for one attempt, 3 attempts for a task, 2 fix rounds before a failure counts\n {13}careful: claude, model opus, effort high; the default\n {13}quick: codex, model gpt-5-codex, effort low\n {13}codegen: script, runs npm run db:generate\n {13}reviews: an agent of another runner than the work's; careful when it is one\n/);
+  assert.match(got.out, /\n  accounts   main \(subscription\), team \(subscription, codex\)\n  alpha      16 slots, accounts main \(claude\), team \(codex\), over ssh dev@10\.0\.0\.11 in \/srv\/runline\n/);
+  assert.match(got.out, /\n  start      billing 2\.1 on alpha, agent quick\n {13}billing 1\.1 on alpha, agent codegen\n/, 'the longest chain first');
+  assert.match(got.out, /\n  person     search 1\.1 waits for a person: names the agent careless, which agents\.use does not declare: openspec\/changes\/search\/tasks\.md:3\n/);
+});
+
+test('1.5: a file without agents.use prints what it printed before: no agent per task, no fix rounds', async (t) => {
+  const root = place(t, { work: WORK['ok-smallest'], fleet: FLEET['ok-whole'] });
+  const got = await check(root);
+  assert.match(got.out, /\n  agents     no rules of the project, 2h at most for one attempt, 3 attempts for a task\n  guard/);
+  assert.doesNotMatch(got.out, /fix round|reviews:/);
+});

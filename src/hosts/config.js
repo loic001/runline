@@ -5,7 +5,7 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readCapped, unreadable, why as whyNot } from './read.js';
-import { UNITS, WORK_SHAPES, formatProblem, named, nearest, open, printable } from '../work/core/index.js';
+import { DEFAULT_RUNNER, RUNNERS, UNITS, WORK_SHAPES, formatProblem, named, nearest, open, printable } from '../work/core/index.js';
 
 export const HOSTS_FILE = 'runline.hosts.json';
 export const FLEET_FILE = '.runline/fleet.yaml';
@@ -99,6 +99,8 @@ export const FLEET_SHAPES = {
   person: WORK_SHAPES.person, // `owner`: a name written as in a project's people
 };
 export const ACCOUNT_KINDS = ['subscription', 'api-key'];
+/** The runners an account may belong to: those that need one (a script runs no model). */
+export const ACCOUNT_RUNNERS = Object.keys(RUNNERS).filter((runner) => RUNNERS[runner].account);
 export const ONLY = ['on-power', 'awake'];
 const P = Object.fromEntries(Object.entries(FLEET_SHAPES).map(([name, source]) => [name, new RegExp(source, 'u')]));
 
@@ -140,12 +142,14 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
       if (kind) accounts[entry.key] = { kind, monthlyCap: null };
       continue;
     }
-    const fields = s.map(entry.value, key, entry.line, { known: ['kind', 'monthlyCap'], required: ['kind'] });
+    const fields = s.map(entry.value, key, entry.line, { known: ['kind', 'monthlyCap', 'runner'], required: ['kind'] });
     const kind = s.oneOf(fields.get('kind'), `${key}.kind`, ACCOUNT_KINDS, kinds);
+    // runner: written only when the file writes it; Claude's by default (accountsOf)
+    const runner = fields.has('runner') ? s.oneOf(fields.get('runner'), `${key}.runner`, ACCOUNT_RUNNERS, `${ACCOUNT_RUNNERS.slice(0, -1).join(', ')} or ${ACCOUNT_RUNNERS.at(-1)}`) : undefined;
     const capped = fields.has('monthlyCap') && kind === 'subscription';
     if (capped) s.say(fields.line('monthlyCap'), `${key}.monthlyCap`, 'goes with kind: api-key: a subscription has no cap to write');
     const monthlyCap = fields.has('monthlyCap') && !capped ? s.unit(fields.get('monthlyCap'), `${key}.monthlyCap`, 'money') : null;
-    if (kind) accounts[entry.key] = { kind, monthlyCap: monthlyCap ?? null };
+    if (kind) accounts[entry.key] = { kind, monthlyCap: monthlyCap ?? null, ...(runner && { runner }) };
   }
   const accountsRead = s.count() === before;
 
@@ -176,10 +180,29 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
       }
       machine.node = fields.has('node') ? s.words(fields.get('node'), `${key}.node`, P.node, TAKES.node) : 'node';
     }
-    machine.account = fields.has('account') ? s.words(fields.get('account'), `${key}.account`, P.account, TAKES.account) ?? null : null;
-    if (machine.account && accountsRead && !Object.hasOwn(accounts, machine.account)) {
-      const near = nearest(machine.account, Object.keys(accounts));
-      s.say(fields.line('account'), `${key}.account`, `is not an account of this file${near ? `, did you mean ${near}?` : ''}`, near);
+    // account: one label, or a list of labels, one per runner; `account` is the first, `accounts` the list when written so
+    const labels = [];
+    if (fields.get('account')?.kind === 'list') {
+      const listed = s.wordList(fields.get('account'), `${key}.account`, 'a label, or a list of labels, one per runner', P.account, TAKES.account) ?? [];
+      if (!fields.get('account').items.length) s.say(fields.line('account'), `${key}.account`, 'lists no account: write the label of one at least');
+      labels.push(...listed);
+      machine.accounts = listed.map((one) => one.value);
+    } else if (fields.has('account')) {
+      const one = s.words(fields.get('account'), `${key}.account`, P.account, TAKES.account);
+      if (one !== undefined) labels.push({ value: one, line: fields.line('account'), key: `${key}.account` });
+    }
+    machine.account = labels[0]?.value ?? null;
+    const held = new Map(); // runner -> the label of this machine that holds it
+    for (const { value, line, key: where } of labels) {
+      if (!accountsRead) continue;
+      if (!Object.hasOwn(accounts, value)) {
+        const near = nearest(value, Object.keys(accounts));
+        s.say(line, where, `is not an account of this file${near ? `, did you mean ${near}?` : ''}`, near);
+        continue;
+      }
+      const runner = accounts[value].runner ?? DEFAULT_RUNNER;
+      if (held.has(runner)) s.say(line, where, `is a second account of runner ${runner} on this machine: ${held.get(runner)} is its account of ${runner}`);
+      else held.set(runner, value);
     }
     machine.slots = fields.has('slots') ? s.number(fields.get('slots'), `${key}.slots`, { least: 0, most: 256 }, TAKES.slots) ?? null : null;
     // slots: 0 takes no work, and needs no account
@@ -231,10 +254,22 @@ export function readFleet(text, { file = FLEET_FILE } = {}) {
 
   const fleet = {
     version: 1, coordinator, release, owner, accounts,
-    machines: machines.map(({ name, local, ssh, root, runline, node, account, slots, work, limits, only }) => ({ name, local, ssh, root, runline, node, account, slots, work, limits, only })),
+    machines: machines.map(({ name, local, ssh, root, runline, node, account, accounts: list, slots, work, limits, only }) => ({ name, local, ssh, root, runline, node, account, ...(list && { accounts: list }), slots, work, limits, only })),
   };
   const { value, problems } = s.done(fleet);
   return { fleet: value, defaults: value ? defaults : [], problems };
+}
+
+/**
+ * The account of each runner a machine holds, by runner: an account without `runner` is Claude's.
+ * The one place that knows that default.
+ * @param {{ accounts: Record<string, { runner?: string }> }} fleet
+ * @param {{ account: string | null, accounts?: string[] }} machine
+ * @returns {Partial<Record<import('../work/core/types.js').RunnerName, string>>}
+ */
+export function accountsOf(fleet, machine) {
+  const labels = machine.accounts ?? (machine.account ? [machine.account] : []);
+  return Object.fromEntries(labels.filter((label) => Object.hasOwn(fleet.accounts, label)).map((label) => [fleet.accounts[label].runner ?? DEFAULT_RUNNER, label]));
 }
 
 /** The machines of a fleet as the page reads them: the list `readHosts` gives. */

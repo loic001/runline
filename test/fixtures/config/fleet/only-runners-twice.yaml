@@ -1,0 +1,11 @@
+version: 1
+accounts:
+  main: subscription
+  spare: api-key
+  team: { kind: subscription, runner: codex }
+machines:
+  alpha:
+    ssh: dev@10.0.0.11
+    root: /srv/runline
+    account: [main, team, spare]   #! machines.alpha.account[3] | is a second account of runner claude on this machine: main is its account of claude
+    slots: 16

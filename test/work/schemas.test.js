@@ -28,6 +28,7 @@ const BETWEEN = [
   /^is the same folder as owners\./,
   /^is not a machine of this file/,
   /^is not an account of this file/,
+  /^is a second account of runner \w+ on this machine: /,
   /^only one machine can be local, /,
   // the release (5b.1): stages between themselves and the people of the file
   /^is listed twice: it is already stage \d+ of release\.stages$/,
@@ -35,6 +36,9 @@ const BETWEEN = [
   /^is in a cycle of stages: /,
   /^names a stage written after it: /,
   /^is not a person of people: /,
+  // the agents (runline-runners 1.1): a name of agents.use, and what kind of agent it is
+  /^is not an agent of agents\.use/,
+  /^is a script agent: a script runs a command and cannot review$/,
   // how a number is written is lost before a schema sees it: 3.0 is 3
   /^takes a whole number written without a decimal point: /,
 ];

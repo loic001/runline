@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FLEET_FILE, HOSTS_FILE, OLD_FORMAT, loadHosts, readFleet, readHosts } from '../src/hosts/config.js';
+import { FLEET_FILE, HOSTS_FILE, OLD_FORMAT, accountsOf, loadHosts, readFleet, readHosts } from '../src/hosts/config.js';
 import { sshCommand } from '../src/hosts/ssh.js';
 import { createFleet } from '../src/hosts/fleet.js';
 import { formatProblem } from '../src/work/core/index.js';
@@ -322,5 +322,32 @@ test('no path printed for the machines files carries a control character or one 
       clean(error.message);
       return true;
     });
+  }
+});
+
+// ---------------------------------------------------------------- accounts per runner (runline-runners 1.2)
+
+test('1.2: an account names its runner, Claude by default, and a machine holds one account per runner', () => {
+  const { fleet, problems } = read('ok-runners');
+  assert.deepEqual(problems, []);
+  assert.deepEqual(fleet.accounts, { main: { kind: 'subscription', monthlyCap: null }, team: { kind: 'subscription', monthlyCap: null, runner: 'codex' } });
+  const alpha = fleet.machines.find((m) => m.name === 'alpha');
+  const beta = fleet.machines.find((m) => m.name === 'beta');
+  assert.deepEqual([alpha.account, alpha.accounts, beta.account, beta.accounts], ['main', ['main', 'team'], 'main', undefined]);
+  assert.deepEqual(accountsOf(fleet, alpha), { claude: 'main', codex: 'team' });
+  assert.deepEqual(accountsOf(fleet, beta), { claude: 'main' });
+  assert.deepEqual(accountsOf(read('ok-whole').fleet, read('ok-whole').fleet.machines[0]), { claude: 'main' }, 'a fleet without runner: every account is Claude\'s');
+});
+
+test('1.2: a fleet without runner reads as before; a second account of one runner, a script account and an empty list are refused with their lines', () => {
+  for (const name of ['ok-whole', 'ok-smallest', 'ok-blocks']) {
+    const { fleet } = read(name);
+    assert.ok(Object.values(fleet.accounts).every((a) => !('runner' in a)), name);
+    assert.ok(fleet.machines.every((m) => !('accounts' in m)), name);
+  }
+  for (const name of ['no-runners-shapes', 'only-runners-twice']) {
+    const { fleet, problems } = readFleet(fixture(name).text);
+    assert.equal(fleet, null);
+    assertMarked(assert, fixture(name), problems);
   }
 });

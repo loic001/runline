@@ -1,0 +1,27 @@
+version: 1
+project: atlas
+integration: integ/main
+run: [billing, search]
+people: [maya, sam]
+tests:
+  full: npm test
+  folders:
+    packages/db: npm test -w db
+  named:
+    e2e: npm run e2e
+    types: npm run typecheck
+owners:
+  billing:
+    "1": [packages/db]
+    "2": [apps/web/src/billing]
+agents:
+  rules: .runline/rules.md
+  timeLimit: 2h
+  attempts: 3
+  fixes: 2
+  use:
+    careful: { runner: claude, model: opus, effort: high }
+    quick: { runner: codex, model: gpt-5-codex, effort: low }
+    codegen: { runner: script, command: npm run db:generate }
+  default: careful
+  review: careful

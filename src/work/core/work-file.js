@@ -5,6 +5,9 @@
 // tests.full are required.
 
 import { named, open } from './shape.js';
+import { nearest } from './words.js';
+import { DEFAULT_RUNNER, EFFORTS, RUNNERS, RUNNER_NAMES } from './runners.js';
+import { FIXES_DEFAULT } from './types.js';
 
 export const WORK_FILE = '.runline/work.yaml';
 
@@ -35,6 +38,11 @@ export const WORK_SHAPES = {
   numbered: '^(?!-)[A-MO-Za-z0-9._*-]*N{2,}[A-MO-Za-z0-9._*-]*$',
   env: '^[A-Za-z_][A-Za-z0-9_]{0,99}\\*?$',
   forbid: '^(?:retry|hold)(?: \\S(?:[^\\n\\r]{0,78}\\S)?)?$',
+  // an agent of agents.use, a check of tests.named
+  name: '^[a-z0-9][a-z0-9-]{0,23}$',
+  model: '^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,63}$',
+  // a command that names {model}: its agent must have one
+  modelPlace: '\\{model\\}',
   host: '^(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$',
 };
 const P = Object.fromEntries(Object.entries(WORK_SHAPES).map(([name, source]) => [name, new RegExp(source, 'u')]));
@@ -53,6 +61,7 @@ const TAKES = {
   env: 'the name of an environment variable, as CLOUD_TOKEN or PAYMENT_*',
   host: 'the name of a host, as api.payments.example, without https:// or a path',
   forbid: 'retry or hold, alone or with words of a task title, as retry deploy',
+  model: 'the name of a model, one word with no space, as opus or gpt-5-codex',
 };
 
 export const WORK_DEFAULTS = { timeLimit: '2h', attempts: 3, protect: ['.runline/'] };
@@ -232,7 +241,7 @@ export function readWork(text, { file = WORK_FILE } = {}) {
   // tests: how the work is checked, each command read by `sh -c` wherever it runs (the runner, the
   // merger). A command is checked for known key formats only, and for a quote the shell would not close.
   const tests = { full: undefined, folders: map() };
-  const testing = s.map(top.get('tests'), 'tests', top.line('tests'), { known: ['full', 'folders'], required: ['full'] });
+  const testing = s.map(top.get('tests'), 'tests', top.line('tests'), { known: ['full', 'folders', 'named'], required: ['full'] });
   const shellCommand = (node, key, line) => {
     const command = s.words(node, key, P.command, TAKES.command, { command: true });
     if (command !== undefined && openQuote(command)) s.say(line, key, `leaves a quote open (${openQuote(command)}): the shell that runs it cannot read it`);
@@ -243,6 +252,13 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     if (!testing.has('folders')) byDefault('tests.folders', 'none: only the full suite is known');
     for (const entry of s.free(testing.get('folders'), 'tests.folders', P.folder, 'a folder of the project (a path from its root, without ..)') ?? []) {
       tests.folders[entry.key] = shellCommand(entry.value, named('tests.folders', entry.key), entry.line);
+    }
+    // named: checks a task adds with [check: <name>]; written only when the file writes them
+    if (testing.has('named')) {
+      tests.named = map();
+      for (const entry of s.free(testing.get('named'), 'tests.named', P.name, 'the name of a check: lower case letters, digits and dashes, 24 at most') ?? []) {
+        tests.named[entry.key] = shellCommand(entry.value, named('tests.named', entry.key), entry.line);
+      }
     }
   }
 
@@ -281,15 +297,20 @@ export function readWork(text, { file = WORK_FILE } = {}) {
   }
 
   // agents: what they are told, and how long and how often they try
-  const telling = top.has('agents') ? s.map(top.get('agents'), 'agents', top.line('agents'), { known: ['rules', 'timeLimit', 'attempts', 'command'] }) : null;
+  const telling = top.has('agents') ? s.map(top.get('agents'), 'agents', top.line('agents'), { known: ['rules', 'timeLimit', 'attempts', 'command', 'fixes', 'use', 'default', 'review'] }) : null;
   const told = (name) => Boolean(telling?.has(name));
   const agents = {
     rules: told('rules') ? s.words(telling.get('rules'), 'agents.rules', P.file, TAKES.file) : byDefault('agents.rules', 'no file: agents get no rules of the project', null),
     timeLimit: told('timeLimit') ? s.unit(telling.get('timeLimit'), 'agents.timeLimit', 'time') : byDefault('agents.timeLimit', WORK_DEFAULTS.timeLimit, { ms: 7_200_000, written: WORK_DEFAULTS.timeLimit }),
     attempts: told('attempts') ? s.number(telling.get('attempts'), 'agents.attempts', { least: 1, most: 10 }, 'a whole number from 1 to 10') : byDefault('agents.attempts', String(WORK_DEFAULTS.attempts), WORK_DEFAULTS.attempts),
     // null: the default agent, AGENT_COMMAND_DEFAULT
-    command: told('command') ? s.words(telling.get('command'), 'agents.command', P.command, TAKES.command, { command: true }) : byDefault('agents.command', `the default agent, ${AGENT_COMMAND_DEFAULT}`, null),
+    command: told('command') ? s.words(telling.get('command'), 'agents.command', P.command, TAKES.command, { command: true })
+      : told('use') ? null : byDefault('agents.command', `the default agent, ${AGENT_COMMAND_DEFAULT}`, null),
   };
+  // the keys of runline-runners are in the value only when written: a file without them reads as before
+  if (told('fixes')) agents.fixes = s.number(telling.get('fixes'), 'agents.fixes', { least: 0, most: 5 }, 'a whole number of fix rounds, 0 to 5');
+  if (told('use')) Object.assign(agents, readAgents(s, telling, { byDefault, fixesWritten: told('fixes') }));
+  else for (const key of ['default', 'review']) if (told(key)) s.say(telling.line(key), `agents.${key}`, 'names an agent of agents.use, which this file does not write');
 
   // guard: enforced by the runner and the merge, not only said
   const guarding = top.has('guard') ? s.map(top.get('guard'), 'guard', top.line('guard'), { known: ['removeEnv', 'mergeEnv', 'blockHosts', 'protect', 'forbid'] }) : null;
@@ -315,6 +336,82 @@ export function readWork(text, { file = WORK_FILE } = {}) {
   };
   const { value, problems } = s.done(work);
   return { work: value, defaults: value ? defaults : [], problems };
+}
+
+/**
+ * agents.use, agents.default and agents.review: the named agents, each with its runner and what
+ * its runner takes. Gives `{ use, default, review }` for the agents value.
+ */
+function readAgents(s, telling, { byDefault, fixesWritten }) {
+  const use = Object.create(null);
+  if (telling.has('command')) s.say(telling.line('command'), 'agents.command', 'goes without agents.use: agents.command is the one agent of a project that names none; write it as an agent of agents.use');
+  const entries = s.free(telling.get('use'), 'agents.use', P.name, 'the name of an agent: lower case letters, digits and dashes, 24 at most') ?? [];
+  if (telling.get('use')?.kind === 'map' && !telling.get('use').entries.length) s.say(telling.line('use'), 'agents.use', 'names no agent: write one, or leave agents.use out for the default agent');
+  for (const entry of entries) {
+    const key = named('agents.use', entry.key);
+    const fields = s.map(entry.value, key, entry.line, { known: ['runner', 'model', 'effort', 'command'], required: ['runner'], takes: 'an agent' });
+    if (!fields) continue;
+    const runner = s.oneOf(fields.get('runner'), `${key}.runner`, RUNNER_NAMES, `${RUNNER_NAMES.slice(0, -1).join(', ')} or ${RUNNER_NAMES.at(-1)}`);
+    const row = runner ? RUNNERS[runner] : null;
+    const model = fields.has('model') ? s.words(fields.get('model'), `${key}.model`, P.model, TAKES.model) ?? null : null;
+    const effort = fields.has('effort') ? s.oneOf(fields.get('effort'), `${key}.effort`, EFFORTS, `${EFFORTS.slice(0, -1).join(', ')} or ${EFFORTS.at(-1)}`) ?? null : null;
+    const command = fields.has('command') ? s.words(fields.get('command'), `${key}.command`, P.command, TAKES.command, { command: true }) ?? null : null;
+    if (row && !row.model && fields.has('model')) s.say(fields.line('model'), `${key}.model`, `a ${runner} agent runs its command with no model`);
+    if (row && !row.effort && fields.has('effort')) s.say(fields.line('effort'), `${key}.effort`, row.model ? `runner ${runner} takes no effort` : `a ${runner} agent runs its command with no effort`);
+    if (row && !row.line && !fields.has('command')) s.say(entry.line, `${key}.command`, `is missing: a ${runner} agent runs its command`);
+    if (command && P.modelPlace.test(command) && !fields.has('model')) s.say(fields.line('command'), `${key}.command`, 'names {model}, and the agent has no model');
+    use[entry.key] = { name: entry.key, runner, model, effort, command };
+  }
+  const names = Object.keys(use);
+  const pick = (which) => {
+    if (!telling.has(which)) return undefined;
+    const name = s.words(telling.get(which), `agents.${which}`, P.name, 'the name of an agent of agents.use');
+    if (name === undefined || !entries.length) return name;
+    if (!Object.hasOwn(use, name)) {
+      const near = nearest(name, names);
+      s.say(telling.line(which), `agents.${which}`, `is not an agent of agents.use${near ? `, did you mean ${near}?` : ''}`, near);
+    } else if (which === 'review' && use[name].runner && !RUNNERS[use[name].runner].line) {
+      s.say(telling.line(which), 'agents.review', `is a ${use[name].runner} agent: a script runs a command and cannot review`);
+    }
+    return name;
+  };
+  const written = { default: pick('default'), review: pick('review') };
+  if (!fixesWritten) byDefault('agents.fixes', `${FIXES_DEFAULT}: two fix rounds before a failure counts`);
+  if (written.default === undefined) byDefault('agents.default', names.length ? `${names[0]}: the first agent of agents.use` : 'the first agent of agents.use');
+  if (written.review === undefined) byDefault('agents.review', 'an agent of another runner when there is one, else agents.default');
+  return { use, default: written.default ?? names[0] ?? null, review: written.review ?? null };
+}
+
+/**
+ * The agents of a work file with every default taken: the one place that knows them. A file
+ * without agents.use has one agent, `default`, running agents.command or the default line.
+ * @param {object} work  the value readWork gives
+ * @returns {import('./types.js').AgentPlan}
+ */
+export function agentsOf(work) {
+  const { agents, tests } = work;
+  const named = { ...(tests.named ?? {}) };
+  const fixes = agents.fixes ?? FIXES_DEFAULT;
+  if (!agents.use) return { use: { default: { name: 'default', runner: DEFAULT_RUNNER, model: null, effort: null, command: agents.command ?? null } }, default: 'default', review: null, fixes, named };
+  return { use: structuredClone(agents.use), default: agents.default, review: agents.review ?? null, fixes, named };
+}
+
+/**
+ * Who reviews the work of an agent (the owner's answer of 2026-12-04): when the project declares
+ * agents of two runners or more (a script does not count), an agent of another runner than the
+ * one that did the work: agents.review when it is one, else agents.default when it is, else the
+ * first in the file. Otherwise agents.review, else agents.default. A script's work has no review.
+ * @param {import('./types.js').AgentPlan} plan
+ * @param {string} name  the agent that did the work
+ * @returns {string | null}
+ */
+export function reviewerOf(plan, name) {
+  const worker = plan.use[name];
+  if (!worker || !RUNNERS[worker.runner].line) return null;
+  const reviewers = Object.values(plan.use).filter((agent) => RUNNERS[agent.runner].line);
+  const others = reviewers.filter((agent) => agent.runner !== worker.runner).map((agent) => agent.name);
+  if (others.length) return [plan.review, plan.default].find((one) => others.includes(one)) ?? others[0];
+  return plan.review ?? plan.default;
 }
 
 /**
