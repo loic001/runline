@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FLEET_FILE, HOSTS_FILE, OLD_FORMAT, accountsOf, loadHosts, readFleet, readHosts } from '../src/hosts/config.js';
+import { FLEET_FILE, HOSTS_FILE, OLD_FORMAT, loadHosts, readFleet, readHosts } from '../src/hosts/config.js';
+import { accountsOf } from '../src/work/core/runners.js';
 import { sshCommand } from '../src/hosts/ssh.js';
 import { createFleet } from '../src/hosts/fleet.js';
 import { formatProblem } from '../src/work/core/index.js';
@@ -39,11 +40,11 @@ test('the fleet of the design is read: coordinator, accounts as labels, machines
     accounts: { main: { kind: 'subscription', monthlyCap: null }, spare: { kind: 'api-key', monthlyCap: { amount: 400, currency: 'USD', written: '400 USD' } } },
     machines: [
       {
-        name: 'alpha', local: false, ssh: 'dev@10.0.0.11', root: '/srv/atlas', runline: null, node: 'node', account: 'main', slots: 16, work: true,
+        name: 'alpha', local: false, ssh: 'dev@10.0.0.11', root: '/srv/atlas', runline: null, node: 'node', accounts: ['main'], slots: 16, work: true,
         limits: { load: 28, freeMemory: { megabytes: 16384, written: '16GB' }, freeDisk: { percent: 20, written: '20%' } }, only: [],
       },
-      { name: 'laptop', local: true, ssh: null, root: null, runline: null, node: null, account: 'main', slots: 3, work: true, limits: { load: null, freeMemory: null, freeDisk: null }, only: ['on-power', 'awake'] },
-      { name: 'viewer', local: false, ssh: 'dev@10.0.0.12', root: '/srv/atlas', runline: null, node: 'node', account: null, slots: null, work: false, limits: { load: null, freeMemory: null, freeDisk: null }, only: [] },
+      { name: 'laptop', local: true, ssh: null, root: null, runline: null, node: null, accounts: ['main'], slots: 3, work: true, limits: { load: null, freeMemory: null, freeDisk: null }, only: ['on-power', 'awake'] },
+      { name: 'viewer', local: false, ssh: 'dev@10.0.0.12', root: '/srv/atlas', runline: null, node: 'node', accounts: [], slots: null, work: false, limits: { load: null, freeMemory: null, freeDisk: null }, only: [] },
     ],
   });
   assert.deepEqual(defaults.map((d) => d.key), ['machines.alpha.runline', 'machines.alpha.only', 'machines.laptop.limits', 'machines.viewer.runline', 'machines.viewer.slots']);
@@ -333,7 +334,7 @@ test('1.2: an account names its runner, Claude by default, and a machine holds o
   assert.deepEqual(fleet.accounts, { main: { kind: 'subscription', monthlyCap: null }, team: { kind: 'subscription', monthlyCap: null, runner: 'codex' } });
   const alpha = fleet.machines.find((m) => m.name === 'alpha');
   const beta = fleet.machines.find((m) => m.name === 'beta');
-  assert.deepEqual([alpha.account, alpha.accounts, beta.account, beta.accounts], ['main', ['main', 'team'], 'main', undefined]);
+  assert.deepEqual([alpha.accounts, beta.accounts], [['main', 'team'], ['main']], 'the labels it lists, one or a list: the old single account is gone');
   assert.deepEqual(accountsOf(fleet, alpha), { claude: 'main', codex: 'team' });
   assert.deepEqual(accountsOf(fleet, beta), { claude: 'main' });
   assert.deepEqual(accountsOf(read('ok-whole').fleet, read('ok-whole').fleet.machines[0]), { claude: 'main' }, 'a fleet without runner: every account is Claude\'s');
@@ -343,7 +344,7 @@ test('1.2: a fleet without runner reads as before; a second account of one runne
   for (const name of ['ok-whole', 'ok-smallest', 'ok-blocks']) {
     const { fleet } = read(name);
     assert.ok(Object.values(fleet.accounts).every((a) => !('runner' in a)), name);
-    assert.ok(fleet.machines.every((m) => !('accounts' in m)), name);
+    assert.ok(fleet.machines.every((m) => m.accounts.length <= 1 && Object.keys(accountsOf(fleet, m)).every((runner) => runner === 'claude')), name);
   }
   for (const name of ['no-runners-shapes', 'only-runners-twice']) {
     const { fleet, problems } = readFleet(fixture(name).text);

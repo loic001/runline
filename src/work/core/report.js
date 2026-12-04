@@ -5,7 +5,7 @@ import { parseItemId, stageBranch } from './types.js';
 import { byRoom } from './placement.js';
 import { buildQueue, foldersOverlap, touchingTicks } from './queue.js';
 import { agentsOf, sameFolder } from './work-file.js';
-import { DEFAULT_RUNNER, RUNNERS } from './runners.js';
+import { RUNNERS, accountsOf } from './runners.js';
 
 const LABEL = 11;
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -85,9 +85,13 @@ const reach = (machine) => (machine.local ? 'this machine' : `over ssh ${machine
 /** The lines that tell a fleet file as it was read. */
 export function describeFleet(fleet, defaults, file) {
   const accounts = Object.entries(fleet.accounts).map(([label, { kind, monthlyCap, runner }]) => `${label} (${kind}${monthlyCap ? `, ${monthlyCap.written} a month at most` : ''}${runner ? `, ${runner}` : ''})`);
-  const accountsOf = (machine) => (machine.accounts
-    ? `accounts ${machine.accounts.map((label) => `${label} (${fleet.accounts[label]?.runner ?? DEFAULT_RUNNER})`).join(', ')}`
-    : `account ${machine.account}`);
+  // one account of the default runner, written without runner, reads as before
+  const heldBy = (machine) => {
+    const held = Object.entries(accountsOf(fleet, machine));
+    return held.length === 1 && !fleet.accounts[held[0][1]].runner
+      ? `account ${held[0][1]}`
+      : `accounts ${held.map(([runner, label]) => `${label} (${runner})`).join(', ')}`;
+  };
   return clean([
     `${file}: read. ${many(fleet.machines.length, 'machine')}; ${fleet.coordinator ? `the coordinator is ${fleet.coordinator}` : 'no coordinator'}.`,
     ...(accounts.length ? row('accounts', [accounts.join(', ')]) : []),
@@ -96,7 +100,7 @@ export function describeFleet(fleet, defaults, file) {
       const { load, freeMemory, freeDisk } = machine.limits;
       const limits = [load !== null && `above a load of ${load}`, freeMemory && `under ${freeMemory.written} of memory free`, freeDisk && `under ${freeDisk.written} of the disk free`].filter(Boolean);
       return row(machine.name, machine.work ? [
-        `${many(machine.slots, 'slot')}, ${accountsOf(machine)}, ${reach(machine)}`,
+        `${many(machine.slots, 'slot')}, ${heldBy(machine)}, ${reach(machine)}`,
         ...(limits.length ? [`takes nothing ${limits.join(', ')}`] : []),
         ...(machine.only.length ? [`only ${machine.only.join(', ')}`] : []),
       ] : [`shown only: ${machine.slots === 0 ? '0 slots' : 'no slots'}, never given work; ${reach(machine)}`]);

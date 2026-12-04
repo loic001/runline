@@ -14,9 +14,9 @@ export const rowsAt = (T) => ({
   fleet: {
     accounts: { main: { kind: 'subscription', monthlyCap: null } },
     machines: [
-      { name: 'alpha', account: 'main', slots: 2, work: true, limits: null },
-      { name: 'beta', account: 'main', slots: 2, work: true, limits: null },
-      { name: 'laptop', account: null, slots: 0, work: false, limits: null },
+      { name: 'alpha', accounts: ['main'], slots: 2, work: true, limits: null },
+      { name: 'beta', accounts: ['main'], slots: 2, work: true, limits: null },
+      { name: 'laptop', accounts: [], slots: 0, work: false, limits: null },
     ],
   },
   machines: [

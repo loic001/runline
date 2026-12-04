@@ -126,15 +126,26 @@ test('an API key takes the same steps on its monthly cap, and pauses at the cap 
 // ---------------------------------------------------------------- one account per machine (4.10)
 
 test('a machine whose attempts report another account than its declared one is drained, and the status says why', () => {
+  const claude = (account) => ({ runner: 'claude', account });
   const machines = deepFreeze([
-    { machine: 'alpha', declared: 'main', seen: ['main', null, 'main'] },
-    { machine: 'beta', declared: 'main', seen: [null, 'spare', 'main', 'spare'] },
-    { machine: 'laptop', declared: null, seen: ['main'] },
-    { machine: 'viewer', declared: null, seen: [] },
+    { machine: 'alpha', held: { claude: 'main' }, seen: [claude('main'), claude(null), claude('main')] },
+    { machine: 'beta', held: { claude: 'main' }, seen: [claude(null), claude('spare'), claude('main'), claude('spare')] },
+    { machine: 'laptop', held: {}, seen: [claude('main')] },
+    { machine: 'viewer', held: {}, seen: [] },
   ]);
   assert.deepEqual(wrongAccounts(machines), [
     { machine: 'beta', why: 'its attempts report the account spare, fleet.yaml declares main: drained, no account changed' },
     { machine: 'laptop', why: 'its attempts report the account main, fleet.yaml declares none: drained, no account changed' },
+  ]);
+});
+
+test('2.4: an account is compared with the machine\'s account of the runner its attempt ran', () => {
+  const machines = deepFreeze([
+    { machine: 'alpha', held: { claude: 'main', codex: 'team' }, seen: [{ runner: 'claude', account: 'main' }, { runner: 'codex', account: 'team' }] },
+    { machine: 'beta', held: { claude: 'main', codex: 'team' }, seen: [{ runner: 'codex', account: 'main' }] },
+  ]);
+  assert.deepEqual(wrongAccounts(machines), [
+    { machine: 'beta', why: 'its codex attempts report the account main, fleet.yaml declares team: drained, no account changed' },
   ]);
 });
 

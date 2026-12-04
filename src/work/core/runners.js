@@ -54,6 +54,17 @@ export function argvOf(agent) {
 }
 
 /**
+ * The account of each runner a machine holds, by runner: an account without `runner` is Claude's.
+ * The one place that knows that default. 2.4.
+ * @param {{ accounts: Record<string, { runner?: RunnerName }> }} fleet
+ * @param {{ accounts: string[] }} machine  the labels fleet.yaml lists for it
+ * @returns {Partial<Record<RunnerName, string>>}
+ */
+export function accountsOf(fleet, machine) {
+  return Object.fromEntries(machine.accounts.filter((label) => Object.hasOwn(fleet.accounts, label)).map((label) => [fleet.accounts[label].runner ?? DEFAULT_RUNNER, label]));
+}
+
+/**
  * What one line of an agent's output says, read with its runner's row: a usage sample, the text
  * of its last message when this line holds it, and a limit message with its reset when one is
  * read (Claude's `rate_limit_event`, Codex's "try again at", the limit words of design.md). A limit

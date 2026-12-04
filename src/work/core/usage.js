@@ -1,6 +1,8 @@
 // Usage as a resource (part C, tasks 4.8 to 4.10). Pure. The stream's fields are provisional
 // until task 4.1 records them on a real run; this file is the only one that knows them.
 
+import { DEFAULT_RUNNER } from './runners.js';
+
 /** @typedef {import('./types.js').UsageSample} UsageSample */
 /** @typedef {import('./types.js').Pace} Pace */
 
@@ -163,16 +165,24 @@ export function pace({ samples, account, now, clearedAt = null }) {
 }
 
 /**
- * Machines whose attempts report an account other than the one fleet.yaml declares: each is
- * drained with the reason, no account changed. 4.10.
- * @param {{ machine: string, declared: string | null, seen: (string | null)[] }[]} machines
+ * Machines whose attempts report an account other than the one fleet.yaml declares for the runner
+ * that ran them: each is drained with the reason, no account changed. The default runner's are
+ * said as before; another runner's are named. 4.10; runline-runners 2.4.
+ * @param {{ machine: string, held: Partial<Record<import('./types.js').RunnerName, string>>, seen: { runner: import('./types.js').RunnerName, account: string | null }[] }[]} machines
+ *   `held`: the machine's account of each runner (accountsOf); `seen`: what its attempts reported, with their runner
  * @returns {{ machine: string, why: string }[]}
  */
 export function wrongAccounts(machines) {
   const out = [];
-  for (const { machine, declared, seen } of machines) {
-    const others = [...new Set(seen.filter((account) => account !== null && account !== declared))];
-    if (others.length) out.push({ machine, why: `its attempts report the account ${others.join(', ')}, fleet.yaml declares ${declared ?? 'none'}: drained, no account changed` });
+  for (const { machine, held, seen } of machines) {
+    const wrong = new Map();
+    for (const { runner, account } of seen) {
+      if (account === null || account === (held[runner] ?? null)) continue;
+      if (!wrong.has(runner)) wrong.set(runner, new Set());
+      wrong.get(runner).add(account);
+    }
+    const said = [...wrong].map(([runner, accounts]) => `its ${runner === DEFAULT_RUNNER ? '' : `${runner} `}attempts report the account ${[...accounts].join(', ')}, fleet.yaml declares ${held[runner] ?? 'none'}`);
+    if (said.length) out.push({ machine, why: `${said.join('; ')}: drained, no account changed` });
   }
   return out;
 }

@@ -499,3 +499,61 @@ test('a merge conflict that is not only ticks: the fix merges the integration he
   assert.equal(gitSync(w.repo.remote, 'merge-base', '--is-ancestor', fix.spec.found.onto, w.state.get('attempts', fix.id).life.head), '', 'the fix holds the head it was told');
   assert.deepEqual(w.violations, []);
 });
+
+// ---------------------------------------------------------------- runners and accounts (runline-runners 2.2, 2.4)
+
+test('two runners: a task tagged [agent: quick] runs codex\'s line on alpha only, under team; the others claude\'s; each review on the other runner', async (t) => {
+  const w = world({ small: true, runners: ['1.2'] });
+  t.after(w.cleanup);
+  await finish(w);
+  const ran = readFileSync(join(w.dirs.agent, 'argv'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const lineOf = (attempt) => ran.filter((r) => r.attempt === attempt).map((r) => r.argv.join(' '));
+  const CODEX = 'codex exec --json --model gpt-5-codex -c model_reasoning_effort=low {text}';
+  const CLAUDE = 'claude -p {text} --model opus --effort high --output-format stream-json --verbose';
+  for (const item of SMALL) {
+    for (const a of attemptsOf(w, item)) {
+      const runner = a.kind === 'review' ? (item.endsWith('1.2') ? 'claude' : 'codex') : (item.endsWith('1.2') ? 'codex' : 'claude');
+      assert.deepEqual([a.id, a.spec.agent.runner, lineOf(a.id)], [a.id, runner, [runner === 'codex' ? CODEX : CLAUDE]], 'the machine ran the line of the order');
+      assert.equal(a.spec.account, runner === 'codex' ? 'team' : 'main', `${a.id}: the machine's account of its runner`);
+      if (runner === 'codex') assert.equal(a.machine, 'alpha', `${a.id}: only alpha holds an account of codex`);
+    }
+  }
+  assert.ok(attemptsOf(w, 'atlas/billing/1.2').some((a) => a.kind === 'work'));
+});
+
+test('no machine holds an account of codex: the review of claude\'s work, on codex, waits with the cause runner until alpha gets one, and the report counts that time under it', async (t) => {
+  const w = world({ small: true, runners: ['1.2'] });
+  t.after(w.cleanup);
+  const fleet = join(w.root, '.runline/fleet.yaml');
+  const withCodex = readFileSync(fleet, 'utf8');
+  writeFileSync(fleet, withCodex.replace('account: [main, team]', 'account: main'));
+  await w.until(() => w.state.get('meta', 'items')?.items['atlas/billing/1.1']?.cause === 'runner');
+  for (let i = 0; i < 3; i += 1) await w.round();
+  assert.deepEqual(attemptsOf(w, 'atlas/billing/1.1').map((a) => [a.kind, a.life.state, a.spec.agent.runner]), [['work', 'done', 'claude']], 'its review, on codex, never started');
+  assert.equal(w.state.get('meta', 'items').items['atlas/billing/1.1'].cause, 'runner');
+  writeFileSync(fleet, withCodex);
+  await finish(w);
+  const report = reportOf(recordOf(w.state));
+  const waited = report.items.find((one) => one.item === 'atlas/billing/1.1').causes.runner;
+  assert.ok(waited >= 3 * 5_000, `its wait is counted under the runner: ${waited} ms`);
+  assert.ok(report.waits.some((one) => one.cause === 'runner'));
+  assert.deepEqual(report.unbalanced, []);
+});
+
+test('a Codex attempt that ends with "try again at h:mm" is requeued with no failure, alpha starts no codex item until then, and the item merges after', async (t) => {
+  const w = world({ small: true, runners: ['1.1'] });
+  t.after(w.cleanup);
+  // two minutes on the world's clock, read as the machine reads it: its own time of day
+  const reset = new Date(w.clock.now() + 120_000);
+  reset.setSeconds(0, 0);
+  const hours = reset.getHours();
+  const said = `${hours % 12 || 12}:${String(reset.getMinutes()).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;
+  writeFileSync(join(w.dirs.agent, 'limit-codex'), `${JSON.stringify({ type: 'error', message: `You've hit your usage limit. Upgrade to Pro or try again at ${said}.` })}\n`);
+  await finish(w);
+  const [first, ...rest] = attemptsOf(w, 'atlas/billing/1.1');
+  assert.deepEqual([first.kind, first.life.state, first.life.why, first.spec.account], ['work', 'requeued', 'usage', 'team']);
+  assert.deepEqual(attemptsOf(w, 'atlas/billing/1.1').filter((a) => a.life.state === 'failed'), [], 'no failure counts');
+  const next = rest.find((a) => a.kind === 'work');
+  assert.ok(next.orderedAt >= reset.getTime(), `no codex item starts before ${said}: the next one was ordered ${next.orderedAt - reset.getTime()} ms after`);
+  assert.deepEqual(w.state.list('usage').filter((u) => u.limit).map((u) => [u.account, u.limit.resetAt]), [['team', reset.getTime()]]);
+});

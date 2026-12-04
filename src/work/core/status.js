@@ -5,6 +5,7 @@
 import { LEASE_MS } from './types.js';
 import { headroom, isLive, leaseOf } from './placement.js';
 import { pace, totals } from './usage.js';
+import { DEFAULT_RUNNER, accountsOf } from './runners.js';
 import { liveStages, stageStatus } from './release.js';
 
 export const STATUS_SCHEMA = 1;
@@ -31,7 +32,7 @@ const NO_ACCOUNT = { kind: 'none', percent: 100, window: 'no account', resetAt: 
 /**
  * @param {{
  *   now: number, coordinator: WorkStatus['coordinator'],
- *   fleet: { accounts?: Record<string, { kind: string, monthlyCap: number | null }>, machines: { name: string, account: string | null, slots?: number, work?: boolean, limits?: object | null }[] },
+ *   fleet: { accounts: Record<string, { kind: string, monthlyCap: number | null, runner?: string }>, machines: { name: string, accounts: string[], slots?: number, work?: boolean, limits?: object | null }[] },
  *   machines: import('./types.js').MachineRow[], attempts: import('./types.js').Attempt[],
  *   projects: { project: string, stages: import('./types.js').Stage[], queue: import('./types.js').Queue }[],
  *   items: Record<string, { state: string, cause: string | null, machine?: string | null, attempt?: string | null }>,
@@ -42,9 +43,13 @@ const NO_ACCOUNT = { kind: 'none', percent: 100, window: 'no account', resetAt: 
  */
 export function statusOf(rows) {
   const { now, coordinator, fleet, attempts, projects, items, merges, stageRuns, usage } = rows;
-  const declared = new Map(fleet.machines.map((m) => [m.name, m.account ?? null]));
+  // the page shows one account per machine: its account of the default runner, else the first it holds
+  const shown = new Map(fleet.machines.map((m) => {
+    const held = accountsOf(fleet, m);
+    return [m.name, held[DEFAULT_RUNNER] ?? Object.values(held)[0] ?? null];
+  }));
   const paces = new Map(Object.entries(fleet.accounts ?? {}).map(([label, account]) => [label, pace({
-    samples: usage.filter((u) => u.account === label || (u.account === null && declared.get(u.machine) === label)),
+    samples: usage.filter((u) => u.account === label || (u.account === null && shown.get(u.machine) === label)),
     account: { label, kind: account.kind, monthlyCapUsd: account.monthlyCap ?? null }, now, clearedAt: rows.cleared?.[label] ?? null,
   })]));
   const live = attempts.filter(isLive);
@@ -53,10 +58,10 @@ export function statusOf(rows) {
     const row = rows.machines.find((one) => one.name === m.name) ?? null;
     const mine = live.filter((a) => a.machine === m.name).sort((a, b) => (a.id < b.id ? -1 : 1));
     const slots = m.work === false ? 0 : m.slots ?? 0;
-    const machinePace = paces.get(m.account) ?? NO_ACCOUNT;
+    const machinePace = paces.get(shown.get(m.name)) ?? NO_ACCOUNT;
     const answering = Boolean(row?.lastSyncAt) && now - row.lastSyncAt <= LEASE_MS;
     return {
-      name: m.name, account: m.account ?? null, slots, running: mine.length,
+      name: m.name, account: shown.get(m.name), slots, running: mine.length,
       free: headroom({ slots, running: mine.length, limits: m.limits ?? null, metrics: row?.metrics ?? null, measured: row?.measured, pace: machinePace, drained: Boolean(row?.drained), away: Boolean(row?.away), reachable: answering }),
       answering, lastSyncAt: row?.lastSyncAt ?? null, away: row?.away ?? null,
       drained: row?.drained ? { by: row.drained.by, why: row.drained.why } : null,
@@ -92,7 +97,7 @@ export function statusOf(rows) {
 
   const sums = totals(usage, now);
   const usageOut = Object.entries(fleet.accounts ?? {}).map(([label, account]) => {
-    const own = sums.filter((s) => s.account === label || (s.account === null && declared.get(s.machine) === label));
+    const own = sums.filter((s) => s.account === label || (s.account === null && shown.get(s.machine) === label));
     const unit = own.some((s) => s.unit === 'usd') ? 'usd' : 'tokens';
     const sum = (period) => own.filter((s) => s.unit === unit).reduce((total, s) => total + s[period], 0);
     return { account: label, kind: account.kind, day: sum('day'), week: sum('week'), month: sum('month'), unit, pace: paces.get(label) };

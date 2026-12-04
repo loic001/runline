@@ -413,7 +413,7 @@ test('the record says why a ready item was not started at each tick, and the slo
   const ready = fleet.state.list('events').filter((e) => e.state === 'ready').map((e) => [e.item, e.cause]);
   assert.deepEqual(ready, [['atlas/search/1.1', 'slots']], 'billing 1.1 took the one slot');
   await fleet.round();
-  assert.deepEqual(fleet.state.get('meta', 'fleet').history, [{ at: fleet.clock.now(), machines: { alpha: { slots: 0, account: 'main' }, beta: { slots: 1, account: 'main' }, gamma: { slots: 0, account: 'main' } } }], 'written once, while nothing changes');
+  assert.deepEqual(fleet.state.get('meta', 'fleet').history, [{ at: fleet.clock.now(), machines: { alpha: { slots: 0, accounts: { claude: 'main' } }, beta: { slots: 1, accounts: { claude: 'main' } }, gamma: { slots: 0, accounts: { claude: 'main' } } } }], 'written once, while nothing changes');
 });
 
 test('a ready item held back by its account pace is recorded as waiting for usage', async () => {
