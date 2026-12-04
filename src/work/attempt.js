@@ -250,7 +250,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     const { file, tree } = paths(rec.id);
     await checkout(rec);
     if (rec.requeue) return finish(rec, {});
-    const text = instructions(spec);
+    const text = spec.instructions ?? instructions(spec); // a plan's own, written by `runline work plan` (R)
     writeFileSync(file, text);
     const agentEnv = { ...attemptEnv(rec.env, spec.removeEnv, spec.id), RUNLINE_INSTRUCTIONS: file };
     const polling = spec.branch ? pollPushes(rec) : null;
@@ -267,7 +267,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     await polling;
     if (agent.error) note(rec, `runline: the agent did not start: ${agent.error.message}\n`);
     if (rec.requeue) return finish(rec, {});
-    const result = spec.kind === 'review' ? reviewOf(agent, said) : verdict(await proof(rec, agent, deadline, agentEnv));
+    const result = spec.kind === 'review' ? reviewOf(agent, said) : spec.kind === 'plan' ? await planOf(rec, agent) : verdict(await proof(rec, agent, deadline, agentEnv));
     // A limit message ends the attempt through no fault of the task: it goes back to the queue.
     if (rec.limited && result.state !== 'done') rec.requeue = 'usage';
     return finish(rec, result);
@@ -277,6 +277,20 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (agent.timedOut) return { state: 'failed', reason: { kind: 'time-limit' } };
     if (agent.code !== 0) return { state: 'failed', reason: { kind: 'exit', code: agent.code ?? -1 } };
     return { state: 'reviewed', findings: findingsOf(said) };
+  }
+
+  /**
+   * A plan attempt (`runline work plan`, R): what the agent left in the worktree, committed by the
+   * runner on no branch, so that its commit outlives the worktree in the clone. Never pushed.
+   */
+  async function planOf(rec, agent) {
+    if (agent.timedOut) return { state: 'failed', reason: { kind: 'time-limit' } };
+    if (agent.code !== 0) return { state: 'failed', reason: { kind: 'exit', code: agent.code ?? -1 } };
+    const { tree } = paths(rec.id);
+    await must(tree, ['add', '-A'], 'git add');
+    await git(tree, ['-c', 'user.name=runline', '-c', 'user.email=runline@localhost', '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', `plan ${rec.spec.change}`]);
+    const head = await headOf(rec);
+    return head === rec.spec.from ? { state: 'failed', reason: { kind: 'no-commit' } } : { state: 'done', head };
   }
 
   /** The facts of a work or fix attempt, read by the runner itself after the agent ended. */
