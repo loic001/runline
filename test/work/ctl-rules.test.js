@@ -195,3 +195,14 @@ test('unpause takes an account of the fleet file, and clears its pause from now'
   assert.deepEqual(got.effects, [{ kind: 'usage', account: 'main', cleared: { by: 'maya', at: 100 } }]);
   assert.deepEqual(decide(request('unpause', { account: 'other' }), view({ accounts: ['main'] })), { ok: false, rule: 'no account other in .runline/fleet.yaml' });
 });
+
+test('status says what is paused and by whom: a person\'s pause, and the merger\'s alarm with its why', () => {
+  const paused = [
+    { name: 'paused:atlas', paused: true, by: 'merger', at: 90, why: 'the remote\'s env/production moved while the merge suite and review of atlas/billing/2.1/a1 ran' },
+    { name: 'paused:*', paused: true, by: 'sam', at: 80 },
+  ];
+  const said = decide(request('status'), view({ paused })).result;
+  assert.match(said, /^paused: atlas, by the merger: the remote's env\/production moved while the merge suite and review of atlas\/billing\/2\.1\/a1 ran; runline work ctl resume --project atlas after a look$/m);
+  assert.match(said, /^paused: every project, by sam$/m);
+  assert.doesNotMatch(decide(request('status'), view()).result, /paused/);
+});

@@ -29,6 +29,7 @@ import { parseItemId } from './types.js';
  * @property {import('./types.js').StageRun[]} stageRuns
  * @property {import('./types.js').Approval[]} approvals
  * @property {import('./types.js').Request[]} log
+ * @property {{ name: string, paused: boolean, by: string | null, why?: string }[]} [paused]  the pause rows of the meta table: a person's, or the merger's after an alarm
  * @property {import('./types.js').Attempt[]} [attempts]  to say where an item is; absent: not said
  * @property {import('./types.js').Merge[]} [merges]
  * @property {Record<string, { state: string, cause: string | null }>} [itemStates]  the state the coordinator derived for each item at its last tick
@@ -121,6 +122,14 @@ function stageTroubles(view) {
     .map((one) => (one.state === 'broken' ? `broken: ${project} ${one.stage}, ${one.why}; runline work ctl repair names the commit that takes it out` : `waiting: ${project} ${one.stage} run ${one.run}, ${one.waiting}`)));
 }
 
+/** A pause row of the meta table (`paused:<project>` or `paused:*`), said. */
+function pausedLine({ name, by, why }) {
+  const project = name.slice('paused:'.length);
+  const what = project === '*' ? 'every project' : project;
+  if (by === 'merger') return `paused: ${what}, by the merger: ${why}; runline work ctl resume --project ${project} after a look`;
+  return `paused: ${what}${by ? `, by ${by}` : ''}`;
+}
+
 function status(request, view) {
   const states = view.items.map((item) => stateOf(item, view));
   const count = (start) => states.filter((state) => state.startsWith(start)).length;
@@ -132,6 +141,7 @@ function status(request, view) {
     ...liveByStage(view).map(([stage, ids]) => `live in ${stage}: ${ids.toSorted().join(', ')}`),
     ...awaiting(view).map(({ project, stage, commit, by }) => `awaiting approval: ${project} ${stage} ${commit}, by ${by.join(', ')}`),
     ...stageTroubles(view),
+    ...(view.paused ?? []).filter((p) => p.paused).map(pausedLine),
   ].join('\n');
   return { ok: true, effects: [], result };
 }

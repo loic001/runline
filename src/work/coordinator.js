@@ -453,6 +453,7 @@ function ctlView(state, queues, fleet, now) {
     stageRuns: state.list('stageRuns'),
     approvals: state.list('approvals'),
     log: state.list('requests'),
+    paused: state.list('meta').filter((row) => row.name.startsWith('paused:')),
   };
 }
 
