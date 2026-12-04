@@ -158,12 +158,12 @@ What `runline work coordinator` writes for the page, schema 1, at `.runline/stat
 | `merged[].item` | the newest 100 merged items, newest first |
 | `merged[].project` | |
 | `merged[].commit` | its merge commit on the integration branch |
-| `merged[].at` | when it merged, ms |
+| `merged[].at` | when it merged, ms. The items of one batch (`merge.batch`) land in one push: their times are a millisecond apart, in the order of the branch, the top one last |
 | `merged[].live` | the furthest stage whose live commit holds it, or null |
-| `merged[].evidence[].command` | what proved it, as its merge commit's `Tested:` trailers say: the records of the attempt merged, then the merge's full suite; [] for a merge from before evidence. Without the lines, which stay in the state |
+| `merged[].evidence[].command` | what proved it, as its merge commit's `Tested:` trailers say: the records of the attempt merged, then the merge's full suite, which a batch records on its top commit only; [] for a merge from before evidence. Without the lines, which stay in the state |
 | `merged[].evidence[].code` | |
 | `merged[].evidence[].ms` | |
-| `merged[].evidence[].head` | the commit it ran on: the attempt's head, or the merge commit for the merge's suite |
+| `merged[].evidence[].head` | the commit it ran on: the attempt's head, or the merge commit for the merge's suite (the top commit of a batch) |
 | `merged[].evidence[].tree` | |
 | `stages[].project` | each stage of each project's `release` |
 | `stages[].stage` | |

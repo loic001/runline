@@ -24,7 +24,7 @@ Every shape below is a typedef in `src/work/core/types.js`. A shape with several
 | `UsageSample` | what an attempt's stream said of tokens, cost, window and limit; a limit comes only from `rate_limit_event`, and `pace` holds it 8 days at most (`MAX_PAUSE_MS`) and not before a person's `unpause` | `usage` | C reads, B stores |
 | `Pace` | the room of an account: `free`, `half`, `none`, `paused`, `unread` | no, derived | C |
 | `Placement` | a decision of one tick: `start`, `stop` (a drain is written on the machine row) | no | B |
-| `Merge` | one merge of one item: `merging`, `merged`, `red`, `refused` | `merges` | D |
+| `Merge` | one merge of one item: `merging`, `merged`, `red`, `refused`. With `merge.batch` above 1, several rows are `merging` at once, one job holds them | `merges` | D |
 | `Control` | the last word of a person on an item: `hold`, `stop`, `clear` | `controls` | D, through ctl |
 | `Request` | one `ctl` call, its caller and its `life`: `pending`, `applied`, `refused` | `requests` | ctl appends, the coordinator applies |
 | `Stage` | one stage of `release.stages` as the work file reader gives it | no, read from `work.yaml` | E |
@@ -56,7 +56,7 @@ An item is never stored. At each tick the coordinator derives the state of every
 | `ready` with why it was not started | `wait` is null and `nextRun` asks for a run; the cause is `whyNotStarted` of placement (`slots`, `machine`, `usage`, `owner`), or `person` when its project is paused | A, C and B |
 | `running` with a kind | an attempt of the item is `ordered` or `running` | C, `nextRun` |
 | `merge-queued` | the last review is clean | C, `nextRun` gives `merge` |
-| `merging` | its merge is `merging` | D |
+| `merging` | its merge is `merging`, alone or in a batch | D |
 | `merged` | its merge is `merged`, until the tick shows on the integration branch | D |
 | `held` | its last control is `hold` | D, through ctl |
 | `stopped` with a reason | `attempts` failures since the last retry, or a merge refusal that needs a person: the refused attempt is failed, so after `ctl retry` a new work attempt follows | C, `nextRun`, and D |
@@ -256,6 +256,10 @@ Who reviews (`reviewerOf(plan, agent)`): when `agents.use` declares agents of tw
 | a requeued `work` or `fix` | the same run again, from its last pushed commit; no round, no failure |
 
 The runner (`attempt.js`) runs the owned tests, then each named check, and reports `tests-red` with the first red command, or `named-check-red` with its name and command, and the `head` it pushed. The merger (`merge.js`) fails a done attempt with `conflict` (`onto`, the integration head, and the files in conflict) when its merge stops on files that are not only ticks, and with `red-merge` when the suite or the merge review is red, keeping the head it took in `life.head`. A fix told a conflict must leave `onto` an ancestor of its head (`git merge-base --is-ancestor`), else it fails `conflict-unresolved`. `runline work report` counts the fix rounds by cause.
+
+### Merge batches
+
+`merge.batch` (1 to 5, by default 1, read by `mergeOf(work)`) lets one merge job hold several finished items. `nextMerges(view, batch)` (`core/merge-order.js`, pure) gives the picks: the first is the one a batch of one gives, the others come from the same queue past the same checks and touch no file an earlier pick touches, `tasks.md` files aside. Each pick passes `refusals` on its own and gets its own `merging` row. The job merges the members one after the other in the coordinator's clone, each its own `--no-ff` commit with its own subject (so `mergeCommitOf` and the rebuild read each as before), then runs one full suite on the top commit's tree and the merge review of every member on that same tree, at once. Green: the chain is written again with each member's own `Tested:` trailers (the suite's on the top commit only, the tree of the top commit unchanged), pushed once, and each row is `merged` with its own commit. A member after the first that does not merge beside the others is left out, its row removed, and picked again: its turn alone is a conflict as ever. A red batch of more than one fails no one: its rows go, and the merger takes one attempt at a time until one is green, so the culprit gets its own `red-merge` with its own output (the memory of it lives in the process: a restart goes back to batches, and a red batch again goes back to one at a time). A batch of one is red exactly as before. A guarded head that moved, a push that raced, a halt and a loss mean what they meant, for every member. After a crash with several `merging` rows and no job, each row the remote's integration branch holds is recorded `merged`; one other row is run again as before; several others are removed, so the next step picks them again. The members of one push are stamped a millisecond apart in merge order, because the release orders merges by `at` and the newest must be the one that holds the others.
 
 ### Evidence
 
