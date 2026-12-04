@@ -336,6 +336,19 @@
         }
       }
     },
+    "merge": {
+      "description": "How the merger takes finished work into the integration branch.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "batch": {
+          "description": "How many finished items one merge may hold: each is its own merge commit, then one full suite and one review round run on the top one. 1 to 5, without a decimal point. By default 1, one item per merge. When a batch is red nothing is failed: the next merges go one at a time until one is green.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        }
+      }
+    },
     "release": {
       "description": "Where merged work goes live: the stages one commit goes through, in order, each deployed, checked and, where asked, approved by a named person. Without it nothing is deployed. The machine that runs them is named in .runline/fleet.yaml.",
       "type": "object",

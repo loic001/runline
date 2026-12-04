@@ -73,7 +73,7 @@ run: [billing, search]         # OpenSpec changes, in this order
 tests: { full: npm test }
 ```
 
-The whole of it, in seven sections that read top to bottom: what, who, how it is checked, who touches what, what agents are told, what is enforced, where it goes live.
+The whole of it, in eight sections that read top to bottom: what, who, how it is checked, who touches what, what agents are told, what is enforced, how finished work is merged, where it goes live.
 
 ```yaml
 # .runline/work.yaml
@@ -112,6 +112,9 @@ guard:                          # enforced by the runner and the merge, blockHos
   protect: [.runline/, openspec/config.yaml]
   forbid: [retry deploy]        # ctl requests refused for this project, whoever asks
 
+merge:
+  batch: 3                      # up to 3 finished items under one suite; by default 1
+
 release:                        # where merged work goes live, stage after stage
   stages:
     - name: production
@@ -136,6 +139,7 @@ release:                        # where merged work goes live, stage after stage
 | `agents` | `rules`, a file of the project given word for word to every agent, 65536 characters at most (each order carries it to the machine; a larger one refuses the project); `timeLimit`, how long one attempt may last; `attempts`, how many a task gets, 1 to 10; `command`, the agent an attempt runs (below) | no rules, `2h`, `3`, the default agent |
 | `guard` | `removeEnv`, names taken out of the environment of agents, a `*` at the end for all that begin so; `mergeEnv`, the only names of the coordinator's environment the merge suite and the merge review get, beside `PATH` and `LANG` (`removeEnv` still takes them out); `blockHosts`, hosts to keep agents and tests from, read and not enforced yet (see Not built yet); `protect`, files and folders an agent cannot change; `forbid`, the `runline work ctl` requests refused for this project whoever asks: `retry` or `hold`, alone or followed by words of a task title (`retry deploy` refuses a retry of any task whose title holds the word deploy), refused and logged | nothing removed, nothing of the coordinator's environment given to the merge, no host blocked, `.runline/` protected, no request refused. Written `protect: []`, nothing is protected, and `check` says that `.runline/` is not |
 
+| `merge` | `batch`, how many finished items one merge may hold, 1 to 5: each keeps its own merge commit, then one full suite and one review round run on the top one (below, "A fleet"). When a batch is red nothing is failed, and the next merges go one at a time | `1`: one item per merge |
 | `release` | `stages`, where merged work goes live, in order (below) | nothing is deployed: work is merged and stays there |
 
 `agents.command` is the agent an attempt runs, on one line, split on spaces, with no shell: `{file}` becomes the path of the instructions file and `{text}` its text; with neither, the path is added last. Without it, an attempt runs `claude -p {text} --output-format stream-json --verbose`. A scripted agent goes through the same runner, the same time limit and the same checks.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WORK_FILE, describeWork, formatProblem, readWork } from '../../src/work/core/index.js';
-import { AGENT_COMMAND_DEFAULT, agentsOf, reviewerOf, reviewsNote } from '../../src/work/core/work-file.js';
+import { AGENT_COMMAND_DEFAULT, agentsOf, mergeOf, reviewerOf, reviewsNote } from '../../src/work/core/work-file.js';
 import { CLASSES, SECRETS, SECRET_PARTS, assertMarked, fixtures, plain } from './fixtures.js';
 
 const ALL = fixtures('work');
@@ -328,4 +328,29 @@ test('1.1: the review runs on an agent of another runner when the project has tw
   assert.equal(reviewerOf(agentsOf(read('ok-smallest').work), 'default'), 'default');
   const three = { ...plan, review: null, default: 'codegen', use: { codegen: plan.use.codegen, careful: plan.use.careful, quick: plan.use.quick, other: { ...plan.use.quick, name: 'other' } } };
   assert.equal(reviewerOf(three, 'quick'), 'careful', 'neither review nor default of another runner: the first such agent in the file');
+});
+
+// ---------------------------------------------------------------- merge.batch
+
+test('merge.batch: a file without it reads as before and mergeOf gives one; written, it is read and mergeOf gives it', () => {
+  const file = (merge) => `version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests:\n  full: npm test\n${merge}`;
+  const none = readWork(file(''));
+  assert.deepEqual(none.problems, []);
+  assert.ok(!('merge' in none.work) && !none.defaults.some((d) => d.key.startsWith('merge')));
+  assert.deepEqual(mergeOf(none.work), { batch: 1 });
+  const three = readWork(file('merge:\n  batch: 3\n'));
+  assert.deepEqual(three.problems, []);
+  assert.deepEqual([three.work.merge, mergeOf(three.work)], [{ batch: 3 }, { batch: 3 }]);
+  assert.deepEqual(mergeOf(readWork(file('merge: {}\n')).work), { batch: 1 });
+});
+
+test('merge.batch: 0, 6, a decimal, a word and an unknown key are refused with their key', () => {
+  const file = (merge) => `version: 1\nproject: atlas\nintegration: integ/main\nrun: [billing]\ntests:\n  full: npm test\n${merge}`;
+  for (const bad of ['0', '6', '2.5', 'many', '-1']) {
+    const got = readWork(file(`merge:\n  batch: ${bad}\n`));
+    assert.equal(got.work, null, bad);
+    assert.deepEqual(got.problems.map((p) => p.key), ['merge.batch'], bad);
+  }
+  const typo = readWork(file('merge:\n  batches: 2\n'));
+  assert.deepEqual(typo.problems.map((p) => [p.key, p.nearest]), [['merge.batches', 'batch']]);
 });

@@ -141,6 +141,12 @@ export const stageBranch = (stage) => `env/${stage}`;
  * @property {Record<string, string>} named  tests.named: a check's command by its name
  */
 
+/**
+ * The merger's settings of a project with every default taken, as `mergeOf(work)` gives them.
+ * @typedef {object} MergePlan
+ * @property {number} batch  how many finished items one merge, one suite and one review round may hold, 1 to 5; 1 is one merge per item
+ */
+
 /** @typedef {{ project: string, items: Item[], persons: PersonWait[], refused: RefusedChange[] }} Queue */
 
 /**

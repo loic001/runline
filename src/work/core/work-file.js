@@ -1,7 +1,7 @@
 // .runline/work.yaml, in the repository of a project: what to build and under which rules.
-// Seven sections, read top to bottom: what (run), who (people), how it is checked (tests),
+// Eight sections, read top to bottom: what (run), who (people), how it is checked (tests),
 // who touches what (owners, numbered), what agents are told (agents), what is enforced (guard),
-// and where merged work goes live (release). Only version, project, integration, run and
+// how finished work is merged (merge), and where merged work goes live (release). Only version, project, integration, run and
 // tests.full are required.
 
 import { named, open } from './shape.js';
@@ -11,7 +11,7 @@ import { FIXES_DEFAULT } from './types.js';
 
 export const WORK_FILE = '.runline/work.yaml';
 
-const SECTIONS = ['version', 'project', 'integration', 'run', 'people', 'tests', 'owners', 'numbered', 'agents', 'guard', 'release'];
+const SECTIONS = ['version', 'project', 'integration', 'run', 'people', 'tests', 'owners', 'numbered', 'agents', 'guard', 'merge', 'release'];
 const IN_FLEET = 'machines go in .runline/fleet.yaml, which serves every project: the file of a project names none';
 const ELSEWHERE = Object.fromEntries(['machines', 'machine', 'coordinator', 'accounts', 'account', 'fleet', 'hosts', 'ssh', 'slots', 'limits'].map((key) => [key, IN_FLEET]));
 
@@ -65,6 +65,8 @@ const TAKES = {
 };
 
 export const WORK_DEFAULTS = { timeLimit: '2h', attempts: 3, protect: ['.runline/'] };
+/** How many finished items one merge may hold when the file says nothing: one, the merger as it always was. */
+export const MERGE_BATCH_DEFAULT = 1;
 
 /** The quote a one-line shell command leaves open (`'`, `"` or a backtick), or null. */
 function openQuote(command) {
@@ -327,12 +329,16 @@ export function readWork(text, { file = WORK_FILE } = {}) {
     forbid: guarded('forbid', 'a list of ctl requests', P.forbid, TAKES.forbid, 'no ctl request is refused for the project', []),
   };
 
+  // like agents.fixes, written into the value only when the file writes it: a file without it reads as before
+  const merging = top.has('merge') ? s.map(top.get('merge'), 'merge', top.line('merge'), { known: ['batch'] }) : null;
+  const merge = merging?.has('batch') ? { batch: s.number(merging.get('batch'), 'merge.batch', { least: 1, most: 5 }, 'a whole number of finished items one merge may hold, 1 to 5') } : null;
+
   const release = top.has('release') ? readRelease(s, top, { people: top.has('people') ? people : [], byDefault }) : byDefault('release', 'none: merged work is deployed nowhere', null);
 
   const work = {
     version: 1, project, integration,
     run: run.map(({ change, waits }) => ({ change, waits: waits.map(({ task, after }) => ({ task, after })) })),
-    people, tests, owners, numbered, agents, guard, release,
+    people, tests, owners, numbered, agents, guard, ...(merge && { merge }), release,
   };
   const { value, problems } = s.done(work);
   return { work: value, defaults: value ? defaults : [], problems };
@@ -395,6 +401,14 @@ export function agentsOf(work) {
   if (!agents.use) return { use: { default: { name: 'default', runner: DEFAULT_RUNNER, model: null, effort: null, command: agents.command ?? null } }, default: 'default', review: null, fixes, named };
   return { use: structuredClone(agents.use), default: agents.default, review: agents.review ?? null, fixes, named };
 }
+
+/**
+ * The merger's settings of a work file with every default taken: how many finished items one
+ * merge may hold, `batch`. One is today's merger, a merge, a suite and a review per item.
+ * @param {object} work  the value readWork gives
+ * @returns {import('./types.js').MergePlan}
+ */
+export const mergeOf = (work) => ({ batch: work.merge?.batch ?? MERGE_BATCH_DEFAULT });
 
 /**
  * Who reviews the work of an agent (the owner's answer of 2026-12-04): when the project declares
