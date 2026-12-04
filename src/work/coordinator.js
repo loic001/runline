@@ -678,17 +678,35 @@ export async function runCoordinator(args, io) {
     await complain(`${join(root, FLEET_FILE)}: release: ${elsewhere}. Nothing was started.\n`);
     return 1;
   }
+  return hostCoordinator({ root, projects, machine: me, env: { ...process.env }, complain }, async ({ coordinator, signal }) => {
+    await print(`coordinator of ${projects.length} project(s) on ${me}, pid ${process.pid}\n`);
+    await coordinator.run(signal);
+    return 0;
+  });
+}
+
+/**
+ * The start `runline work coordinator` and `runline work local` share: the lock, Ctrl-C (and
+ * `signal`), the state, the coordinator and its wake socket. `body` runs with them; after it, a
+ * merge under way is given up, not waited for (its suite may take long, and the next start runs it
+ * again), the stage commands end, the state closes and the lock is released. Gives `body`'s
+ * exit code, or 1 when another coordinator holds the lock.
+ * @param {{ root: string, projects: string[], machine: string, env: Record<string, string>, complain: (text: string) => void | Promise<void>, readProject?: (folder: string) => Promise<object>, signal?: AbortSignal }} options
+ * @param {(held: { state: ReturnType<typeof import('./state.js').openState>, coordinator: ReturnType<typeof coordinatorOf>, signal: AbortSignal }) => Promise<number>} body
+ */
+export async function hostCoordinator({ root, projects, machine, env, complain, readProject, signal: outer }, body) {
   const { takeLock, Held } = await import('./lock.js');
   let lock;
   try {
-    lock = takeLock(join(root, LOCK_FILE), { machine: me, pid: process.pid, now: Date.now() });
+    lock = takeLock(join(root, LOCK_FILE), { machine, pid: process.pid, now: Date.now() });
   } catch (error) {
     if (!(error instanceof Held)) throw error;
-    await complain(`${error.message}, since ${new Date(error.holder.startedAt).toISOString()}. Nothing was changed.\n`);
+    await complain(`${error.message}, since ${new Date(error.holder.startedAt).toISOString()}. Nothing was started.\n`);
     return 1;
   }
   const controller = new AbortController();
   const stop = () => controller.abort();
+  outer?.addEventListener('abort', stop, { once: true });
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   try {
@@ -696,28 +714,26 @@ export async function runCoordinator(args, io) {
     const { clock } = await import('./clock.js');
     const state = openState(join(root, STATE_FILE));
     try {
-      const coordinator = coordinatorOf({ clock, state, root, projects, machine: me, env: { ...process.env }, say: (line) => complain(`${line}\n`) });
+      const coordinator = coordinatorOf({ clock, state, root, projects, machine, env, say: (line) => complain(`${line}\n`), readProject });
       // sync and ctl ring this socket when they append what the loop waits for; without it, the loop ticks by its period
       const listener = await listenWake(join(root, WAKE_FILE), coordinator.wake.ring).catch(async (error) => {
         await complain(`the wake socket cannot listen (${error.message}): the loop ticks every ${TICK_MS / 1000} s only\n`);
         return null;
       });
-      await print(`coordinator of ${projects.length} project(s) on ${me}, pid ${process.pid}\n`);
       try {
-        await coordinator.run(controller.signal);
+        return await body({ state, coordinator, signal: controller.signal });
       } finally {
         await listener?.close();
+        await coordinator.halt();
+        await coordinator.idle();
       }
-      // a merge under way is given up, not waited for: its suite may take long, and the next start runs it again
-      await coordinator.halt();
-      await coordinator.idle();
     } finally {
       state.close();
     }
   } finally {
+    outer?.removeEventListener('abort', stop);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     lock.release();
   }
-  return 0;
 }

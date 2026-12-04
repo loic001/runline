@@ -206,56 +206,30 @@ export async function runLocal(args, io) {
     return 1;
   }
 
-  const { takeLock, Held } = await import('./lock.js');
-  const { LOCK_FILE, STATE_FILE, TICK_MS, coordinatorOf } = await import('./coordinator.js');
-  let lock;
-  try {
-    lock = takeLock(join(root, LOCK_FILE), { machine: here.name, pid: process.pid, now: Date.now() });
-  } catch (error) {
-    if (!(error instanceof Held)) throw error;
-    await complain(`${error.message}, since ${new Date(error.holder.startedAt).toISOString()}. Nothing was started.\n`);
-    return 1;
-  }
-  const controller = new AbortController();
-  const stop = () => controller.abort();
-  io.signal?.addEventListener('abort', stop, { once: true });
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
-  try {
+  const { TICK_MS, hostCoordinator } = await import('./coordinator.js');
+  const { readProject } = await import('./project.js');
+  const snapshots = new Map();
+  const remember = async (folder) => {
+    const snapshot = await readProject(folder);
+    snapshots.set(folder, snapshot);
+    return snapshot;
+  };
+  return hostCoordinator({ root, projects, machine: here.name, env, complain, readProject: remember, signal: io.signal }, async ({ state, coordinator, signal }) => {
     for (const folder of projects) {
       const said = await integrationOf(folder);
       if (said) await print(`${said}\n`);
     }
-    return await runBoth({ root, projects, here, env, print, complain, signal: controller.signal, STATE_FILE, TICK_MS, coordinatorOf });
-  } finally {
-    io.signal?.removeEventListener('abort', stop);
-    process.off('SIGINT', stop);
-    process.off('SIGTERM', stop);
-    lock.release();
-  }
+    return runBoth({ root, here, env, print, complain, signal, state, coordinator, snapshots, TICK_MS });
+  });
 }
 
-async function runBoth({ root, projects, here, env, print, complain, signal, STATE_FILE, TICK_MS, coordinatorOf }) {
-  const { openState } = await import('./state.js');
+async function runBoth({ root, here, env, print, complain, signal, state, coordinator, snapshots, TICK_MS }) {
   const { clock } = await import('./clock.js');
   const { createRunner } = await import('./attempt.js');
   const { createMachine, onBattery } = await import('./machine.js');
   const { runSync } = await import('./sync.js');
-  const { WAKE_FILE, createWake, listenWake } = await import('./wake.js');
-  const { readProject } = await import('./project.js');
-
-  const state = openState(join(root, STATE_FILE));
-  const snapshots = new Map();
+  const { createWake } = await import('./wake.js');
   const say = (line) => print(`${line}\n`);
-  const coordinator = coordinatorOf({
-    clock, state, root, projects, machine: here.name, env, say: (line) => complain(`${line}\n`),
-    readProject: async (folder) => {
-      const snapshot = await readProject(folder);
-      snapshots.set(folder, snapshot);
-      return snapshot;
-    },
-  });
-  const listener = await listenWake(join(root, WAKE_FILE), coordinator.wake.ring).catch(() => null);
 
   // The machine: the runner a fleet machine runs, and the line it would send over ssh handed to
   // sync's handler here. `hold` is how long sync waits for the loop's decision: none at the last
@@ -319,7 +293,6 @@ async function runBoth({ root, projects, here, env, print, complain, signal, STA
     machineStop.abort();
     await stopAll({ runner, agent, coordinator, machineRun, setHold: (ms) => { hold = ms; } });
     for (const line of changesOf(last, seen(state), approversOf)) await say(line);
-    await listener?.close();
     if (ended) {
       await say('\nNothing more moves without a person:');
       for (const line of whereThingsAre(state, [...snapshots.values()])) await say(line);
@@ -328,12 +301,11 @@ async function runBoth({ root, projects, here, env, print, complain, signal, STA
     } else {
       await say('\nStopped. The attempts under way were stopped; runline work local starts them again from their last push.');
     }
-    state.close();
   }
   return 0;
 }
 
-/** The machine's loop ends, its agents are stopped and that is told to the coordinator, whose jobs end. */
+/** The machine's loop ends, its agents are stopped and that is told to the coordinator. */
 async function stopAll({ runner, agent, coordinator, machineRun, setHold }) {
   await machineRun.catch(() => {});
   const running = runner.running();
@@ -345,9 +317,6 @@ async function stopAll({ runner, agent, coordinator, machineRun, setHold }) {
     await agent.step();
     await coordinator.tick().catch(() => {});
   }
-  // a merge under way is given up, not waited for: the next start runs it again
-  await coordinator.halt();
-  await coordinator.idle();
 }
 
 export const LOCAL_HELP = `runline work local: the coordinator and this machine in one process, with no ssh.
