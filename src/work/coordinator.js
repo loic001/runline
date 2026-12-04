@@ -60,7 +60,7 @@ export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, r
  * @property {string} machine          this machine's name in fleet.yaml
  * @property {(folder: string) => Promise<import('./project.js').ProjectSnapshot>} readProject
  * @property {{ step: (now: number) => Promise<void> }[]} [workers]  steps every tick, whatever was read
- * @property {(snapshot: import('./project.js').ProjectSnapshot, queue: import('./core/types.js').Queue) => Promise<{ step: (now: number) => Promise<void> }[]>} [workersOf]  the workers of a project read this tick: its merger (D) and stage runner (E)
+ * @property {(snapshot: import('./project.js').ProjectSnapshot, queue: import('./core/types.js').Queue, runners: ReadonlySet<import('./core/types.js').RunnerName>) => Promise<{ step: (now: number) => Promise<void> }[]>} [workersOf]  the workers of a project read this tick: its merger (D) and stage runner (E); `runners`, those the fleet can place, for the merge review
  * @property {() => Promise<object>} [fleet]   the fleet as readFleet gives it; by default read from root
  * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<{ project: string, branch: string, head: string }[]>} [branchesOf]  attempt branches of a project's remote, for the rebuild
  * @property {(snapshot: import('./project.js').ProjectSnapshot) => Promise<import('./core/types.js').Merge[]>} [mergesOf]  the merges its integration branch holds, for the rebuild
@@ -119,7 +119,7 @@ export function createCoordinator(deps) {
     const stepping = [...workers];
     for (const { snapshot, queue } of queues) {
       try {
-        stepping.push(...(await deps.workersOf?.(snapshot, queue) ?? []));
+        stepping.push(...(await deps.workersOf?.(snapshot, queue, placeableRunners(fleet)) ?? []));
       } catch (error) {
         say(`${snapshot.folder}: its workers cannot start: ${error.message}`);
       }
@@ -625,7 +625,7 @@ export function coordinatorOf({ clock, state, root, projects, machine, env, say,
  */
 export function projectWorkers({ clock, state, root, env, review, onEnd, say, git = realGit }) {
   const made = new Map();
-  const workersOf = async (snapshot, queue) => {
+  const workersOf = async (snapshot, queue, runners) => {
     const { project } = snapshot.work;
     let one = made.get(project);
     if (!one) {
@@ -636,10 +636,10 @@ export function projectWorkers({ clock, state, root, env, review, onEnd, say, gi
         if (cloned.code !== 0) throw new Error(`git clone ${snapshot.remote}: ${cloned.err.trim()}`);
       }
       one = { folder, latest: null, stages: null };
-      one.merger = createMerger({ clock, state, project, folder, env, review, onEnd, say, checks: outsideRoot(root, checksFolder(folder)), read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot }) });
+      one.merger = createMerger({ clock, state, project, folder, env, review, onEnd, say, checks: outsideRoot(root, checksFolder(folder)), read: async () => ({ work: one.latest.snapshot.work, items: one.latest.queue.items, project: one.latest.snapshot, runners: one.latest.runners }) });
       made.set(project, one);
     }
-    one.latest = { snapshot, queue };
+    one.latest = { snapshot, queue, runners };
     if (snapshot.work.release && !one.stages) {
       one.stages = createStageRunner({ clock, state, project, folder: one.folder, env, onEnd, stages: () => one.latest.snapshot.work.release?.stages ?? [] });
     }

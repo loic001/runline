@@ -28,6 +28,18 @@ test('4.1 e2e: a task on a script agent runs the script, the runner commits it t
   assert.ok(commit);
 });
 
+test('a script task\'s merge review, with two runners declared and an account of one only, runs on the runner that can be placed', { timeout: 120_000 }, async (t) => {
+  const w = world({
+    small: true,
+    use: { codegen: { runner: 'script', command: 'sh gen.sh' }, quick: { runner: 'codex', command: 'codex-is-not-here {file}' } },
+    tags: { '1.1': '[agent: codegen]' },
+    files: { 'gen.sh': 'mkdir -p db && echo "generated" > db/client.txt\n' },
+  });
+  t.after(w.cleanup);
+  await w.until(() => merged(w, 'atlas/billing/1.1') || w.state.list('merges', (m) => m.item === 'atlas/billing/1.1' && m.life.state === 'red').length > 0);
+  assert.deepEqual(w.state.list('merges', (m) => m.item === 'atlas/billing/1.1').map((m) => m.life.state), ['merged'], 'no merge review on codex, which no machine holds');
+});
+
 test('4.2 and 4.3 e2e: a [research] task is told kind research, writes its document, is reviewed, merges, and the next task starts on it', { timeout: 120_000 }, async (t) => {
   const w = world({ small: true, tags: { '1.1': '[research]' } });
   t.after(w.cleanup);

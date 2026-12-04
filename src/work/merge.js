@@ -376,8 +376,9 @@ export function createMerger(deps) {
     if (suite.code === 0) {
       try {
         const specOf = deps.specOf ?? (await import('./core/attempts.js')).specOf;
-        const ordered = specOf({ item, run: { run: 'review', n: attempt.n, from: head }, project: context.project, numbers: [], account: null });
-        // the merge review looks with the agent that reviewed the item, so it runs where that one could (reviewerOf's fallback)
+        const ordered = specOf({ item, run: { run: 'review', n: attempt.n, from: head }, project: context.project, numbers: [], account: null, runners: context.runners });
+        // the merge review looks with the agent that reviewed the item, so it runs where that one could (reviewerOf's fallback);
+        // an item with no review attempt (a script's) gets the reviewer the fleet can place
         const reviewed = attemptsOf(item.id).filter((a) => a.kind === 'review' && a.spec?.agent).sort((a, b) => a.n - b.n).at(-1);
         const spec = reviewed ? { ...ordered, agent: reviewed.spec.agent } : ordered;
         // the review clones the check folder's repository, never the project's remote
@@ -484,7 +485,7 @@ export function createMerger(deps) {
     const integration = context.work.integration;
     const fetched = await g('fetch', '--prune', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*');
     if (fetched.code !== 0) return;
-    const full = { work: context.work, integration, project: context.project, items: context.items };
+    const full = { work: context.work, integration, project: context.project, items: context.items, runners: context.runners };
     const left = mergeRows().find((m) => m.life.state === 'merging');
     if (left) return recover(left, full, now);
 
