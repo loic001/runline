@@ -135,3 +135,14 @@ export function fleetYaml({ machines }) {
     ])),
   );
 }
+
+/**
+ * The fleet init writes when it finds no older runline.hosts.json: this machine, `local: true`,
+ * the coordinator, with `account: main`, an account `main: subscription` and `slots: 2`, every
+ * other section as a comment, so `runline work init` then `runline work local` is a first run. 7.2.
+ * @param {{ name: string }} machine  this machine, under the name `fleetYaml` would give it
+ * @returns {string}
+ */
+export function readyFleetYaml({ name }) {
+  throw new Error(`not built: 7.2 (readyFleetYaml ${name})`);
+}

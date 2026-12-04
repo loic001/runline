@@ -17,11 +17,11 @@ An attempt whose branch holds a pushed commit with its task ticked SHALL count a
 - **THEN** it counts one failure, and the next work attempt starts from the integration head, as before
 
 ### Requirement: Fix rounds are bounded
-The number of fix attempts since an item's last work attempt SHALL be at most `agents.fixes`, 1 by default and 0 to 5; a found-wanting attempt with no round left SHALL count one failure.
+The number of fix attempts since an item's last work attempt SHALL be at most `agents.fixes`, 2 by default and 0 to 5; a found-wanting attempt with no round left SHALL count one failure.
 
 #### Scenario: Default bound
-- **WHEN** `agents.fixes` is not written and a review finds something
-- **THEN** one fix runs and is reviewed again, and findings in that second review count one failure
+- **WHEN** `agents.fixes` is not written and a review finds something, and the review of each fix finds something again
+- **THEN** two fixes run, each reviewed, and findings in the third review count one failure
 
 #### Scenario: Two rounds
 - **WHEN** `agents.fixes` is 2 and a work attempt's tests are red, then its fix is reviewed with findings

@@ -3,9 +3,12 @@
 // of types.js; whatever does not fit is refused whole, with words, never half read.
 // Pure: no I/O, no clock.
 
-import { ATTEMPT_KINDS, FAIL_KINDS, REQUEUE_WHYS, isSha, parseAttemptId } from './types.js';
+import { ATTEMPT_KINDS, FAIL_KINDS, FIX_CAUSES, REQUEUE_WHYS, isSha, parseAttemptId } from './types.js';
 
-export const PROTOCOL = 1;
+/** The version this side writes. */
+export const PROTOCOL = 2;
+/** The versions it reads: a v1 line kept in the state across an upgrade is still read. The wire refuses another version than PROTOCOL (sync, 2.2). */
+export const READS = Object.freeze([1, 2]);
 export const MAX_LINE = 4 * 1024 * 1024; // one line, either way
 export const MAX_LOG_CHUNK = 64 * 1024;
 /** The longest agents.rules an order carries: readProject refuses a larger rules file. */
@@ -36,10 +39,22 @@ const need = (ok, why) => {
 function failReason(raw) {
   need(isObject(raw) && FAIL_KINDS.includes(raw.kind), 'a failure without a known kind');
   if (raw.kind === 'exit') need(Number.isInteger(raw.code), 'an exit without its code');
-  if (['tests-red', 'checks-red', 'red-merge', 'refused-merge'].includes(raw.kind)) need(isText(raw.output), `${raw.kind} without its output`);
+  if (['tests-red', 'checks-red', 'named-check-red', 'red-merge', 'refused-merge'].includes(raw.kind)) need(isText(raw.output), `${raw.kind} without its output`);
+  if (raw.kind === 'tests-red' && raw.command !== undefined) need(isText(raw.command, 4096), 'tests-red with a command that is not one');
+  if (raw.kind === 'named-check-red') need(isText(raw.name, 64) && isText(raw.command, 4096), 'a named check without its name and command');
+  if (raw.kind === 'conflict') need(isSha(raw.onto) && words(raw.files), 'a conflict without the head it met and its files');
+  if (raw.kind === 'conflict-unresolved') need(isSha(raw.onto), 'an unresolved conflict without the head it had to merge');
+  if (raw.kind === 'research-scope') need(words(raw.files), 'a research scope without its files');
   if (raw.kind === 'wrong-end') need(ATTEMPT_KINDS.includes(raw.of), 'a wrong end without the kind of its attempt');
   if (raw.kind === 'findings-after-fix') need(words(raw.findings), 'findings that are not a list of words');
   return structuredClone(raw);
+}
+
+/** The evidence of an attempt: what its runner ran (Evidence of types.js), in order. */
+function evidence(id, raw) {
+  need(Array.isArray(raw) && raw.every((one) => isObject(one) && isText(one.command, 4096) && one.command.length > 0 && Number.isInteger(one.code)
+    && isMs(one.ms) && isSha(one.head) && (one.tree === null || isSha(one.tree)) && isText(one.tail, 2048)), `${id}: evidence is a list of { command, code, ms, head, tree, tail }`);
+  return raw.map(({ command, code, ms, head, tree, tail }) => ({ command, code, ms, head, tree, tail }));
 }
 
 function attemptReport(raw) {
@@ -49,18 +64,28 @@ function attemptReport(raw) {
     case 'running':
       need(isMs(raw.startedAt) && (raw.head === null || isSha(raw.head)), `${id}: running needs startedAt and head`);
       return { id, state, startedAt: raw.startedAt, head: raw.head };
-    case 'done':
+    case 'done': {
       need(isMs(raw.endedAt) && isSha(raw.head), `${id}: done needs endedAt and head`);
-      if (raw.tested === undefined) return { id, state, endedAt: raw.endedAt, head: raw.head };
-      need(Array.isArray(raw.tested) && raw.tested.every((one) => isObject(one) && isText(one.command, 4096) && one.command.length > 0 && isSha(one.tree) && ENV_ID.test(one.env)),
-        `${id}: tested is a list of { command, tree, env }`);
-      return { id, state, endedAt: raw.endedAt, head: raw.head, tested: raw.tested.map(({ command, tree, env }) => ({ command, tree, env })) };
+      const done = { id, state, endedAt: raw.endedAt, head: raw.head };
+      if (raw.tested !== undefined) {
+        need(Array.isArray(raw.tested) && raw.tested.every((one) => isObject(one) && isText(one.command, 4096) && one.command.length > 0 && isSha(one.tree) && ENV_ID.test(one.env)),
+          `${id}: tested is a list of { command, tree, env }`);
+        done.tested = raw.tested.map(({ command, tree, env }) => ({ command, tree, env }));
+      }
+      if (raw.evidence !== undefined) done.evidence = evidence(id, raw.evidence);
+      return done;
+    }
     case 'reviewed':
       need(isMs(raw.endedAt) && words(raw.findings), `${id}: reviewed needs endedAt and findings`);
       return { id, state, endedAt: raw.endedAt, findings: [...raw.findings] };
-    case 'failed':
+    case 'failed': {
       need(isMs(raw.endedAt), `${id}: failed needs endedAt`);
-      return { id, state, endedAt: raw.endedAt, reason: failReason(raw.reason) };
+      need(raw.head === undefined || raw.head === null || isSha(raw.head), `${id}: a failed head is a commit or null`);
+      const failed = { id, state, endedAt: raw.endedAt, reason: failReason(raw.reason) };
+      if (raw.head) failed.head = raw.head;
+      if (raw.evidence !== undefined) failed.evidence = evidence(id, raw.evidence);
+      return failed;
+    }
     case 'requeued':
       need(isMs(raw.endedAt) && REQUEUE_WHYS.includes(raw.why), `${id}: requeued needs endedAt and a known why`);
       return { id, state, endedAt: raw.endedAt, why: raw.why };
@@ -95,7 +120,7 @@ function line(text) {
     throw new Refused('not JSON');
   }
   need(isObject(raw), 'not an object');
-  need(raw.v === PROTOCOL, `protocol ${String(raw.v).slice(0, 8)} is not known, this side speaks ${PROTOCOL}`);
+  need(READS.includes(raw.v), `protocol ${String(raw.v).slice(0, 8)} is not known, this side speaks ${PROTOCOL}`);
   return raw;
 }
 
@@ -114,7 +139,7 @@ export function parseReport(text, machine) {
     return {
       ok: true,
       report: frozen({
-        v: PROTOCOL, kind: 'report', machine, sentAt: raw.sentAt,
+        v: raw.v, kind: 'report', machine, sentAt: raw.sentAt,
         metrics: isObject(raw.metrics) ? structuredClone(raw.metrics) : null,
         away: typeof raw.away === 'string' && raw.away ? raw.away.slice(0, 200) : null,
         attempts: raw.attempts.map(attemptReport),
@@ -134,6 +159,11 @@ function spec(raw) {
   need((raw.branch === null) === (raw.kind === 'review'), `${raw.id}: a review has no branch, work and fix have one`);
   need(words(raw.folders) && words(raw.removeEnv) && words(raw.mergeEnv) && words(raw.blockHosts) && words(raw.protect), `${raw.id}: folders, removeEnv, mergeEnv, blockHosts, protect are lists`);
   need(Array.isArray(raw.numbers) && isObject(raw.tests) && isText(raw.tests.full, 1024), `${raw.id}: numbers and tests`);
+  // v2: the agent and its argument list, the named checks, a research document, what a fix is told
+  need(raw.agent == null || (isObject(raw.agent) && isText(raw.agent.name, 64) && isText(raw.agent.runner, 64) && words(raw.agent.argv) && raw.agent.argv.length > 0), `${raw.id}: an agent without its name, runner and argv`);
+  need(raw.checks === undefined || (Array.isArray(raw.checks) && raw.checks.every((c) => isObject(c) && isText(c.name, 64) && isText(c.command, 1024))), `${raw.id}: checks are a list of { name, command }`);
+  need(raw.research == null || isText(raw.research, 1024), `${raw.id}: research is the path of its document`);
+  need(raw.found == null || (isObject(raw.found) && FIX_CAUSES.includes(raw.found.cause)), `${raw.id}: found without a known cause`);
   return structuredClone(raw);
 }
 
@@ -149,7 +179,7 @@ export function parseOrders(text, machine) {
     return {
       ok: true,
       orders: frozen({
-        v: PROTOCOL, kind: 'orders', machine, at: raw.at,
+        v: raw.v, kind: 'orders', machine, at: raw.at,
         run: raw.run.map(spec),
         stop: raw.stop.map((s) => (need(parseAttemptId(s?.attempt) && REQUEUE_WHYS.includes(s.why), 'a stop without attempt and why'), { attempt: s.attempt, why: s.why })),
         ack: { attempts: [...ack.attempts], usage: ack.usage, logs: ack.logs.map((l) => ({ attempt: l.attempt, upTo: l.upTo })) },

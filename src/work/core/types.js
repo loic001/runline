@@ -66,14 +66,24 @@ export const stageBranch = (stage) => `env/${stage}`;
  * @property {string} change
  * @property {string} task      '2.2'
  * @property {string} group     '2', the number before the first dot
- * @property {string} title
- * @property {string} heading   the `##` heading it sits under
+ * @property {string} title     without its tags
+ * @property {string} heading   the `##` heading it sits under, without its tags
  * @property {boolean} done
+ * @property {number} [line]    its line in tasks.md, from 1
+ * @property {TaskTags} [tags]  its own tags over its heading's: what it names, not yet checked against work.yaml
  */
 
 /**
- * Why a task is not an item: it waits for a person. Listed apart, never placed.
- * @typedef {{ change: string, task: string, title: string, reason: string }} PersonWait
+ * The tags at the end of a `##` heading or a task line, in square brackets: `[agent: <name>]`,
+ * `[check: <name>, ...]`, `[research]`. A task's agent is its own over its heading's; its checks
+ * are both; it is research when either says so.
+ * @typedef {{ agent: string | null, checks: string[], research: boolean }} TaskTags
+ */
+
+/**
+ * Why a task is not an item: it waits for a person. Listed apart, never placed. `line`: the line
+ * of tasks.md the reason is about (an unknown agent or check), when there is one.
+ * @typedef {{ change: string, task: string, title: string, reason: string, line?: number }} PersonWait
  */
 
 /** A listed change none of whose items may be placed. @typedef {{ change: string, reason: string }} RefusedChange */
@@ -100,6 +110,35 @@ export const stageBranch = (stage) => `env/${stage}`;
  * @property {number} rank         0 first: the most open tasks behind it, then run order, then task order
  * @property {number} behind       the length of the longest chain of open tasks that wait on it, across changes
  * @property {ItemWait | null} wait null: ready as far as the queue can tell
+ * @property {string} [agent]      the name of its agent in `agentsOf(work).use`, tags read; absent: the default
+ * @property {string[]} [checks]   the names of `tests.named` it runs after its owned tests
+ * @property {boolean} [research]  it writes `openspec/changes/<change>/research/<task>.md` and nothing else
+ */
+
+// ---------------------------------------------------------------- agents and runners (runline-runners)
+
+/** A row of the runner table, `RUNNERS` in src/work/core/runners.js. @typedef {'claude' | 'codex' | 'opencode' | 'script'} RunnerName */
+/** How hard a model works, for a runner that takes it. @typedef {'low' | 'medium' | 'high' | 'xhigh' | 'max'} Effort */
+
+/**
+ * A named agent of `agents.use` in work.yaml, or the one agent of `agents.command`.
+ * @typedef {object} Agent
+ * @property {string} name
+ * @property {RunnerName} runner
+ * @property {string | null} model     null: the runner's own default
+ * @property {Effort | null} effort    null: the runner's own default
+ * @property {string | null} command   its own line ({file}, {text}, {model}, {effort} filled); required for `script`; null: its runner's line
+ */
+
+/**
+ * The agents of a project with every default taken, as `agentsOf(work)` gives them: the one place
+ * that knows the defaults of `agents.use`, `agents.default`, `agents.review`, `agents.fixes` and `tests.named`.
+ * @typedef {object} AgentPlan
+ * @property {Record<string, Agent>} use   by name; without agents.use, one agent `default` running agents.command or the default line
+ * @property {string} default              the agent of a task that names none
+ * @property {string | null} review        agents.review as written; who reviews is `reviewerOf`
+ * @property {number} fixes                fix rounds before a failure counts, 0 to 5
+ * @property {Record<string, string>} named  tests.named: a check's command by its name
  */
 
 /** @typedef {{ project: string, items: Item[], persons: PersonWait[], refused: RefusedChange[] }} Queue */
@@ -122,20 +161,52 @@ export const stageBranch = (stage) => `env/${stage}`;
 export const ATTEMPT_KINDS = Object.freeze(['work', 'review', 'fix']);
 
 /**
- * Why an attempt failed. Every one counts toward the item's attempts.
+ * Why an attempt failed. A failure counts toward the item's attempts unless the attempt was found
+ * wanting (WANTING) and has a fix round left: then a fix follows from its `head` instead.
+ * `tests-red`: the owned tests, `command` the first red one. `checks-red`: a protected file or a task
+ * list changed, or the push failed (no fix: a failure). `named-check-red`: a check of `tests.named`
+ * the task names with `[check: <name>]`. `conflict`: the merge stopped on files that are not only
+ * ticks, against `onto`, the integration head. `conflict-unresolved`: a fix for a conflict ended
+ * without `onto` in its history. `research-scope`: a research attempt changed more than its document.
  * @typedef {{ kind: 'time-limit' }
  *   | { kind: 'exit', code: number }
  *   | { kind: 'no-commit' }
  *   | { kind: 'not-ticked' }
  *   | { kind: 'tests-not-run' }
- *   | { kind: 'tests-red', output: string }
+ *   | { kind: 'tests-red', output: string, command?: string }
  *   | { kind: 'checks-red', output: string }
+ *   | { kind: 'named-check-red', name: string, command: string, output: string }
  *   | { kind: 'findings-after-fix', findings: string[] }
  *   | { kind: 'red-merge', output: string }
  *   | { kind: 'refused-merge', output: string }
+ *   | { kind: 'conflict', onto: Sha, files: string[] }
+ *   | { kind: 'conflict-unresolved', onto: Sha }
+ *   | { kind: 'research-scope', files: string[] }
  *   | { kind: 'wrong-end', of: AttemptKind }} FailReason
  */
-export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'findings-after-fix', 'red-merge', 'refused-merge', 'wrong-end']);
+export const FAIL_KINDS = Object.freeze(['time-limit', 'exit', 'no-commit', 'not-ticked', 'tests-not-run', 'tests-red', 'checks-red', 'named-check-red', 'findings-after-fix', 'red-merge', 'refused-merge', 'conflict', 'conflict-unresolved', 'research-scope', 'wrong-end']);
+
+/**
+ * What a fix is told: why the attempt it follows was found wanting. `output` is the last 60 lines.
+ * @typedef {{ cause: 'review', findings: string[] }
+ *   | { cause: 'tests', command: string, output: string }
+ *   | { cause: 'check', name: string, command: string, output: string }
+ *   | { cause: 'conflict', onto: Sha, files: string[] }
+ *   | { cause: 'merge', output: string }} Found
+ */
+export const FIX_CAUSES = Object.freeze(['review', 'tests', 'check', 'conflict', 'merge']);
+
+/**
+ * The failures that find an attempt wanting, and the cause of the fix each one gives. A failed
+ * attempt is wanting only with a pushed `head` (its task ticked in it): the fix starts there.
+ * Review findings are the fifth cause, read from a `reviewed` life. Every other failure counts one.
+ */
+export const WANTING = Object.freeze({ 'tests-red': 'tests', 'named-check-red': 'check', conflict: 'conflict', 'red-merge': 'merge' });
+
+/** How many fix rounds an attempt gets before a failure counts, when `agents.fixes` is not written. */
+export const FIXES_DEFAULT = 2;
+/** How many lines of a red command a fix is given. */
+export const FOUND_LINES = 60;
 
 /** Why an attempt ended without counting a failure. @typedef {'drain' | 'usage' | 'lost' | 'person'} RequeueWhy */
 export const REQUEUE_WHYS = Object.freeze(['drain', 'usage', 'lost', 'person']);
@@ -146,8 +217,10 @@ export const REQUEUE_WHYS = Object.freeze(['drain', 'usage', 'lost', 'person']);
  *   | { state: 'running', startedAt: Ms, head: Sha | null }
  *   | { state: 'done', endedAt: Ms, head: Sha }
  *   | { state: 'reviewed', endedAt: Ms, findings: string[] }
- *   | { state: 'failed', endedAt: Ms, reason: FailReason }
+ *   | { state: 'failed', endedAt: Ms, reason: FailReason, head?: Sha | null }
  *   | { state: 'requeued', endedAt: Ms, why: RequeueWhy }} AttemptState
+ *   `failed.head`: the last commit its machine pushed with the task ticked, kept so a fix starts
+ *   there; for a merge failure, the head the merge took. Absent or null: no fix can follow.
  */
 
 /**
@@ -179,8 +252,21 @@ export const ATTEMPT_MOVES = Object.freeze({
   'running>reviewed': 'B: sync, the machine reports a review ended (review)',
   'running>failed': 'B: sync, the machine reports a failure',
   'running>requeued': 'B: placement, lease lost, drain, usage pause, or a person',
-  'done>failed': 'D: merge, the suite or the merge review is red after the merge, or the merge is refused',
+  'done>failed': 'D: merge, the suite or the merge review is red after the merge, the merge stops on a conflict (keeping the head), or the merge is refused',
 });
+
+// The fix loop, read by `nextRun`: what follows an attempt that ended. `rounds` counts the fix
+// attempts that ended since the item's last work attempt ended; `fixes` is `agents.fixes`.
+//
+//   work or fix done                       > review of its head
+//   review clean                           > merge of the attempt it read
+//   review with findings, rounds < fixes   > fix from the reviewed head, told the findings
+//   failed WANTING with head, rounds < fixes > fix from that head, told what was found
+//   wanting with no round left             > one failure, then work from the integration head
+//   any other failure                      > one failure, then work from the integration head
+//   requeued work or fix                   > the same run again from its last pushed commit, no round, no failure
+//
+// A fix for a conflict is done only when `onto` is an ancestor of its head (`conflict-unresolved`).
 
 /** @returns {boolean} */
 export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}`);
@@ -214,6 +300,24 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * @property {string | null} account   the label declared for the machine in fleet.yaml
  * @property {Sha | null} base       a review: the commit the work started from, read with `git diff <base> HEAD`; null otherwise
  * @property {string[]} findings     a fix: the findings of the review it answers; [] otherwise
+ * @property {AgentOrder | null} [agent]  v2: the agent and its argument list; absent or null: `command` (a v1 order)
+ * @property {{ name: string, command: string }[]} [checks]  the named checks of the task, run in order after the owned tests; [] or absent: none
+ * @property {string | null} [research]  a research task: the path of its document, `openspec/changes/<change>/research/<task>.md`; null otherwise
+ * @property {Found | null} [found]   a fix: why the attempt it follows was found wanting (a review's findings included); null otherwise
+ */
+
+/**
+ * The agent an order names: the coordinator built `argv` from the agent and its runner's row, with
+ * `{model}` and `{effort}` filled; `{file}` and `{text}` are left for the machine, which writes the
+ * instructions. The machine runs `argv` only, and reads its output with the row of `runner`.
+ * @typedef {{ name: string, runner: RunnerName, model: string | null, effort: Effort | null, argv: string[] }} AgentOrder
+ */
+
+/**
+ * What the runner or the merger ran to prove a task: one record per command that ran, in order.
+ * `head`: the commit it ran on; `tree`: that commit's tree when the worktree held exactly it, else
+ * null; `tail`: its last 20 lines, redacted, 2 KB at most (never in a trailer).
+ * @typedef {{ command: string, code: number, ms: number, head: Sha, tree: Sha | null, tail: string }} Evidence
  */
 
 /**
@@ -222,10 +326,12 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * tree of `head` (no file beside it, ignored or not), with `env` the `suiteEnvId` of the environment
  * it gave the command: the merge need not run the same command on the same tree in the same environment.
  * @typedef {{ id: AttemptId, state: 'running', startedAt: Ms, head: Sha | null }
- *   | { id: AttemptId, state: 'done', endedAt: Ms, head: Sha, tested?: { command: string, tree: Sha, env: string }[] }
+ *   | { id: AttemptId, state: 'done', endedAt: Ms, head: Sha, tested?: { command: string, tree: Sha, env: string }[], evidence?: Evidence[] }
  *   | { id: AttemptId, state: 'reviewed', endedAt: Ms, findings: string[] }
- *   | { id: AttemptId, state: 'failed', endedAt: Ms, reason: FailReason }
+ *   | { id: AttemptId, state: 'failed', endedAt: Ms, reason: FailReason, head?: Sha | null, evidence?: Evidence[] }
  *   | { id: AttemptId, state: 'requeued', endedAt: Ms, why: RequeueWhy }} AttemptReport
+ *   `failed.head`: the commit pushed with the task ticked, when the failure came after the tick (red
+ *   tests, a red check, an unresolved conflict); `evidence` (Q, 5.1): the commands the runner ran.
  */
 
 /**
@@ -245,7 +351,7 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
 /**
  * One line from a machine to the coordinator (protocol.js parses it).
  * @typedef {object} Report
- * @property {1} v
+ * @property {1 | 2} v   2 is written; 1 is still read (an inbox row kept across an upgrade)
  * @property {'report'} kind
  * @property {MachineName} machine   must equal the name the forced command gives
  * @property {Ms} sentAt
@@ -261,7 +367,7 @@ export const canMove = (from, to) => Object.hasOwn(ATTEMPT_MOVES, `${from}>${to}
  * applied twice changes nothing. The machine runs exactly `run`, stops the rest, and forgets
  * what `ack` names.
  * @typedef {object} Orders
- * @property {1} v
+ * @property {1 | 2} v
  * @property {'orders'} kind
  * @property {MachineName} machine
  * @property {Ms} at

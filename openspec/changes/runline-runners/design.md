@@ -53,14 +53,14 @@ agents:
 | Key | Takes | Without it |
 | --- | --- | --- |
 | `tests.named` | by name, a command on one line. A name takes lower case letters, digits and dashes, 24 at most | no named check: `[check: <name>]` makes its task wait for a person |
-| `agents.fixes` | how many fix rounds an attempt gets before one failure counts, 0 to 5, a whole number | `1` |
+| `agents.fixes` | how many fix rounds an attempt gets before one failure counts, 0 to 5, a whole number | `2` (answered 2026-12-04) |
 | `agents.use` | by name (lower case letters, digits and dashes, 24 at most), an agent: `runner`, and `model`, `effort` or `command` as the runner takes them | one agent, `agents.command` or the default command |
 | `agents.use.<name>.runner` | `claude`, `codex`, `opencode` or `script` | refused |
 | `agents.use.<name>.model` | a word, no space | the runner's own default model |
 | `agents.use.<name>.effort` | `low`, `medium`, `high`, `xhigh` or `max`, for a runner that takes an effort | the runner's own default |
 | `agents.use.<name>.command` | a command on one line, split on spaces, no shell. `{file}`, `{text}`, `{model}` and `{effort}` are filled | the runner's command line. Required for `script` |
 | `agents.default` | a name of `agents.use` | the first agent of `agents.use` |
-| `agents.review` | a name of `agents.use`, not a `script` agent | the agent of the task under review |
+| `agents.review` | a name of `agents.use`, not a `script` agent | an agent of another runner when the project declares two runners or more, else `agents.default` (answered 2026-12-04) |
 
 `runline work check` refuses `agents.command` and `agents.use` written together, an unknown runner, a `model` or an `effort` for `script`, an `effort` for a runner that takes none, `{model}` in a command of an agent without a model, and a `default` or `review` that `agents.use` does not name. Every refusal names the file, the line and the key, as today.
 
@@ -227,7 +227,15 @@ runline work local
 
 ## Open questions
 
-1. Should `runline work init` write a ready one-machine fleet, with slots and an account, when it finds no older file? It changes the rule "none has slots" for that case.
-2. Does `agents.review` default to the task's agent, or to `agents.default`? A reviewer of another family is a second opinion. This design takes the task's agent.
+1. Answered 2026-12-04: yes, see below.
+2. Answered 2026-12-04: another runner when there is one, see below.
 3. Should a script task be reviewed when it changes files outside its owned folders? This design never reviews a script attempt.
-4. Is `fixes: 1` the right default now that red tests use it too?
+4. Answered 2026-12-04: `fixes: 2`, see below.
+
+## Answers of the plan's owner (2026-12-04)
+
+These overrule the text above where they differ. The specs are adjusted only where they said otherwise.
+
+- **Reviews.** When `agents.use` declares agents of two different runners (a `script` agent does not count), the review of a task runs on an agent of another runner than the one that did the work: a second look from another family. It is `agents.review` when that agent is of another runner, else `agents.default` when it is, else the first such agent in the file. Otherwise the review runs on `agents.review`, else on `agents.default`. The merge review follows the same rule from the item's agent. `reviewerOf` in `src/work/core/work-file.js`.
+- **Init.** `runline work init` writes a one-machine fleet ready to run when no machines file exists: this machine, `local: true`, the coordinator, 2 slots, one account `main: subscription`. It still writes no slots when it converts an older `runline.hosts.json`.
+- **Fix rounds.** `agents.fixes` defaults to 2. A review with findings, a red test, a red check, a conflict or a red merge gets two fix rounds before one failure counts.

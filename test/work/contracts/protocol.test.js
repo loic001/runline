@@ -2,23 +2,49 @@
 // Written with the shapes, not by a builder: both sides of part B and part C's reports hold to it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PROTOCOL, encode, parseOrders, parseReport, refusal } from '../../../src/work/core/protocol.js';
+import { PROTOCOL, READS, encode, parseOrders, parseReport, refusal } from '../../../src/work/core/protocol.js';
 import { ORDERS, REPORT } from '../fakes/messages.js';
 
-test('a report and orders go through as one line each, read back as they were sent', () => {
-  assert.equal(PROTOCOL, 1);
-  const report = parseReport(encode(REPORT), 'beta');
-  assert.equal(report.ok, true, report.why);
-  assert.deepEqual(report.report, REPORT);
-  const orders = parseOrders(encode(ORDERS), 'beta');
-  assert.equal(orders.ok, true, orders.why);
-  assert.deepEqual(orders.orders, ORDERS);
+test('a report and orders go through as one line each, read back as they were sent, in v2 and in v1', () => {
+  assert.deepEqual([PROTOCOL, READS], [2, [1, 2]]);
+  for (const v of [1, 2]) {
+    const report = parseReport(encode({ ...REPORT, v }), 'beta');
+    assert.equal(report.ok, true, report.why);
+    assert.deepEqual(report.report, { ...REPORT, v });
+    const orders = parseOrders(encode({ ...ORDERS, v }), 'beta');
+    assert.equal(orders.ok, true, orders.why);
+    assert.deepEqual(orders.orders, { ...ORDERS, v });
+  }
   assert.ok(!encode(REPORT).includes('\n'));
+});
+
+test('v2: a failed attempt keeps its pushed head, the fix loop reasons are read whole, and an order carries agent, checks, research and found', () => {
+  const failed = (reason, extra = {}) => parseReport(encode({ ...REPORT, v: 2, attempts: [{ id: 'atlas/billing/2.2/a1', state: 'failed', endedAt: 1, reason, ...extra }] }), 'beta');
+  const head = 'a'.repeat(40);
+  assert.deepEqual(failed({ kind: 'tests-red', output: 'red', command: 'npm test -w db' }, { head }).report.attempts[0], { id: 'atlas/billing/2.2/a1', state: 'failed', endedAt: 1, reason: { kind: 'tests-red', output: 'red', command: 'npm test -w db' }, head });
+  assert.equal(failed({ kind: 'no-commit' }, { head: null }).report.attempts[0].head, undefined, 'a null head is no head');
+  assert.match(failed({ kind: 'no-commit' }, { head: 'HEAD' }).why, /failed head/);
+  assert.equal(failed({ kind: 'named-check-red', name: 'e2e', command: 'npm run e2e', output: '1 failed' }).ok, true);
+  assert.match(failed({ kind: 'named-check-red', output: '1 failed' }).why, /named check without/);
+  assert.equal(failed({ kind: 'conflict', onto: head, files: ['web/index.txt'] }).ok, true);
+  assert.match(failed({ kind: 'conflict', files: ['web/index.txt'] }).why, /conflict without/);
+  assert.equal(failed({ kind: 'conflict-unresolved', onto: head }).ok, true);
+  assert.equal(failed({ kind: 'research-scope', files: ['web/index.txt'] }).ok, true);
+  const evidence = [{ command: 'npm test -w db', code: 0, ms: 41000, head, tree: null, tail: 'ok' }];
+  const done = parseReport(encode({ ...REPORT, attempts: [{ id: 'atlas/billing/2.2/a1', state: 'done', endedAt: 1, head, evidence }] }), 'beta');
+  assert.deepEqual(done.report.attempts[0].evidence, evidence);
+  assert.match(parseReport(encode({ ...REPORT, attempts: [{ id: 'atlas/billing/2.2/a1', state: 'done', endedAt: 1, head, evidence: [{ command: 'npm test' }] }] }), 'beta').why, /evidence is a list/);
+
+  const spec = { ...ORDERS.run[0], agent: { name: 'careful', runner: 'claude', model: 'opus', effort: 'high', argv: ['claude', '-p', '{text}', '--model', 'opus'] }, checks: [{ name: 'e2e', command: 'npm run e2e' }], research: null, found: { cause: 'tests', command: 'npm test -w db', output: 'red' } };
+  assert.deepEqual(parseOrders(encode({ ...ORDERS, v: 2, run: [spec] }), 'beta').orders.run[0], spec);
+  for (const wrong of [{ agent: { name: 'careful', runner: 'claude', argv: [] } }, { checks: [{ name: 'e2e' }] }, { found: { cause: 'mood' } }, { research: 7 }]) {
+    assert.equal(parseOrders(encode({ ...ORDERS, run: [{ ...ORDERS.run[0], ...wrong }] }), 'beta').ok, false, JSON.stringify(wrong));
+  }
 });
 
 test('a key speaks for its own machine only, and a line of another version is refused whole', () => {
   assert.match(parseReport(encode(REPORT), 'alpha').why, /another machine/);
-  assert.match(parseReport(encode({ ...REPORT, v: 2 }), 'beta').why, /protocol 2 is not known/);
+  assert.match(parseReport(encode({ ...REPORT, v: 3 }), 'beta').why, /protocol 3 is not known, this side speaks 2/);
   assert.match(parseReport('{"v":1', 'beta').why, /not JSON/);
   assert.match(parseReport(`${encode(REPORT)}\n{}`, 'beta').why, /one line/);
   assert.match(parseOrders(encode(ORDERS), 'alpha').why, /not orders for this machine/);

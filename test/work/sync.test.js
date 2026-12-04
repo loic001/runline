@@ -40,7 +40,7 @@ test('the key line of the docs lets only sync run, whatever its holder asks', as
 
 test('through the key of beta, a report of alpha, a second line or a line too long is refused and kept nowhere', async () => {
   const root = fleetRoot();
-  const lines = [`${encode({ ...REPORT, machine: 'alpha' })}\n`, `${encode(REPORT)}`.replace('"v":1', '"v":2'), `${'x'.repeat(4 * 1024 * 1024 + 2)}\n`];
+  const lines = [`${encode({ ...REPORT, machine: 'alpha' })}\n`, `${encode(REPORT)}`.replace('"v":1', '"v":3'), `${'x'.repeat(4 * 1024 * 1024 + 2)}\n`];
   for (const line of lines) {
     const { code, out } = await sshd(KEY_LINE, 'runline work sync --machine alpha', line, root);
     assert.equal(code, 1);

@@ -199,6 +199,80 @@ These rules make a line safe to apply twice:
 - The machine sends every result, usage sample and log chunk until an `ack` names it. The coordinator keys results by attempt id, usage by attempt and `at`, and logs by attempt and byte offset, so a resend is kept once.
 - `away` carries fleet.yaml's `only`: a machine on battery says why, and placement gives it nothing new.
 
+## runline-runners: agents, runners, the fix loop, evidence
+
+The change `openspec/changes/runline-runners/` widens the shapes above. Its builders are P, Q, R and S (`docs/work-build/runners/`); the foundation they build on, and its choices, is `docs/work-build/runners/foundation.md`.
+
+### Agents and tags
+
+| Shape | What it is | Where |
+| --- | --- | --- |
+| `Agent` | `{ name, runner, model, effort, command }`: one agent of `agents.use`, or the one agent of `agents.command` | `readWork`, then `agentsOf` |
+| `AgentPlan` | `{ use, default, review, fixes, named }`: the agents of a project with every default taken | `agentsOf(work)` in `core/work-file.js`, the one place that knows the defaults |
+| `TaskTags` | `{ agent, checks, research }` read from the end of a `##` heading and of a task line | `readTasks` in `core/queue.js` |
+| `Item.agent`, `Item.checks`, `Item.research` | the task's agent (its own tag over its heading's, else the default), its named checks (both), research (either) | `buildQueue` |
+
+The reader's value of a file without the new keys is the value it gave before: `agents.use`, `agents.default`, `agents.review`, `agents.fixes` and `tests.named` appear in it only when written. `agentsOf` gives `{ use: { default: { runner: 'claude', command: agents.command } }, default: 'default', review: null, fixes: 2, named: {} }` for the five-line file.
+
+Who reviews (`reviewerOf(plan, agent)`): when `agents.use` declares agents of two runners or more (a `script` agent does not count), the review runs on an agent of another runner than the one that did the work: `agents.review` when it is one, else `agents.default` when it is one, else the first such agent in the file. Otherwise `agents.review`, else `agents.default`. A script task has no review attempt; its merge review follows the same rule from the default agent.
+
+### The runner table
+
+`RUNNERS` in `core/runners.js`, one row per runner, and nothing else names a runner. A row gives its command line, whether it takes a model and an effort, whether a machine needs an account of that runner to run it, and whether its readers were checked on a real run (`read`), are not yet (`unread`), or have nothing to read (`none`).
+
+| Runner | Line | Model | Effort | Account | Readers |
+| --- | --- | --- | --- | --- | --- |
+| `claude` | `claude -p {text} --model {model} --effort {effort} --output-format stream-json --verbose` | yes | yes | yes | read |
+| `codex` | `codex exec --json --model {model} -c model_reasoning_effort={effort} {text}` | yes | yes | yes | unread until 2.5 |
+| `opencode` | `opencode run --model {model} {text}` | yes | no | yes | unread until 2.5 |
+| `script` | the agent's `command` | no | no | no | none |
+
+`argvOf(agent)` (P, 2.1) builds the argument list from the row or the agent's `command`: `{model}` and `{effort}` filled, a part with no value left out with its flag, `{file}` and `{text}` left for the machine. `readLine(runner, line, where)` (P, 2.3) reads one line of output into a usage sample, the last message's text, and a limit with its reset.
+
+### What a machine is told and says: protocol v2
+
+`PROTOCOL` is 2 and `READS` is `[1, 2]`: both sides write v2 and read v1 too, so the `inbox` and `orders` rows a coordinator kept across an upgrade still read. A parsed line keeps its `v`. On the wire, `runline work sync` refuses a report whose `v` is not `PROTOCOL` with "this coordinator speaks v2: update runline on beta" (P, 2.2).
+
+| Field | In | Holds |
+| --- | --- | --- |
+| `agent` | `AttemptSpec` | `AgentOrder`, `{ name, runner, model, effort, argv }`; null or absent in a v1 order, which runs `command` |
+| `checks` | `AttemptSpec` | `[{ name, command }]`: the task's named checks, run in order after its owned tests |
+| `research` | `AttemptSpec` | the path of a research task's document, else null (Q) |
+| `found` | `AttemptSpec` | a fix: `Found`, why the attempt it follows was found wanting; null otherwise. `findings` stays, for a review's findings |
+| `head` | failed `AttemptReport` and `AttemptState` | the commit the machine pushed with the task ticked, when the failure came after the tick |
+| `evidence` | done and failed `AttemptReport` | `Evidence[]`, what the runner ran (Q, 5.1) |
+
+### The fix loop
+
+`nextRun({ attempts, control, allowed, fixes })` stays the one place that decides what an item needs next. `fixes` is `agentsOf(work).fixes`; the coordinator and the merger pass the same value. An attempt is **found wanting** when it ended `reviewed` with findings, or `failed` with a reason of `WANTING` (`tests-red`, `named-check-red`, `conflict`, `red-merge`) and a `head`. Each gives a `Found` (`foundOf`), with its `cause`: `review`, `tests`, `check`, `conflict` or `merge`.
+
+| After | Next |
+| --- | --- |
+| a `work` or `fix` done | a `review` of its head, against the base of the work |
+| a clean review | the merge of the attempt it read |
+| found wanting, and fewer fix rounds ended since the last work than `fixes` | a `fix` from the wanting attempt's head, told `found` |
+| found wanting with no round left | one failure (`findings-after-fix` for a review), then a `work` from the integration head |
+| any other failure | one failure, then a `work` from the integration head |
+| a requeued `work` or `fix` | the same run again, from its last pushed commit; no round, no failure |
+
+The runner (`attempt.js`) runs the owned tests, then each named check, and reports `tests-red` with the first red command, or `named-check-red` with its name and command, and the `head` it pushed. The merger (`merge.js`) fails a done attempt with `conflict` (`onto`, the integration head, and the files in conflict) when its merge stops on files that are not only ticks, and with `red-merge` when the suite or the merge review is red, keeping the head it took in `life.head`. A fix told a conflict must leave `onto` an ancestor of its head (`git merge-base --is-ancestor`), else it fails `conflict-unresolved`. `runline work report` counts the fix rounds by cause.
+
+### Evidence
+
+`Evidence = { command, code, ms, head, tree, tail }`: one record per test and check command the runner or the merger ran, in order; `tree` when the worktree held exactly `head`; `tail` its last 20 lines, redacted, 2 KB at most. The merge commit carries one `Tested: <command>, exit <code>, <duration>` trailer per record, which `rebuild` reads back without the lines. `core/evidence.js` (Q).
+
+### Modules of runline-runners
+
+| File | Owns | Part |
+| --- | --- | --- |
+| `core/types.js`, `core/protocol.js`, `core/index.js` | the shapes above, protocol v2 | foundation, built |
+| `core/work-file.js`, `core/queue.js`, `src/hosts/config.js`, `schemas/*.json`, `core/report.js` | agents, tags, accounts per runner, `agentsOf`, `reviewerOf`, `check` | foundation (group 1), built |
+| `core/attempts.js` (`nextRun`, `foundOf`, `specOf`, `instructions` of a fix), `attempt.js` (named checks, the conflict check), `merge.js` (conflicts), `core/proof.js` (fix rounds) | the fix loop | foundation (group 3), built |
+| `core/runners.js`, `core/placement.js`, `core/usage.js`, `sync.js`, `coordinator.js` (spec agent, accounts per runner) | runners, protocol on the wire, placement by runner account | P |
+| `core/evidence.js`, `kinds.js`, `core/status.js` | script and research tasks, evidence | Q |
+| `core/plan.js`, `plan.js` | `runline work plan` | R |
+| `local.js`, `core/init.js` (`readyFleetYaml`), `init.js`, `docs/work.md` | `runline work local`, init's ready fleet, the documents | S |
+
 ## The state
 
 The state is one SQLite file on the coordinator, behind `src/work/state.js`, in mode 600. `TABLES` in `types.js` names every table. Rows are JSON values. The interface is `State` in `types.js`: `get`, `list`, `put`, `remove`, `append`, `amend`, `since`, `prune`, `transaction`, `close`. It is synchronous, as `node:sqlite` is. The fake in `test/work/fakes/state.js` has the same interface, and `test/work/contracts/state.test.js` holds both to it.

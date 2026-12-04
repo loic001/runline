@@ -4,6 +4,7 @@
 
 import { LEASE_MS, parseAttemptId } from './types.js';
 import { foldersOverlap } from './queue.js';
+import { PROTOCOL } from './protocol.js';
 
 /** @typedef {import('./types.js').MachineRow} MachineRow */
 /** @typedef {import('./types.js').Placement} Placement */
@@ -307,7 +308,7 @@ export function ordersFor(machine, attempts, now) {
   const why = new Map(attempts.map((a) => [a.id, a.life.why ?? 'lost']));
   const stop = (machine.reported ?? []).filter((id) => !running.has(id)).sort().map((attempt) => ({ attempt, why: why.get(attempt) ?? 'lost' }));
   return {
-    v: 1, kind: 'orders', machine: machine.name, at: now, run, stop,
+    v: PROTOCOL, kind: 'orders', machine: machine.name, at: now, run, stop,
     ack: { attempts: [...(machine.ackAttempts ?? [])].sort(), usage: machine.usageUpTo ?? 0, logs: machine.logAcks ?? [] },
     drain: machine.drained ? { why: machine.drained.why } : null,
   };

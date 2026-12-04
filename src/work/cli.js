@@ -20,6 +20,8 @@ export const COMMANDS = {
   sync: { about: 'what a machine says to the coordinator, over ssh', run: later('./sync.js', 'runSync') },
   ctl: { about: 'status, items, pause, resume, drain, retry, hold, log, approve, refuse', run: later('./ctl.js', 'runCtl') },
   report: { about: 'what a run did, and what held it back; --compare <state A> <state B>', run: later('./proof.js', 'runReport') },
+  plan: { about: 'write one OpenSpec change for a goal with an agent, check it, start nothing', run: later('./plan.js', 'runPlan'), group: 6, plan: 'runline-runners' },
+  local: { about: 'the coordinator and this machine in one process, with no ssh', run: later('./local.js', 'runLocal'), group: 7, plan: 'runline-runners' },
 };
 
 const built = () => Object.entries(COMMANDS).filter(([, command]) => command.group === undefined);
@@ -53,7 +55,7 @@ export async function workMain(args, { print, complain, cwd, hostname }) {
     return await command.run(rest, { print, complain, cwd, hostname });
   } catch (error) {
     if (!/^not built: /.test(error?.message ?? '')) throw error;
-    await complain(`runline work ${name} is not built yet: it comes with group ${command.group} of the plan (openspec/changes/runline-work/tasks.md).\nNothing was started.\n`);
+    await complain(`runline work ${name} is not built yet: it comes with group ${command.group} of the plan (openspec/changes/${command.plan ?? 'runline-work'}/tasks.md).\nNothing was started.\n`);
     return 1;
   }
 }

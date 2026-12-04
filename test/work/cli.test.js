@@ -21,7 +21,7 @@ test('runline work --help lists every subcommand, and so does runline work alone
     assert.deepEqual([got.status, got.stderr], [0, ''], args.join(' '));
     for (const name of ['coordinator', 'machine', 'sync', 'ctl', 'report', 'check', 'init']) assert.match(got.stdout, new RegExp(`^  runline work ${name}\\b`, 'm'), name);
   }
-  assert.deepEqual(Object.keys(COMMANDS), ['check', 'init', 'coordinator', 'machine', 'sync', 'ctl', 'report']);
+  assert.deepEqual(Object.keys(COMMANDS), ['check', 'init', 'coordinator', 'machine', 'sync', 'ctl', 'report', 'plan', 'local']);
   assert.ok(WORK_HELP.includes('check and init start nothing'));
 });
 
@@ -29,8 +29,11 @@ test('the help of runline names runline work', () => {
   assert.match(run('--help').stdout, /runline work/);
 });
 
-test('every subcommand is built: the help lists none as not built, and report without a state says so and ends with 1', () => {
-  assert.doesNotMatch(WORK_HELP, /Not built yet/);
+test('every subcommand of runline-work is built, plan and local of runline-runners are said not built, and report without a state says so and ends with 1', async () => {
+  // R and S drop their command's group when they build it, and this line with it
+  assert.match(WORK_HELP, /Not built yet:\n  runline work plan {8}.*\n  runline work local {7}/);
+  const plan = await told(['plan', 'export invoices']);
+  assert.deepEqual([plan.code, plan.err], [1, 'runline work plan is not built yet: it comes with group 6 of the plan (openspec/changes/runline-runners/tasks.md).\nNothing was started.\n']);
   const real = run('work', 'report', '--root', '/nowhere/at/all');
   assert.deepEqual([real.status, real.stdout], [1, '']);
   assert.match(real.stderr, /no state at \/nowhere\/at\/all\/\.runline\/state\.db/);
