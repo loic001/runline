@@ -14,6 +14,15 @@ import { readProject } from './project.js';
 import { RUNNERS, WORK_FILE, argvOf, WORK_SHAPES, buildQueue, formatProblem, planInstructions, planName, planProblems } from './core/index.js';
 import { agentsOf } from './core/work-file.js';
 
+/** The branch a plan starts from, in words: the integration branch, else what a folder with no remote holds. */
+async function whatWasRead(root, project, integration) {
+  if (project.ref.startsWith('origin/')) return integration;
+  const why = (await git(root, ['remote', 'get-url', 'origin'])).code === 0 ? 'not on the remote yet' : 'this folder has no remote';
+  if (project.ref !== 'HEAD') return `the local branch ${integration} (${why})`;
+  const branch = (await git(root, ['branch', '--show-current'])).out.trim() || 'HEAD, on no branch';
+  return `the current branch ${branch} (${integration} does not exist yet: runline work local makes it)`;
+}
+
 export const PLAN_HELP = `runline work plan: an agent writes one OpenSpec change for a goal; nothing runs.
 
   runline work plan "<goal>"
@@ -22,8 +31,9 @@ export const PLAN_HELP = `runline work plan: an agent writes one OpenSpec change
     --again            ask the agent again for a change that has problems, telling it each one
     --root <folder>    the project's folder instead of the current one
 
-The agent works in a temporary checkout of the integration branch. Only the change's
-folder is copied back, and only when the agent wrote nothing else. The change is then
+The agent works in a temporary checkout of the integration branch; in a folder whose
+remote does not hold it yet, of the local integration branch, else of the current branch,
+and the command says which. Only the change's folder is copied back, and only when the agent wrote nothing else. The change is then
 checked, and the command prints its problems, the run and owners lines to add to
 ${WORK_FILE}, and what would start. Listing the change in run is the approval.
 It ends with 0 when the change passed every check, 1 otherwise, the change kept.
@@ -168,7 +178,7 @@ export async function runPlan(args, io) {
     return 2;
   }
   const root = resolve(cwd, options.root ?? '.');
-  const project = await readProject(root);
+  const project = await readProject(root, { here: true });
   if (!project.work) {
     await complain(`${project.problems.map(formatProblem).join('\n')}\nThe project cannot be read on its integration branch. Nothing was started.\n`);
     return 1;
@@ -223,7 +233,7 @@ export async function runPlan(args, io) {
     account: null, base: null, findings: [], checks: [], research: null, found: null,
     instructions: planInstructions({ project: work.project, goal, change, work, rules: project.rules, again }),
   };
-  await print(`Planning ${change} with ${name}, in a temporary checkout of ${work.integration} at ${project.integrationHead.slice(0, 12)}.\n`);
+  await print(`Planning ${change} with ${name}, in a temporary checkout of ${await whatWasRead(root, project, work.integration)} at ${project.integrationHead.slice(0, 12)}.\n`);
   const ran = await attempt({ spec, env });
   if (ran.report.state !== 'done') {
     const reason = ran.report.state === 'requeued' ? (ran.report.why === 'usage' ? 'stopped at a usage limit' : 'was stopped')

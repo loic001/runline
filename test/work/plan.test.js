@@ -248,6 +248,26 @@ test('6.1, 6.2: a new change is copied, checked and printed with its owners, its
   assert.equal(err, '');
 });
 
+test('a folder with no remote plans from its local integration branch, or from the current branch when local has not made it, and says which', async () => {
+  const p = project();
+  p.repo.git('remote', 'remove', 'origin');
+  const integ = p.repo.head('integ/main');
+  const local = await p.plan([GOAL, '--change', 'invoice-export']);
+  assert.equal(local.code, 0, local.out + local.err);
+  assert.match(local.out, new RegExp(`^Planning invoice-export with careful, in a temporary checkout of the local branch integ/main \\(this folder has no remote\\) at ${integ.slice(0, 12)}\\.$`, 'm'));
+  assert.ok(existsSync(join(p.change(), 'tasks.md')));
+
+  const q = project();
+  q.repo.git('remote', 'remove', 'origin');
+  q.repo.git('checkout', '-q', 'main');
+  q.repo.git('branch', '-q', '-D', 'integ/main');
+  const head = q.repo.head();
+  const current = await q.plan([GOAL, '--change', 'invoice-export']);
+  assert.equal(current.code, 0, current.out + current.err);
+  assert.match(current.out, new RegExp(`^Planning invoice-export with careful, in a temporary checkout of the current branch main \\(integ/main does not exist yet: runline work local makes it\\) at ${head.slice(0, 12)}\\.$`, 'm'));
+  assert.ok(existsSync(join(q.change(), 'tasks.md')));
+});
+
 test('6.3: the scripted planner receives the goal, the declared agents and checks, and the rules of the project', async () => {
   const p = project();
   await p.plan([GOAL, '--change', 'invoice-export']);
