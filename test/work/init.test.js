@@ -129,16 +129,33 @@ test('an empty folder: this machine alone, the name of the folder, and what is l
   integration is integ/main: write the branch where finished work is merged.
   No change with a tasks.md was found in openspec/changes: list them under run.
   No test script was found in package.json: write tests.full, the file is refused without it.
-Wrote .runline/fleet.yaml: this machine alone, box.
-  It has no slots: it is shown, and given no work until you write coordinator, accounts and slots.
+Wrote .runline/fleet.yaml: this machine alone, box, the coordinator, 2 agents at once on the account main.
+  Then runline work local runs the work here, with no ssh.
 Then: runline work check
 `);
   const work = readWork(text(root, 'work.yaml'));
   assert.deepEqual(work.problems.map((p) => [p.key, p.message]), [['tests.full', 'is empty: it takes a command on one line']]);
   const fleet = readFleet(text(root, 'fleet.yaml'));
   assert.deepEqual([fleet.problems, fleet.fleet.machines.map((m) => [m.name, m.local])], [[], [['box', true]]]);
-  assert.deepEqual(readFleet(uncommented(text(root, 'fleet.yaml'))).fleet.coordinator, 'box');
   assert.equal(basename(root), 'My Shop 2');
+});
+
+test('7.2: with no older machines file, the fleet is this machine, the coordinator, 2 slots on one account, and check reads it ready', async (t) => {
+  const root = workplace(t).copy('config/init-folder', 'atlas-app');
+  rmSync(join(root, 'runline.hosts.json'));
+  assert.equal((await init(root)).code, 0);
+  const fleet = readFleet(text(root, 'fleet.yaml'));
+  assert.deepEqual(fleet.problems, []);
+  assert.deepEqual(plain(fleet.fleet.accounts), { main: { kind: 'subscription', monthlyCap: null } });
+  assert.equal(fleet.fleet.coordinator, 'box');
+  assert.deepEqual(fleet.fleet.machines.map((m) => [m.name, m.local, m.accounts, m.slots, m.work]), [['box', true, ['main'], 2, true]]);
+  const checked = await run('check', root);
+  assert.equal(checked.code, 0, checked.err + checked.out);
+  assert.match(checked.out, /\.runline\/fleet\.yaml: read\. 1 machine; the coordinator is box\.\n/);
+  assert.match(checked.out, /\n  box +2 slots, account main, this machine\n/);
+  // the other sections stay examples in comments, valid once written for real
+  const whole = readFleet(uncommented(text(root, 'fleet.yaml')));
+  assert.deepEqual([whole.problems, Object.keys(whole.fleet.accounts)], [[], ['main']]);
 });
 
 test('an old machines file that cannot be read is not converted: fleet.yaml is not written, and why is said', async (t) => {

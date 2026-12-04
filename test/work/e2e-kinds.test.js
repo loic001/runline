@@ -6,25 +6,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STATUS_FILE } from '../../src/work/coordinator.js';
 import { workMain } from '../../src/work/cli.js';
-import { argvOf } from '../../src/work/core/runners.js';
 import { gitSync } from './fakes/repo.js';
 import { world } from './e2e/world.js';
-
-/** Part P orders a spec's agent from the runner table; until it lands a script cannot be ordered from work.yaml. */
-const ordersAgents = (() => {
-  try {
-    argvOf({ name: 'codegen', runner: 'script', model: null, effort: null, command: 'true' });
-    return true;
-  } catch {
-    return false;
-  }
-})();
-const NEEDS_P = !ordersAgents && 'needs part P: the coordinator does not order spec.agent yet';
 
 const attemptsOf = (w, item) => w.state.list('attempts', (a) => a.item === item).sort((a, b) => a.n - b.n);
 const merged = (w, item) => w.state.list('merges', (m) => m.item === item && m.life.state === 'merged').length > 0;
 
-test('4.1 e2e: a task on a script agent runs the script, the runner commits it ticked, and it merges with no review attempt', { skip: NEEDS_P, timeout: 120_000 }, async (t) => {
+test('4.1 e2e: a task on a script agent runs the script, the runner commits it ticked, and it merges with no review attempt', { timeout: 120_000 }, async (t) => {
   const w = world({
     small: true,
     use: { codegen: { runner: 'script', command: 'sh gen.sh' } },

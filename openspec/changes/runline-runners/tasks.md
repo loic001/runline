@@ -49,11 +49,11 @@ Every code task starts with a failing test. Agents are fakes except in 2.5, 6.4 
 
 ## 7. One machine, one command
 
-- [ ] 7.1 Write `runline work local`, the coordinator and the local machine in one process through the sync handler, test first in `test/work/e2e.test.js`, and verify a scripted task merges with no `ssh` on the path and a fleet with another coordinator is refused
-- [ ] 7.2 Let `runline work init` write a one-machine fleet ready to run when no `runline.hosts.json` is found, test first in `test/work/init.test.js`, and verify `check` reads it as one machine with 2 slots and the coordinator, and init still writes no slots when it converts an older file
+- [x] 7.1 Write `runline work local`, the coordinator and the local machine in one process through the sync handler, test first in `test/work/e2e.test.js`, and verify a scripted task merges with no `ssh` on the path and a fleet with another coordinator is refused
+- [x] 7.2 Let `runline work init` write a one-machine fleet ready to run when no `runline.hosts.json` is found, test first in `test/work/init.test.js`, and verify `check` reads it as one machine with 2 slots and the coordinator, and init still writes no slots when it converts an older file
 
 ## 8. Documents and a real run
 
-- [ ] 8.1 Document agents, tags, named checks, fix rounds, script and research tasks, evidence, `plan` and `local` in `docs/work.md` with the design's invented project, and verify each example is read by `test/work/docs.test.js`
+- [x] 8.1 Document agents, tags, named checks, fix rounds, script and research tasks, evidence, `plan` and `local` in `docs/work.md` with the design's invented project, and verify each example is read by `test/work/docs.test.js`
 - [ ] 8.2 Update `docs/work-architecture.md` (the failed attempt's head, `nextRun`, the orders line `v: 2`, evidence) and `docs/contract.md`, and verify the contract tests read the new fields
 - [ ] 8.3 Run the demo project with `careful` on Claude and `quick` on Codex on one machine with `runline work local`, and verify items of both runners merge, usage is reported per account, and a red test is fixed in a round instead of a new start

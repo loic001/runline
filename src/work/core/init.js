@@ -99,41 +99,9 @@ export function workYaml({ project, changes, full, folders }) {
   );
 }
 
-/** `machines`: `[{ name, local, ssh, root, runline, node }]`, as the page reads them. */
+/** `machines`: `[{ name, local, ssh, root, runline, node }]`, as the page reads them. Shown only: no coordinator, no slots. */
 export function fleetYaml({ machines }) {
-  return lines(
-    '# This file holds the addresses of your machines: keep it out of a repository that others read.',
-    '# .runline/fleet.yaml: where work may run. It names machines and never a project,',
-    '# so one fleet serves many. Read strictly: `runline work check` tells every problem.',
-    '# No secret goes here: accounts are labels, each login stays on its machine.',
-    'version: 1',
-    '',
-    '# The machine that holds the queue (coordinator). Without one, no work is placed.',
-    `# coordinator: ${w(machines[0].name)}`,
-    '',
-    '# The accounts of the agents (accounts), as labels: subscription, or api-key with what it may spend.',
-    '# accounts:',
-    '#   main: subscription',
-    '#   spare: { kind: api-key, monthlyCap: 400 USD }',
-    '',
-    '# Where work may run (machines), by name. local: true is the machine runline runs on;',
-    '# another one is reached over ssh, as',
-    '#     ssh: dev@10.0.0.11',
-    '#     root: /srv/atlas            # the folder of the project there',
-    '# A machine without slots is shown on the page and never given work. To give it work, add',
-    '#     account: main',
-    '#     slots: 4                    # agents at once',
-    '#     limits: { load: 28, freeMemory: 16GB, freeDisk: 20% }   # beyond them it takes nothing',
-    '#     only: [on-power, awake]     # when it may work',
-    'machines:',
-    machines.flatMap((machine) => (machine.local ? [`  ${k(machine.name)}:`, '    local: true'] : [
-      `  ${k(machine.name)}:`,
-      `    ssh: ${w(machine.ssh)}`,
-      `    root: ${w(machine.root)}`,
-      ...(machine.runline ? [`    runline: ${w(machine.runline)}`] : []),
-      ...(machine.runline && machine.node && machine.node !== 'node' ? [`    node: ${w(machine.node)}`] : []),
-    ])),
-  );
+  return fleetText({ machines, ready: false });
 }
 
 /**
@@ -144,5 +112,40 @@ export function fleetYaml({ machines }) {
  * @returns {string}
  */
 export function readyFleetYaml({ name }) {
-  throw new Error(`not built: 7.2 (readyFleetYaml ${name})`);
+  return fleetText({ machines: [{ name, local: true }], ready: true });
+}
+
+function fleetText({ machines, ready }) {
+  const first = w(machines[0].name);
+  return lines(
+    '# This file holds the addresses of your machines: keep it out of a repository that others read.',
+    '# .runline/fleet.yaml: where work may run. It names machines and never a project,',
+    '# so one fleet serves many. Read strictly: `runline work check` tells every problem.',
+    '# No secret goes here: accounts are labels, each login stays on its machine.',
+    'version: 1',
+    '',
+    '# The machine that holds the queue (coordinator). Without one, no work is placed.',
+    ready ? `coordinator: ${first}` : `# coordinator: ${first}`,
+    '',
+    '# The accounts of the agents (accounts), as labels: subscription, or api-key with what it may spend.',
+    ready ? ['accounts:', '  main: subscription', '  # spare: { kind: api-key, monthlyCap: 400 USD }'] : ['# accounts:', '#   main: subscription', '#   spare: { kind: api-key, monthlyCap: 400 USD }'],
+    '',
+    '# Where work may run (machines), by name. local: true is the machine runline runs on;',
+    '# another one is reached over ssh, as',
+    '#     ssh: dev@10.0.0.11',
+    '#     root: /srv/atlas            # the folder of the project there',
+    ready ? '# A machine without slots is shown on the page and never given work. A machine may also have'
+      : '# A machine without slots is shown on the page and never given work. To give it work, add',
+    ...(ready ? [] : ['#     account: main', '#     slots: 4                    # agents at once']),
+    '#     limits: { load: 28, freeMemory: 16GB, freeDisk: 20% }   # beyond them it takes nothing',
+    '#     only: [on-power, awake]     # when it may work',
+    'machines:',
+    machines.flatMap((machine) => (machine.local ? [`  ${k(machine.name)}:`, '    local: true', ...(ready ? ['    account: main', '    slots: 2                      # agents at once'] : [])] : [
+      `  ${k(machine.name)}:`,
+      `    ssh: ${w(machine.ssh)}`,
+      `    root: ${w(machine.root)}`,
+      ...(machine.runline ? [`    runline: ${w(machine.runline)}`] : []),
+      ...(machine.runline && machine.node && machine.node !== 'node' ? [`    node: ${w(machine.node)}`] : []),
+    ])),
+  );
 }

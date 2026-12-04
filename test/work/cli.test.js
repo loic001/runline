@@ -29,10 +29,10 @@ test('the help of runline names runline work', () => {
   assert.match(run('--help').stdout, /runline work/);
 });
 
-test('every subcommand of runline-work is built, plan is built, local of runline-runners is said not built, and report without a state says so and ends with 1', async () => {
-  // S drops its command's group when it builds it, and this line with it
-  assert.match(WORK_HELP, /Not built yet:\n  runline work local {7}/);
+test('every subcommand of runline-work and runline-runners is built, and report without a state says so and ends with 1', async () => {
+  assert.doesNotMatch(WORK_HELP, /Not built yet/);
   assert.match(WORK_HELP, /^  runline work plan {8}write one OpenSpec change/m);
+  assert.match(WORK_HELP, /^  runline work local {7}the coordinator and this machine in one process/m);
   const plan = await told(['plan', '--help']);
   assert.deepEqual([plan.code, plan.out.split('\n')[0]], [0, 'runline work plan: an agent writes one OpenSpec change for a goal; nothing runs.']);
   const real = run('work', 'report', '--root', '/nowhere/at/all');

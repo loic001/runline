@@ -7,7 +7,7 @@ import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { FLEET_FILE, HOSTS_FILE, aloneHosts, readFleet, readHosts } from '../hosts/config.js';
 import { isRegular, readCapped, why } from '../hosts/read.js';
-import { WORK_FILE, WORK_SHAPES, fleetYaml, printable, projectName, readWork, sameFolder, shown, workYaml } from './core/index.js';
+import { WORK_FILE, WORK_SHAPES, fleetYaml, printable, projectName, readWork, readyFleetYaml, sameFolder, shown, workYaml } from './core/index.js';
 
 export const INIT_HELP = `runline work init: write ${WORK_FILE} and ${FLEET_FILE}, every section commented.
 
@@ -71,7 +71,7 @@ async function findWork(root) {
   return { project: taken({ project }) ? project : 'project', changes, full, folders: suites, notes };
 }
 
-/** The machines for a fleet file: those of an old runline.hosts.json, or this one. Throws with words. */
+/** The fleet file: the machines of an old runline.hosts.json, shown only, or this one ready to work. Throws with words. */
 async function findFleet(root, hostname) {
   let text;
   try {
@@ -80,7 +80,7 @@ async function findFleet(root, hostname) {
     if (why(error)) throw new Error(why(error));
     if (error.code !== 'ENOENT') throw new Error(`it cannot be read (${error.code ?? 'unknown error'})`);
     const [here] = aloneHosts(hostname);
-    return { machines: [here], said: `this machine alone, ${here.name}.`, notes: ['It has no slots: it is shown, and given no work until you write coordinator, accounts and slots.'] };
+    return { text: readyFleetYaml(here), said: `this machine alone, ${here.name}, the coordinator, 2 agents at once on the account main.`, notes: ['Then runline work local runs the work here, with no ssh.'] };
   }
   let raw;
   try {
@@ -98,7 +98,7 @@ async function findFleet(root, hostname) {
   const refused = mine.filter((machine) => !machines.includes(machine)).map((machine) => machine.name);
   if (!machines.length) throw new Error('none of its machines has a name the reader takes');
   return {
-    machines,
+    text: fleetYaml({ machines }),
     said: `${many(machines.length, 'machine')} converted from ${HOSTS_FILE} (${machines.map((machine) => machine.name).join(', ')}).`,
     notes: [
       ...(refused.length ? [`${many(refused.length, 'machine')} ${refused.length === 1 ? 'is' : 'are'} left out: the reader would refuse ${refused.length === 1 ? 'its name' : 'their names'} (${namesOf(refused)}).`] : []),
@@ -175,7 +175,7 @@ export async function init(args, { print, complain, cwd, hostname }) {
         await complain(printable(`${FLEET_FILE} is not written: ${HOSTS_FILE} cannot be converted (${error.message}). Correct it or remove it, then run init again.`) + '\n');
       }
     }
-    if (fleet && (await create(root, FLEET_FILE, fleetYaml(fleet)))) {
+    if (fleet && (await create(root, FLEET_FILE, fleet.text))) {
       wrote += 1;
       out.push(`Wrote ${FLEET_FILE}: ${fleet.said}`, ...fleet.notes.map((note) => `  ${note}`));
     } else if (fleet) out.push(there(FLEET_FILE));
