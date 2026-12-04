@@ -1,7 +1,7 @@
 // What an attempt is told and what follows it (part C, src/work/core/attempts.js). Pure.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attemptEnv, findingsOf, instructions, isTicked, nextRun, protectedFiles, specOf, verdict } from '../../src/work/core/attempts.js';
+import { attemptEnv, findingsOf, foundOf, instructions, isTicked, nextRun, protectedFiles, specOf, verdict } from '../../src/work/core/attempts.js';
 import { readWork } from '../../src/work/core/work-file.js';
 import { parseOrders, encode } from '../../src/work/core/protocol.js';
 import { ORDERS } from './fakes/messages.js';
@@ -72,7 +72,7 @@ test('the spec of a first work attempt starts at the integration head and carrie
     branch: 'run/billing/2.2/a1', from: SHA('c'), folders: ['packages/db'], numbers: NUMBERS,
     rules: 'Never deploy.', tests: { full: 'npm test', folders: { 'packages/db': 'npm test -w db' } }, command: null, timeLimitMs: 1_800_000,
     removeEnv: ['PAYMENT_*'], mergeEnv: [], blockHosts: ['api.payments.example'], protect: ['.runline/', 'openspec/config.yaml'], account: 'main',
-    base: null, findings: [],
+    base: null, findings: [], checks: [], found: null,
   });
   const wire = parseOrders(encode({ ...ORDERS, run: [spec] }), 'beta');
   assert.equal(wire.ok, true, wire.why);
@@ -225,4 +225,98 @@ test('an end that does not fit the kind of the attempt counts a failure: a work 
   const reviewDone = at(2, 'review', { state: 'done', endedAt: 2, head: SHA('d') }, SHA('d'));
   const three = [done, reviewDone, at(3, 'review', { state: 'done', endedAt: 3, head: SHA('d') }, SHA('d')), at(4, 'review', { state: 'done', endedAt: 4, head: SHA('d') }, SHA('d'))];
   assert.equal(nextRun({ attempts: three, control: null, allowed: 3 }).kind, 'stopped');
+});
+
+// ---------------------------------------------------------------- the fix loop (runline-runners 3.1, 3.2)
+
+const fixesOf = (fixes) => (attempts) => nextRun(deepFreeze({ attempts, control: null, allowed: 3, fixes }));
+const red = (n, kind, head, from) => ({ ...failed(n, kind, { kind: 'tests-red', output: 'not ok 1 - totals\n', command: 'npm test -w db' }, from), life: { state: 'failed', endedAt: n, reason: { kind: 'tests-red', output: 'not ok 1 - totals\n', command: 'npm test -w db' }, head } });
+const wanting = (n, kind, reason, head, from) => at(n, kind, { state: 'failed', endedAt: n, reason, head }, from);
+
+test('3.2: with fixes 1, today\'s sequences are unchanged: one fix after findings, and findings after it count a failure', () => {
+  const one = fixesOf(1);
+  const work = [done(1, 'work', SHA('a')), reviewed(2, SHA('a'), ['no index'])];
+  assert.deepEqual(one(work), { kind: 'run', run: 'fix', n: 3, from: SHA('a'), base: SHA('c'), findings: ['no index'] });
+  const twice = [...work, done(3, 'fix', SHA('b'), SHA('a')), reviewed(4, SHA('b'), ['still no index'])];
+  assert.deepEqual(one(twice), { kind: 'run', run: 'work', n: 5, from: null });
+  assert.deepEqual(nextRun(deepFreeze({ attempts: twice, control: null, allowed: 3 })), one(twice), 'fixes is 1 when not given');
+});
+
+test('3.2: red owned tests get a fix from the pushed head with the command and its output, no failure counted, as many rounds as fixes allows', () => {
+  const tests = { cause: 'tests', command: 'npm test -w db', output: 'not ok 1 - totals' };
+  const work = [red(1, 'work', SHA('a'))];
+  assert.deepEqual(fixesOf(0)(work), { kind: 'run', run: 'work', n: 2, from: null }, 'fixes 0: a failure, and work from the integration head');
+  assert.deepEqual(fixesOf(1)(work), { kind: 'run', run: 'fix', n: 2, from: SHA('a'), base: SHA('c'), found: tests });
+  assert.deepEqual(fixesOf(2)(work), { kind: 'run', run: 'fix', n: 2, from: SHA('a'), base: SHA('c'), found: tests });
+  const fixedRed = [...work, red(2, 'fix', SHA('b'), SHA('a'))];
+  assert.deepEqual(fixesOf(1)(fixedRed), { kind: 'run', run: 'work', n: 3, from: null }, 'fixes 1: the second red counts the failure');
+  assert.deepEqual(fixesOf(2)(fixedRed), { kind: 'run', run: 'fix', n: 3, from: SHA('b'), base: SHA('c'), found: tests }, 'fixes 2: the next fix starts from the first fix\'s head');
+  const stopped = nextRun(deepFreeze({ attempts: [...fixedRed, red(3, 'fix', SHA('d'), SHA('b'))], control: null, allowed: 1, fixes: 2 }));
+  assert.deepEqual(stopped, { kind: 'stopped', reason: '1 failure, the last: the tests were red' }, 'two rounds spent: one failure, not three');
+});
+
+test('3.2: fixes 2: red tests, then a fix reviewed with findings, get a second fix from the first fix\'s head', () => {
+  const attempts = [red(1, 'work', SHA('a')), done(2, 'fix', SHA('b'), SHA('a')), reviewed(3, SHA('b'), ['the totals still round down'])];
+  assert.deepEqual(fixesOf(2)(attempts), { kind: 'run', run: 'fix', n: 4, from: SHA('b'), base: SHA('c'), findings: ['the totals still round down'] });
+  assert.deepEqual(fixesOf(1)(attempts), { kind: 'run', run: 'work', n: 4, from: null });
+  assert.deepEqual(fixesOf(2)([...attempts, done(4, 'fix', SHA('d'), SHA('b'))]), { kind: 'run', run: 'review', n: 5, from: SHA('d'), base: SHA('c') }, 'a fix that ends done is reviewed against the base of the work');
+});
+
+test('3.2: a red named check, a conflict and a red merge are found wanting too; other failures and a failure with no head are not', () => {
+  const check = wanting(1, 'work', { kind: 'named-check-red', name: 'e2e', command: 'npm run e2e', output: 'paging: 1 failed' }, SHA('a'));
+  assert.deepEqual(fixesOf(2)([check]).found, { cause: 'check', name: 'e2e', command: 'npm run e2e', output: 'paging: 1 failed' });
+  const conflict = [wanting(1, 'work', { kind: 'conflict', onto: SHA('f'), files: ['web/table.js'] }, SHA('a')), reviewed(2, SHA('a'), [])];
+  assert.deepEqual(fixesOf(2)(conflict), { kind: 'run', run: 'fix', n: 3, from: SHA('a'), base: SHA('c'), found: { cause: 'conflict', onto: SHA('f'), files: ['web/table.js'] } }, 'the clean review of the merged head is stale');
+  const merge = [done(1, 'work', SHA('a')), reviewed(2, SHA('a'), []), wanting(3, 'fix', { kind: 'red-merge', output: 'the full suite failed (exit 1):\nPOISON' }, SHA('b'), SHA('a')), reviewed(4, SHA('b'), [])];
+  assert.deepEqual(fixesOf(2)(merge).found, { cause: 'merge', output: 'the full suite failed (exit 1):\nPOISON' });
+  assert.deepEqual(fixesOf(2)([wanting(1, 'work', { kind: 'tests-red', output: 'red' }, null)]), { kind: 'run', run: 'work', n: 2, from: null }, 'no pushed head: a failure');
+  for (const reason of [{ kind: 'not-ticked' }, { kind: 'time-limit' }, { kind: 'checks-red', output: 'protected files changed: .runline/work.yaml' }, { kind: 'conflict-unresolved', onto: SHA('f') }]) {
+    assert.deepEqual(fixesOf(2)([wanting(1, 'work', reason, SHA('a'))]), { kind: 'run', run: 'work', n: 2, from: null }, reason.kind);
+  }
+});
+
+test('3.2: the output a fix is given is the last 60 lines of what was red', () => {
+  const output = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join('\n');
+  const got = fixesOf(1)([wanting(1, 'work', { kind: 'tests-red', output, command: 'npm test' }, SHA('a'))]);
+  assert.deepEqual(got.found.output.split('\n'), Array.from({ length: 60 }, (_, i) => `line ${i + 41}`));
+  assert.deepEqual(foundOf(wanting(1, 'work', { kind: 'not-ticked' }, SHA('a'))), null);
+  assert.deepEqual(foundOf(reviewed(2, SHA('a'), ['no index'])), { cause: 'review', findings: ['no index'] });
+});
+
+test('3.2: a requeued fix runs again from its last pushed commit with what it was told, counting no round', () => {
+  const lostFix = { ...requeued(2, 'fix', 'lost', SHA('a')), pushed: SHA('b') };
+  const attempts = [red(1, 'work', SHA('a')), lostFix];
+  assert.deepEqual(fixesOf(1)(attempts), { kind: 'run', run: 'fix', n: 3, from: SHA('b'), base: SHA('c'), found: { cause: 'tests', command: 'npm test -w db', output: 'not ok 1 - totals' } });
+  assert.deepEqual(fixesOf(1)([red(1, 'work', SHA('a')), requeued(2, 'fix', 'usage', SHA('a'))]).from, SHA('a'), 'nothing pushed: from where it started');
+});
+
+test('3.1: a fix is told what was found: the command and its output, the head to merge in and the files, or the output of the merge', () => {
+  const fix = (found) => instructions({ ...SPEC, kind: 'fix', branch: 'run/billing/2.2/a3', found });
+  assert.match(fix({ cause: 'tests', command: 'npm test -w db', output: 'not ok 1 - totals' }), /The tests were red after the work at .*:\n\n {2}\$ npm test -w db\n {2}not ok 1 - totals\n/);
+  assert.match(fix({ cause: 'check', name: 'e2e', command: 'npm run e2e', output: 'paging: 1 failed' }), /The check e2e was red after the work at .*:\n\n {2}\$ npm run e2e\n {2}paging: 1 failed\n/);
+  const conflict = fix({ cause: 'conflict', onto: SHA('f'), files: ['web/table.js', 'web/index.txt'] });
+  assert.match(conflict, new RegExp(`git merge ${SHA('f')}`));
+  assert.match(conflict, /- web\/table\.js\n- web\/index\.txt/);
+  assert.match(conflict, /the runner checks that it is in your history/);
+  assert.match(fix({ cause: 'merge', output: 'the full suite failed (exit 1):\nPOISON is refused' }), /red once merged into the integration branch:\n\n {2}the full suite failed \(exit 1\):\n {2}POISON is refused\n/);
+  assert.match(fix({ cause: 'review', findings: ['no index'] }), /- no index/);
+});
+
+test('3.1: the spec of a fix carries what was found, a review fix included, and the named checks of its task with their commands', () => {
+  const work = { ...WORK, tests: { ...WORK.tests, named: { e2e: 'npm run e2e' } } };
+  const item = { ...ITEM, checks: ['e2e'] };
+  const found = { cause: 'tests', command: 'npm test -w db', output: 'red' };
+  const fix = specOf({ item, run: { run: 'fix', n: 3, from: SHA('a'), base: SHA('c'), found }, project: { ...PROJECT, work }, numbers: [], account: null });
+  assert.deepEqual([fix.found, fix.findings, fix.checks], [found, [], [{ name: 'e2e', command: 'npm run e2e' }]]);
+  const review = specOf({ item: ITEM, run: { run: 'fix', n: 3, from: SHA('a'), base: SHA('c'), findings: ['no index'] }, project: PROJECT, numbers: [], account: null });
+  assert.deepEqual([review.found, review.findings, review.checks], [{ cause: 'review', findings: ['no index'] }, ['no index'], []]);
+  assert.equal(specOf({ item: ITEM, run: { run: 'work', n: 1, from: null }, project: PROJECT, numbers: [], account: null }).found, null);
+});
+
+test('3.1: the runner\'s verdict keeps the pushed head of a failure after the tick, and none before it', () => {
+  assert.deepEqual(verdict({ ...PROVED, testsGreen: false, testsOutput: 'red', testsCommand: 'npm test -w db' }), { state: 'failed', reason: { kind: 'tests-red', output: 'red', command: 'npm test -w db' }, head: SHA('e') });
+  assert.deepEqual(verdict({ ...PROVED, checkRed: { name: 'e2e', command: 'npm run e2e', output: '1 failed' } }), { state: 'failed', reason: { kind: 'named-check-red', name: 'e2e', command: 'npm run e2e', output: '1 failed' }, head: SHA('e') });
+  assert.deepEqual(verdict({ ...PROVED, ticked: false }), { state: 'failed', reason: { kind: 'not-ticked' } }, 'before the tick: no head to fix from');
+  assert.deepEqual(verdict({ ...PROVED, testsGreen: false, testsOutput: 'red', pushed: false }), { state: 'failed', reason: { kind: 'tests-red', output: 'red' } }, 'not pushed: no head');
+  assert.deepEqual(verdict({ ...PROVED, unmerged: SHA('f') }), { state: 'failed', reason: { kind: 'conflict-unresolved', onto: SHA('f') } });
 });

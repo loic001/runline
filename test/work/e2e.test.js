@@ -431,3 +431,71 @@ test('runline work coordinator --project and runline work machine run for real: 
   assert.ok(existsSync(join(machineRoot, 'atlas/.git')), 'the machine keeps its clone at <root>/<project>');
   assert.ok(gitSync(w.repo.remote, 'rev-parse', 'refs/heads/run/billing/1.1/a1'), 'the attempt pushed its branch');
 });
+
+// ---------------------------------------------------------------- the fix loop (runline-runners, group 3)
+
+/** The attempts of an item as kind, state and cause, in order; and the fix that followed a found-wanting attempt. */
+const story = (w, item) => attemptsOf(w, item).map((a) => [a.kind, a.life.state, a.life.reason?.kind ?? a.spec?.found?.cause ?? null]);
+const fixAfter = (w, wanting) => attemptsOf(w, wanting.item).find((a) => a.kind === 'fix' && a.n > wanting.n);
+
+test('red owned tests: the fix starts from the pushed head with the command and its output, no failure counts, and the item merges', async (t) => {
+  const w = world({ small: true, plan: { 'billing/1.1 work 1': { red: true } } });
+  t.after(w.cleanup);
+  await finish(w);
+  const a1 = w.state.get('attempts', 'atlas/billing/1.1/a1');
+  assert.deepEqual([a1.life.state, a1.life.reason.kind, a1.life.reason.command], ['failed', 'tests-red', 'sh test.sh db']);
+  assert.equal(a1.life.head, gitSync(w.repo.remote, 'rev-parse', 'refs/heads/run/billing/1.1/a1'), 'the failed attempt keeps its pushed commit');
+  const fix = fixAfter(w, a1);
+  assert.deepEqual([fix.from, fix.spec.found.cause, fix.spec.found.command], [a1.life.head, 'tests', 'sh test.sh db']);
+  assert.match(fix.spec.found.output, /RED is refused/);
+  assert.deepEqual(story(w, 'atlas/billing/1.1'), [['work', 'failed', 'tests-red'], ['fix', 'done', 'tests'], ['review', 'reviewed', null]]);
+  assert.equal(w.state.list('merges', (m) => m.item === 'atlas/billing/1.1' && m.life.state === 'merged')[0].attempt, fix.id);
+  const report = reportOf(recordOf(w.state));
+  assert.deepEqual(report.fixes, [{ cause: 'tests', count: 1 }], 'the report counts the round by its cause');
+  assert.deepEqual(report.unbalanced, [], 'the waits still add up to each item\'s time');
+  assert.ok(report.items.find((one) => one.item === 'atlas/billing/1.1').causes.fix > 0, 'the fix\'s time is the agents fixing');
+});
+
+test('a red named check: the task tagged [check: lint] is fixed from its head with the check\'s command, and merges', async (t) => {
+  const w = world({ small: true, check: '1.1', plan: { 'billing/1.1 work 1': { lint: true } } });
+  t.after(w.cleanup);
+  await finish(w);
+  const a1 = w.state.get('attempts', 'atlas/billing/1.1/a1');
+  assert.deepEqual([a1.life.reason.kind, a1.life.reason.name, a1.life.reason.command], ['named-check-red', 'lint', 'sh test.sh lint']);
+  const fix = fixAfter(w, a1);
+  assert.deepEqual([fix.from, fix.spec.found.cause, fix.spec.found.command], [a1.life.head, 'check', 'sh test.sh lint']);
+  assert.match(fix.spec.found.output, /LINT is refused/);
+  assert.deepEqual(fix.spec.checks, [{ name: 'lint', command: 'sh test.sh lint' }], 'the fix runs the check again');
+  assert.equal(attemptsOf(w, 'atlas/billing/1.2')[0].spec.checks.length, 0, 'an untagged task runs no named check');
+  assert.equal(w.state.list('attempts', (a) => a.life.state === 'failed' && a.life.reason.kind !== 'named-check-red').length, 0);
+});
+
+test('review findings: a fix from the reviewed head, told the findings, reviewed again, and merged', async (t) => {
+  const w = world({ small: true, plan: { 'billing/1.1 review 1': { findings: ['the accounts table has no key'] } } });
+  t.after(w.cleanup);
+  await finish(w);
+  assert.deepEqual(story(w, 'atlas/billing/1.1'), [['work', 'done', null], ['review', 'reviewed', null], ['fix', 'done', 'review'], ['review', 'reviewed', null]]);
+  const [work, , fix] = attemptsOf(w, 'atlas/billing/1.1');
+  assert.deepEqual([fix.from, fix.spec.found], [work.life.head, { cause: 'review', findings: ['the accounts table has no key'] }]);
+  assert.equal(w.state.list('merges', (m) => m.item === 'atlas/billing/1.1' && m.life.state === 'merged')[0].attempt, fix.id);
+});
+
+test('a merge conflict that is not only ticks: the fix merges the integration head in from the work\'s own head, and both items merge', async (t) => {
+  const plan = { 'billing/1.1 work 1': { note: true }, 'billing/2.1 work 1': { note: true } };
+  const w = world({ search: false, plan });
+  t.after(w.cleanup);
+  const items = ITEMS.filter((id) => id.includes('/billing/'));
+  await w.until(released(w, items), { each: () => approveAll(w) });
+  assertMergedOnce(w, items);
+  assertRanOnce(w);
+  const [conflicted] = w.state.list('attempts', (a) => a.life.state === 'failed' && a.life.reason.kind === 'conflict');
+  assert.ok(conflicted, 'one of the two met the other\'s NOTES.md at its merge');
+  assert.deepEqual(conflicted.life.reason.files, ['NOTES.md']);
+  assert.ok(conflicted.life.head, 'it keeps its head');
+  const fix = fixAfter(w, conflicted);
+  assert.deepEqual([fix.from, fix.spec.found.cause, fix.spec.found.onto], [conflicted.life.head, 'conflict', conflicted.life.reason.onto]);
+  const merge = w.state.list('merges', (m) => m.item === conflicted.item && m.life.state === 'merged')[0];
+  assert.equal(merge.attempt, fix.id, `the fix is what merged: ${JSON.stringify(attemptsOf(w, conflicted.item).map((a) => [a.id, a.kind, a.from.slice(0, 7), a.life]))}`);
+  assert.equal(gitSync(w.repo.remote, 'merge-base', '--is-ancestor', fix.spec.found.onto, w.state.get('attempts', fix.id).life.head), '', 'the fix holds the head it was told');
+  assert.deepEqual(w.violations, []);
+});

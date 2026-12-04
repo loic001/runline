@@ -1,6 +1,7 @@
 // What one attempt is told and what it proved (part C, tasks 4.2 to 4.5). Pure.
 
-import { attemptBranch, attemptId } from './types.js';
+import { FOUND_LINES, WANTING, attemptBranch, attemptId } from './types.js';
+import { agentsOf } from './work-file.js';
 
 /** @typedef {import('./types.js').Attempt} Attempt */
 /** @typedef {import('./types.js').AttemptSpec} AttemptSpec */
@@ -97,7 +98,7 @@ function workBody(spec, task, tasks) {
     '',
     `Read the change's proposal, design and specs under openspec/changes/${spec.change}/ first.`,
   ];
-  if (spec.kind === 'fix') lines.push('', `A review of commit ${spec.from} found these. Fix each one, keep the task ticked, and commit:`, list(spec.findings ?? []));
+  if (spec.kind === 'fix') lines.push('', ...fixLines(spec));
   lines.push(
     '',
     'Done means all of these, checked by the runner after you end, not by your word:',
@@ -116,6 +117,27 @@ function workBody(spec, task, tasks) {
     'Do not push and do not deploy: the runner pushes your branch.',
   );
   return `${lines.join('\n')}\n`;
+}
+
+const indent = (text) => text.replace(/\n$/, '').split('\n').map((line) => `  ${line}`).join('\n');
+
+/** What a fix is told, by the cause of what was found. A fix of a v1 order has only `findings`. */
+function fixLines(spec) {
+  const found = spec.found ?? { cause: 'review', findings: spec.findings ?? [] };
+  const keep = 'Fix it from the work on this branch, keep the task ticked, and commit.';
+  switch (found.cause) {
+    case 'tests': return [`The tests were red after the work at ${spec.from}:`, '', indent(`$ ${found.command}\n${found.output}`), '', keep];
+    case 'check': return [`The check ${found.name} was red after the work at ${spec.from}:`, '', indent(`$ ${found.command}\n${found.output}`), '', keep];
+    case 'conflict': return [
+      `The work at ${spec.from} does not merge into the integration branch, whose head is ${found.onto}. These files conflict:`,
+      list(found.files),
+      '',
+      `Merge it in with \`git merge ${found.onto}\`, resolve each conflict so both sides' intent holds, and commit the merge.`,
+      `Done also means ${found.onto} is in your history: the runner checks that it is in your history after you end.`,
+    ];
+    case 'merge': return [`The work at ${spec.from} was red once merged into the integration branch:`, '', indent(found.output), '', keep];
+    default: return [`A review of commit ${spec.from} found these. Fix each one, keep the task ticked, and commit:`, list(found.findings)];
+  }
 }
 
 function reviewBody(spec, task, tasks) {
@@ -175,8 +197,11 @@ export function checkEnv(source, { keep, remove, home, tmp, attempt }) {
 
 /**
  * The verdict of a work or fix attempt, from facts the runner read itself. 4.3.
- * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean, tested?: { command: string, tree: string, env: string }[] }} facts
- * @returns {{ state: 'done', head: string, tested?: { command: string, tree: string, env: string }[] } | { state: 'failed', reason: import('./types.js').FailReason }}
+ * `testsCommand`: the first red owned test; `checkRed`: the first red named check; `unmerged`: a fix
+ * told a conflict whose head does not hold the integration head it was told. A failure the fix loop
+ * can follow (WANTING) keeps the pushed head, so a fix starts there.
+ * @param {{ timedOut: boolean, exitCode: number | null, newCommit: boolean, ticked: boolean, testsRan: boolean, testsGreen: boolean, testsOutput: string, testsCommand?: string, checkRed?: { name: string, command: string, output: string } | null, unmerged?: string | null, checksGreen: boolean, checksOutput: string, head: string | null, pushed: boolean, tested?: { command: string, tree: string, env: string }[] }} facts
+ * @returns {{ state: 'done', head: string, tested?: { command: string, tree: string, env: string }[] } | { state: 'failed', reason: import('./types.js').FailReason, head?: string }}
  */
 export function verdict(facts) {
   const proofs = [
@@ -184,29 +209,57 @@ export function verdict(facts) {
     [facts.exitCode === 0, { kind: 'exit', code: facts.exitCode ?? -1 }],
     [facts.newCommit, { kind: 'no-commit' }],
     [facts.ticked, { kind: 'not-ticked' }],
+    [!facts.unmerged, { kind: 'conflict-unresolved', onto: facts.unmerged }],
     [facts.testsRan, { kind: 'tests-not-run' }],
-    [facts.testsGreen, { kind: 'tests-red', output: facts.testsOutput }],
+    [facts.testsGreen, { kind: 'tests-red', output: facts.testsOutput, ...(facts.testsCommand && { command: facts.testsCommand }) }],
+    [!facts.checkRed, { kind: 'named-check-red', ...facts.checkRed }],
     [facts.checksGreen, { kind: 'checks-red', output: facts.checksOutput }],
     [facts.pushed && Boolean(facts.head), { kind: 'checks-red', output: 'the branch could not be pushed' }],
   ];
   const broken = proofs.find(([held]) => !held);
-  if (broken) return { state: 'failed', reason: broken[1] };
+  if (broken) {
+    const reason = broken[1];
+    return Object.hasOwn(WANTING, reason.kind) && facts.pushed && facts.head ? { state: 'failed', reason, head: facts.head } : { state: 'failed', reason };
+  }
   return facts.tested?.length ? { state: 'done', head: facts.head, tested: facts.tested } : { state: 'done', head: facts.head };
+}
+
+const lastLines = (text, most = FOUND_LINES) => text.replace(/\n$/, '').split('\n').slice(-most).join('\n');
+
+/**
+ * What a fix that follows an attempt is told, when the attempt was found wanting: a review with
+ * findings, or a failure of WANTING that kept its pushed head. Null otherwise.
+ * @param {Attempt} attempt
+ * @returns {import('./types.js').Found | null}
+ */
+export function foundOf({ life }) {
+  if (life.state === 'reviewed') return life.findings.length ? { cause: 'review', findings: [...life.findings] } : null;
+  if (life.state !== 'failed' || !life.head || !Object.hasOwn(WANTING, life.reason.kind)) return null;
+  const { reason } = life;
+  switch (reason.kind) {
+    case 'tests-red': return { cause: 'tests', command: reason.command ?? '', output: lastLines(reason.output) };
+    case 'named-check-red': return { cause: 'check', name: reason.name, command: reason.command, output: lastLines(reason.output) };
+    case 'conflict': return { cause: 'conflict', onto: reason.onto, files: [...reason.files] };
+    default: return { cause: 'merge', output: lastLines(reason.output) };
+  }
 }
 
 /**
  * What an item needs next, from its attempts and its last control. The attempt policy, in one
- * place: work, then review; findings, then one fix and a second review; findings again count a
- * failure; `attempts` failures (after the last retry) stop the item; a requeue counts nothing;
- * a clean review sends it to the merge. 4.4, 4.5.
- * @param {{ attempts: Attempt[], control: import('./types.js').Control | null, allowed: number }} input
- * @returns {{ kind: 'run', run: import('./types.js').AttemptKind, n: number, from: string | null }
+ * place (the fix loop of types.js): work, then review; an attempt found wanting (findings, red
+ * tests, a red check, a conflict, a red merge) gets a fix from its own head while fewer than
+ * `fixes` fix rounds have ended since the last work; past them, one failure; `allowed` failures
+ * (after the last retry) stop the item; a requeue counts nothing; a clean review sends it to the
+ * merge. 4.4, 4.5; runline-runners 3.2.
+ * @param {{ attempts: Attempt[], control: import('./types.js').Control | null, allowed: number, fixes?: number }} input
+ * @returns {{ kind: 'run', run: import('./types.js').AttemptKind, n: number, from: string | null, base?: string | null, findings?: string[], found?: import('./types.js').Found }
  *   | { kind: 'wait' }
  *   | { kind: 'merge', attempt: string }
  *   | { kind: 'stopped', reason: string }}
- *   from null: the item's start commit, the integration head
+ *   from null: the item's start commit, the integration head. A fix after a review is given
+ *   `findings`; after any other cause, `found`.
  */
-export function nextRun({ attempts, control, allowed }) {
+export function nextRun({ attempts, control, allowed, fixes = 1 }) {
   const sorted = attempts.toSorted((a, b) => a.n - b.n);
   const n = (sorted.at(-1)?.n ?? 0) + 1;
   if (control?.kind === 'hold') return { kind: 'wait' };
@@ -218,7 +271,9 @@ export function nextRun({ attempts, control, allowed }) {
   const since = control?.kind === 'clear' ? control.afterAttempt : 0;
   let failures = 0;
   let last = null;
-  let want = { run: 'work', from: null, base: null };
+  let rounds = 0; // fix attempts ended since the last work attempt ended
+  const fresh = { run: 'work', from: null, base: null };
+  let want = fresh;
   const fail = (attempt, reason) => {
     if (attempt.n > since) {
       failures += 1;
@@ -233,27 +288,35 @@ export function nextRun({ attempts, control, allowed }) {
       if (life.state === 'done') fail(a, { kind: 'wrong-end', of: 'review' }); // a review ends reviewed: its machine said otherwise
       if (life.state !== 'reviewed') continue;
       if (!life.findings.length) want = { merge: want.of };
-      else if (want.round === 1) want = { run: 'fix', from: want.from, base: want.base, findings: [...life.findings] };
+      else if (rounds < fixes) want = { run: 'fix', from: want.from, base: want.base, findings: [...life.findings] };
       else {
         fail(a, { kind: 'findings-after-fix', findings: life.findings });
-        want = { run: 'work', from: null, base: null };
+        want = fresh;
       }
-    } else if (life.state === 'done') {
-      want = { run: 'review', from: life.head, base: a.kind === 'work' ? want.base ?? a.from : want.base, round: a.kind === 'fix' ? 2 : 1, of: a.id };
-    } else if (life.state === 'failed' || life.state === 'reviewed') {
+      continue;
+    }
+    if (life.state === 'requeued') {
+      // A lost work or fix runs again from the last commit its machine reported pushed.
+      if (a.kind === 'work') want = { run: 'work', from: a.pushed ?? want.from, base: want.base ?? a.from };
+      else if (want.run === 'fix') want = { ...want, from: a.pushed ?? want.from };
+      continue;
+    }
+    rounds = a.kind === 'work' ? 0 : rounds + 1;
+    const base = a.kind === 'work' ? want.base ?? a.from : want.base;
+    const found = foundOf(a);
+    if (life.state === 'done') want = { run: 'review', from: life.head, base, of: a.id };
+    else if (found && rounds < fixes) want = { run: 'fix', from: life.head, base, found };
+    else {
       // a work or fix never ends reviewed: its machine said what cannot be, which counts as a failure
       fail(a, life.state === 'failed' ? life.reason : { kind: 'wrong-end', of: a.kind });
-      want = { run: 'work', from: null, base: null };
-    } else if (life.state === 'requeued' && a.kind === 'work') {
-      // A lost work resumes from the last commit its machine reported pushed.
-      want = { run: 'work', from: a.pushed ?? want.from, base: want.base ?? a.from };
+      want = fresh;
     }
   }
   if (failures >= allowed) return { kind: 'stopped', reason: `${failures} failure${failures === 1 ? '' : 's'}, the last: ${failWords(last)}` };
   if (want.merge) return { kind: 'merge', attempt: want.merge };
   if (want.run === 'work') return { kind: 'run', run: 'work', n, from: want.from };
   if (want.run === 'review') return { kind: 'run', run: 'review', n, from: want.from, base: want.base };
-  return { kind: 'run', run: 'fix', n, from: want.from, base: want.base, findings: want.findings };
+  return { kind: 'run', run: 'fix', n, from: want.from, base: want.base, ...(want.found ? { found: want.found } : { findings: want.findings }) };
 }
 
 /** A failure's reason in words, for the status and the stopped item. */
@@ -265,6 +328,10 @@ export function failWords(reason) {
     case 'not-ticked': return 'a commit without the task ticked';
     case 'tests-not-run': return 'the tests did not run';
     case 'tests-red': return 'the tests were red';
+    case 'named-check-red': return `the check ${reason.name} was red`;
+    case 'conflict': return `the merge stopped on a conflict in ${reason.files.join(', ')}`;
+    case 'conflict-unresolved': return `the fix of a conflict did not merge ${reason.onto.slice(0, 12)}`;
+    case 'research-scope': return `a research task changed files other than its document: ${reason.files.join(', ')}`;
     case 'checks-red': return `the checks were red: ${reason.output}`;
     case 'findings-after-fix': return `findings after the fix: ${reason.findings.join('; ')}`;
     case 'red-merge': return 'red after the merge';
@@ -306,7 +373,9 @@ export function findingsOf(lines) {
  * numbers reserved for the item. `run.from` null: the integration head. `base` and `findings`
  * go beyond AttemptSpec: what a review compares against and what a fix must fix (asked of the
  * integrator in docs/work-build/c.md). 4.2.
- * @param {{ item: import('./types.js').Item, run: { run: import('./types.js').AttemptKind, n: number, from: string | null, base?: string | null, findings?: string[] }, project: import('../project.js').ProjectSnapshot, numbers: AttemptSpec['numbers'], account: string | null }} input
+ * `found`: what a fix is told, a review's findings included; `checks`: the task's named checks with
+ * their commands. 4.2; runline-runners 3.1, 3.3.
+ * @param {{ item: import('./types.js').Item, run: { run: import('./types.js').AttemptKind, n: number, from: string | null, base?: string | null, findings?: string[], found?: import('./types.js').Found }, project: import('../project.js').ProjectSnapshot, numbers: AttemptSpec['numbers'], account: string | null }} input
  * @returns {AttemptSpec & { base: string | null, findings: string[] }}
  */
 export function specOf({ item, run, project, numbers, account }) {
@@ -324,5 +393,7 @@ export function specOf({ item, run, project, numbers, account }) {
     removeEnv: [...work.guard.removeEnv], mergeEnv: [...work.guard.mergeEnv], blockHosts: [...work.guard.blockHosts], protect: [...work.guard.protect],
     account,
     base: run.base ?? null, findings: [...(run.findings ?? [])],
+    checks: (item.checks ?? []).map((name) => ({ name, command: agentsOf(work).named[name] })),
+    found: run.run !== 'fix' ? null : run.found ? structuredClone(run.found) : { cause: 'review', findings: [...(run.findings ?? [])] },
   };
 }

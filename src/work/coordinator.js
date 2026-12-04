@@ -22,6 +22,7 @@ import { adoptable, attemptAfter, fleetLimits, isLive, itemState, ordersFor, pla
 import { buildQueue } from './core/queue.js';
 import { highestPresent, numberedName, reserve } from './core/numbers.js';
 import { nextRun, specOf } from './core/attempts.js';
+import { agentsOf } from './core/work-file.js';
 import { pace, wrongAccounts } from './core/usage.js';
 import { printable } from './core/secret.js';
 import { git as realGit } from './git.js';
@@ -193,7 +194,7 @@ export function createCoordinator(deps) {
         const liveRow = rows.find(isLive) ?? null;
         if (liveRow && control?.kind === 'stop') stops.push({ kind: 'stop', attempt: liveRow.id, why: 'person' });
         if (liveRow && !liveRow.spec) adopted.push({ item, row: liveRow });
-        const next = item.wait ? { kind: 'wait' } : parts.nextRun({ attempts: rows, control, allowed: work.agents?.attempts ?? 3 });
+        const next = item.wait ? { kind: 'wait' } : parts.nextRun({ attempts: rows, control, allowed: work.agents?.attempts ?? 3, fixes: agentsOf(work).fixes });
         const newest = rows.at(-1);
         // a merge row is keyed by the attempt it merges, the work or fix before the clean review
         const mergeOf = next.kind === 'merge' ? next.attempt : newest?.id;

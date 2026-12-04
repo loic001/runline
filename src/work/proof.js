@@ -7,10 +7,10 @@ import { compareLines, compareOf, reportLines, reportOf } from './core/proof.js'
 
 const RECORD_TABLES = ['events', 'attempts', 'merges', 'stageRuns', 'usage'];
 
-/** The rows of a state the report reads: its record, without what an attempt's orders carried. */
+/** The rows of a state the report reads: its record, without what an attempt's orders carried but the cause of a fix. */
 export function recordOf(state) {
   const rows = Object.fromEntries(RECORD_TABLES.map((table) => [table, state.list(table)]));
-  rows.attempts = rows.attempts.map(({ spec: _, ...attempt }) => attempt);
+  rows.attempts = rows.attempts.map(({ spec, ...attempt }) => (spec?.found ? { ...attempt, spec: { found: { cause: spec.found.cause } } } : attempt));
   rows.fleet = state.get('meta', 'fleet');
   return rows;
 }

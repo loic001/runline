@@ -210,6 +210,8 @@ export function reportOf(record, window = {}) {
   const ended = record.attempts.filter((a) => (endOf(a) ?? a.orderedAt) >= from && (endOf(a) ?? a.orderedAt) <= to);
   const failed = count(ended.filter((a) => a.life.state === 'failed'), (a) => a.life.reason?.kind ?? 'unknown');
   const requeued = count(ended.filter((a) => a.life.state === 'requeued'), (a) => a.life.why ?? 'unknown');
+  // a fix round is a fix attempt that ended; its cause is what it was told (runline-runners 3.5)
+  const fixes = count(ended.filter((a) => a.kind === 'fix' && a.life.state !== 'requeued'), (a) => a.spec?.found?.cause ?? (a.spec?.findings?.length ? 'review' : 'unknown'));
 
   const accountOf = (sample) => sample.account ?? setting[sample.machine]?.account ?? 'unknown';
   const usage = [];
@@ -237,7 +239,7 @@ export function reportOf(record, window = {}) {
     window: { from, to }, setting: Object.fromEntries(Object.entries(setting).map(([m, v]) => [m, v.slots])),
     merged: items.length + unrecorded.length, perHour: to > from ? (items.length + unrecorded.length) / ((to - from) / 3_600_000) : null,
     readyToMerged: quantiles(items.map((i) => i.mergedAt - i.readyAt)), toStage,
-    idle, failed, requeued, usage, waits, stageWaits, limiter, besideOrder, items, open, unbalanced, notes,
+    idle, failed, requeued, fixes, usage, waits, stageWaits, limiter, besideOrder, items, open, unbalanced, notes,
   };
 }
 
@@ -272,6 +274,7 @@ export function reportLines(r) {
     'idle slot time:',
     ...r.idle.map((m) => `  ${m.machine}  ${m.slots === null ? '? slots' : many(m.slots, 'slot')}  ${pct(m.idleShare)} idle (${fmt(m.slotMs - m.busyMs)} of ${fmt(m.slotMs)}), ${fmt(m.lostMs)} on attempts that failed or were lost`),
     `attempts failed: ${counts(r.failed)}; requeued without a failure: ${counts(r.requeued)}`,
+    `fix rounds: ${counts(r.fixes ?? [])}`,
     `usage: ${r.usage.length ? r.usage.map((u) => `${u.account} $${u.costUsd.toFixed(2)}${u.tokens ? ` and ${u.tokens} tokens` : ''} in ${many(u.samples, 'sample')}`).join('; ') : 'no agent reported usage'}`,
     `where the time went, ready to merged, over ${many(r.items.length, 'item')} (${fmt(total)}):`,
     ...ledger(r.waits),

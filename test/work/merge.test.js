@@ -2,6 +2,7 @@
 // the fake state, a fake suite and a fake review.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkdtempSync, realpathSync } from 'node:fs';
@@ -140,18 +141,46 @@ test('findings of the merge review undo the merge the same way', async () => {
   assert.match(w.state.get('attempts', 'atlas/billing/2.1/a1').life.reason.output, /dropped without a way back/);
 });
 
-test('a branch that does not merge is a red merge with the conflict said', async () => {
-  const w = world({ files: { 'shared.txt': 'one\n' } });
+test('3.4: a branch that does not merge is a conflict: its attempt fails with the head it met and the files, keeps its own head, and a fix that merges that head in is merged', async () => {
+  const w = world({ files: { 'shared.txt': 'one\n' }, realPolicy: true });
   w.finish('2.1', { 'shared.txt': 'two\n' });
-  const first = w.remoteTip();
-  w.finish('2.2', { 'shared.txt': 'three\n' });
+  const head = w.finish('2.2', { 'shared.txt': 'three\n' });
   await w.step();
   assert.equal(row(w, '2.1').life.state, 'merged');
+  const onto = w.remoteTip();
   await w.step();
-  assert.notEqual(w.remoteTip(), first);
+  assert.equal(w.remoteTip(), onto, 'nothing of 2.2 was pushed');
   assert.equal(row(w, '2.2').life.state, 'red');
-  assert.match(w.state.get('attempts', 'atlas/billing/2.2/a1').life.reason.output, /does not merge/);
+  assert.match(row(w, '2.2').life.output, /does not merge/);
+  const failed = w.state.get('attempts', 'atlas/billing/2.2/a1');
+  assert.deepEqual(failed.life, { state: 'failed', endedAt: failed.life.endedAt, reason: { kind: 'conflict', onto, files: [TASKS, 'shared.txt'] }, head });
   assert.equal(gitSync(w.folder, 'status', '--porcelain'), '');
+  const mine = w.state.list('attempts', (a) => a.item === 'atlas/billing/2.2');
+  assert.deepEqual(realNextRun({ attempts: mine, control: null, allowed: 3, fixes: 2 }), { kind: 'run', run: 'fix', n: 3, from: head, base: failed.from, found: { cause: 'conflict', onto, files: [TASKS, 'shared.txt'] } });
+
+  // the fix, as its agent does it: the integration head merged in, the conflict resolved, pushed
+  const { repo } = w;
+  repo.git('fetch', '-q', 'origin');
+  repo.git('checkout', '-q', '-B', 'run/billing/2.2/a3', head);
+  spawnSync('git', ['merge', '-q', '--no-edit', onto], { cwd: repo.folder });
+  repo.write({ 'shared.txt': 'three, after two\n', [TASKS]: tasksWith(['2.1', '2.2']) });
+  const fixed = repo.commit('billing 2.2: merge the integration head');
+  repo.git('push', '-q', 'origin', 'run/billing/2.2/a3');
+  repo.git('checkout', '-q', repo.integration);
+  w.state.put('attempts', { id: 'atlas/billing/2.2/a3', item: 'atlas/billing/2.2', n: 3, kind: 'fix', machine: 'beta', branch: 'run/billing/2.2/a3', from: head, orderedAt: 5, life: { state: 'done', endedAt: 6, head: fixed } });
+  w.state.put('attempts', { id: 'atlas/billing/2.2/a4', item: 'atlas/billing/2.2', n: 4, kind: 'review', machine: 'beta', branch: null, from: fixed, orderedAt: 7, life: { state: 'reviewed', endedAt: 8, findings: [] } });
+  await w.step();
+  assert.equal(w.state.get('merges', 'atlas/billing/2.2/a3').life.state, 'merged');
+  assert.equal(w.remoteFile('shared.txt'), 'three, after two');
+  assert.equal(w.remoteFile(TASKS), tasksWith(['2.1', '2.2']).trim());
+});
+
+test('3.1: a red merge keeps the head the merge took, so a fix starts from it', async () => {
+  const w = world();
+  const head = w.finish('2.1', { RED: 'x\n' });
+  await w.step();
+  const attempt = w.state.get('attempts', 'atlas/billing/2.1/a1');
+  assert.deepEqual([attempt.life.reason.kind, attempt.life.head], ['red-merge', head]);
 });
 
 test('two items merge one after the other, and the second is tested with the first inside', async () => {

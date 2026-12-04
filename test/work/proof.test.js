@@ -242,3 +242,19 @@ test('items that stopped or did not finish are shown beside the merged ones, wit
   assert.ok(r.notes.some((n) => /^ready to merged counts merged items only: 2 items stopped or not finished/.test(n)), r.notes.join('\n'));
   assert.deepEqual(reportOf(HAND).open, []);
 });
+
+test('3.5: fix rounds are counted by cause, and the waits still add up to each item\'s time', () => {
+  const fix = (id, ordered, ended, cause, life = 'done') => ({ ...att(id, 'fix', ordered, ended, life), spec: { found: cause === 'review' ? { cause, findings: ['x'] } : { cause, output: 'red' } } });
+  const record = {
+    ...HAND,
+    attempts: [...HAND.attempts,
+      fix(`${A12}/a3`, 151, 152, 'tests'), fix(`${A12}/a4`, 152, 153, 'tests', 'failed'), fix(`${B11}/a3`, 201, 202, 'review'), fix(`${B11}/a4`, 202, 203, 'conflict'),
+      fix(`${B11}/a5`, 203, 204, 'tests', 'requeued')],
+  };
+  const r = reportOf(record);
+  assert.deepEqual(r.fixes, [{ cause: 'tests', count: 2 }, { cause: 'conflict', count: 1 }, { cause: 'review', count: 1 }], 'a requeued fix is no round');
+  assert.deepEqual(r.unbalanced, []);
+  for (const item of r.items) assert.equal(Object.values(item.causes).reduce((a, b) => a + b, 0), item.mergedAt - item.readyAt, item.item);
+  assert.match(reportLines(r).join('\n'), /\nfix rounds: tests 2, conflict 1, review 1\n/);
+  assert.match(reportLines(reportOf(HAND)).join('\n'), /\nfix rounds: none\n/);
+});

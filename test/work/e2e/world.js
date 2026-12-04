@@ -35,17 +35,19 @@ export const SEARCH = tasksMd([
 export const ITEMS = ['billing/1.1', 'billing/1.2', 'billing/2.1', 'billing/2.2', 'search/1.1', 'search/1.2', 'search/1.3', 'search/2.1'].map((t) => `atlas/${t}`);
 export const ORDER = [['billing/1.1', 'billing/1.2'], ['billing/2.1', 'billing/2.2'], ['search/1.1', 'search/1.2'], ['search/1.2', 'search/1.3'], ['search/1.3', 'search/2.1'], ['billing/2.1', 'search/1.2']].map((pair) => pair.map((t) => `atlas/${t}`));
 
-const workYaml = (small, forbid = []) => `version: 1
+const workYaml = ({ small, search, forbid = [] }) => `version: 1
 project: atlas
 integration: integ/main
 run:
   - billing
-${small ? '' : '  - change: search\n    waits: { "1.2": billing 2.1 }\n'}people: [maya, sam]
+${search ? '  - change: search\n    waits: { "1.2": billing 2.1 }\n' : ''}people: [maya, sam]
 tests:
   full: sh test.sh
   folders:
     db: sh test.sh db
     web: sh test.sh web
+  named:
+    lint: sh test.sh lint
 owners:
   billing:
     "1": [db]
@@ -77,7 +79,9 @@ const FILES = {
   'db/migrations/0001_init.sql': '-- the first table\n',
   'web/index.txt': 'atlas\n',
   'test.sh': [
-    '# the suite of atlas: one folder (passed as $1), or the whole of it',
+    '# the suite of atlas: one folder (passed as $1), the check lint, or the whole of it',
+    "if [ \"$1\" = lint ]; then if find . -name LINT -not -path './.git/*' | grep -q .; then echo 'lint: LINT is refused'; exit 1; fi; echo 'lint: ok'; exit 0; fi",
+    'if [ -n "$1" ] && [ -e "$1/RED" ]; then echo "suite of $1: RED is refused"; exit 1; fi',
     'if [ -n "$1" ]; then echo "suite of $1: ok"; exit 0; fi',
     '# a long suite, while the test holds it',
     'while [ -n "$FAULTS" ] && [ -e "$FAULTS/suite-hold" ]; do : > "$FAULTS/suite-held"; sleep 0.05; done',
@@ -111,12 +115,15 @@ machines:
 `;
 
 /**
- * @param {{ small?: boolean, plan?: Record<string, object>, faults?: string[], forbid?: string[] }} [options]
- *   small: billing group 1 alone (two tasks); plan: the agent's faults (agent.mjs); faults: stages whose check is red;
- *   forbid: the work file's guard.forbid
+ * @param {{ small?: boolean, search?: boolean, plan?: Record<string, object>, faults?: string[], forbid?: string[], check?: string }} [options]
+ *   small: billing group 1 alone (two tasks); search: the change search too (by default, unless small);
+ *   plan: the agent's faults (agent.mjs); faults: stages whose check is red; forbid: the work file's guard.forbid;
+ *   check: a task of billing tagged `[check: lint]`
  */
-export function world({ small = false, plan = {}, faults = [], forbid = [] } = {}) {
-  const repo = fakeRepo({ files: { ...FILES, '.runline/work.yaml': workYaml(small, forbid), 'openspec/changes/billing/tasks.md': small ? tasksMd([['1. Store', ['1.1 Add the accounts table', false], ['1.2 Add the invoices table', false]]]) : BILLING, ...(small ? {} : { 'openspec/changes/search/tasks.md': SEARCH }) } });
+export function world({ small = false, search = !small, plan = {}, faults = [], forbid = [], check = null } = {}) {
+  const tasks = small ? tasksMd([['1. Store', ['1.1 Add the accounts table', false], ['1.2 Add the invoices table', false]]]) : BILLING;
+  const billing = check ? tasks.replace(new RegExp(`^(- \\[ \\] ${check.replace('.', '\\.')} .*)$`, 'm'), '$1 [check: lint]') : tasks;
+  const repo = fakeRepo({ files: { ...FILES, '.runline/work.yaml': workYaml({ small, search, forbid }), 'openspec/changes/billing/tasks.md': billing, ...(search ? { 'openspec/changes/search/tasks.md': SEARCH } : {}) } });
   const top = join(repo.folder, '..');
   // the person's checkout is the coordinator's folder: fleet.yaml and the state sit beside the project
   const root = repo.folder;

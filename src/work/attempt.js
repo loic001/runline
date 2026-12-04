@@ -155,7 +155,11 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     const { tree } = paths(rec.id);
     await inOrder(spec.project, async () => {
       if (!existsSync(join(clone, '.git'))) await must(folder, ['clone', '-q', '--no-checkout', spec.repo, clone], `git clone ${spec.repo}`);
-      if ((await git(clone, ['cat-file', '-e', `${spec.from}^{commit}`])).code !== 0) await must(clone, ['fetch', '-q', 'origin'], 'git fetch');
+      // a fix told a conflict merges the integration head it was told: it must be in the clone too
+      const needed = [spec.from, ...(spec.found?.cause === 'conflict' ? [spec.found.onto] : [])];
+      for (const commit of needed) {
+        if ((await git(clone, ['cat-file', '-e', `${commit}^{commit}`])).code !== 0) await must(clone, ['fetch', '-q', 'origin'], 'git fetch');
+      }
       await must(clone, ['worktree', 'prune'], 'git worktree prune');
       await must(clone, ['worktree', 'add', '-q', '--detach', tree, spec.from], `git worktree add ${spec.from}`);
     });
@@ -299,6 +303,12 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     if (agent.timedOut || agent.code !== 0 || !facts.newCommit) return facts;
     facts.ticked = isTicked((await git(tree, ['show', `${head}:openspec/changes/${spec.change}/tasks.md`])).out, spec.task);
     if (!facts.ticked) return facts;
+    // a fix told a conflict holds the integration head it was told, or it is not done (3.4)
+    const onto = spec.found?.cause === 'conflict' ? spec.found.onto : null;
+    if (onto && (await git(tree, ['merge-base', '--is-ancestor', onto, head])).code !== 0) {
+      facts.unmerged = onto;
+      return facts;
+    }
     facts.testsRan = true;
     facts.testsGreen = true;
     // the tree the tests run on, when the worktree holds exactly the commit (no file beside it, ignored
@@ -315,6 +325,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       if (run.error) note(rec, `runline: the tests did not start: ${run.error.message}\n`);
       facts.timedOut ||= run.timedOut;
       facts.testsRan &&= !run.error && run.code !== SHELL_NOT_FOUND;
+      if (run.code !== 0 && facts.testsGreen) facts.testsCommand = command;
       facts.testsGreen &&= run.code === 0;
       if (run.code !== 0) facts.testsOutput += run.output;
       if (run.error || run.timedOut || rec.requeue) return facts;
@@ -322,8 +333,22 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
     }
     if (tested.length) facts.tested = tested;
     if (!facts.testsGreen) return facts;
-    // a rename as its two names: a protected file moved away is changed
-    const changed = (await must(tree, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', spec.from, head], 'git diff')).split('\n').filter(Boolean);
+    // the named checks of the task, after its owned tests, in order: the first red one is what a fix is told (3.3)
+    for (const { name, command } of spec.checks ?? []) {
+      note(rec, `runline: check ${name}: ${command}\n`);
+      const run = await runProgram(rec, ['/bin/sh', '-c', command], { cwd: tree, env: agentEnv, deadline, keep: true });
+      if (run.error) note(rec, `runline: the check did not start: ${run.error.message}\n`);
+      facts.timedOut ||= run.timedOut;
+      if (run.error || run.timedOut || rec.requeue) return facts;
+      if (run.code !== 0) {
+        facts.checkRed = { name, command, output: run.output };
+        return facts;
+      }
+    }
+    // a rename as its two names: a protected file moved away is changed. A fix that merged the
+    // integration head in is judged on what it brings beside that head, as the merger judges it
+    const base = onto ?? spec.from;
+    const changed = (await must(tree, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', base, head], 'git diff')).split('\n').filter(Boolean);
     const touched = protectedFiles(changed, spec.protect);
     // the merger's rule on task lists, so a done attempt is one the merger takes
     const fileAt = async (commit, path) => {
@@ -331,7 +356,7 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
       return got.code === 0 ? got.out : null;
     };
     const files = [];
-    for (const path of changed.filter(isTasksFile)) files.push({ path, before: await fileAt(spec.from, path), after: await fileAt(head, path) });
+    for (const path of changed.filter(isTasksFile)) files.push({ path, before: await fileAt(base, path), after: await fileAt(head, path) });
     const { others } = tasksChanges({ change: spec.change, task: spec.task, files });
     facts.checksGreen = touched.length === 0 && others.length === 0;
     facts.checksOutput = [

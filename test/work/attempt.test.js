@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentArgs, createRunner, suiteEnvId } from '../../src/work/attempt.js';
-import { checkEnv } from '../../src/work/core/attempts.js';
+import { checkEnv, foundOf, instructions } from '../../src/work/core/attempts.js';
 import { clock } from '../../src/work/clock.js';
 import { ORDERS } from './fakes/messages.js';
 import { fakeRepo, gitSync, tasksMd } from './fakes/repo.js';
@@ -468,4 +468,92 @@ test('a machine runs the full suite as the merge runs it: from nothing but PATH,
   assert.equal(got.state, 'done', JSON.stringify(got.reason));
   assert.equal(got.tested[0].env, suiteEnvId(checkEnv({ PATH: process.env.PATH, CI: '1' }, { keep: ['CI'], remove: spec.removeEnv, home: '', tmp: '', attempt: spec.id })));
   assert.notEqual(got.tested[0].env, suiteEnvId(checkEnv({ PATH: process.env.PATH, CI: '2' }, { keep: ['CI'], remove: spec.removeEnv, home: '', tmp: '', attempt: spec.id })), 'another value of a name the merge gives: another environment');
+});
+
+// ---------------------------------------------------------------- the fix loop on the machine (runline-runners 3.1, 3.3, 3.4)
+
+test('3.1: red owned tests fail with the red command and keep the pushed head, so a fix starts there', async () => {
+  const { runner } = runnerFor({ commit: true, tick: true });
+  const repo = fakeRepo();
+  const spec = specOn(repo, { tests: { full: 'true', folders: { 'packages/db': 'echo db-suite-red && exit 1' } } });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual([got.state, got.reason.kind, got.reason.command], ['failed', 'tests-red', 'echo db-suite-red && exit 1']);
+  repo.git('fetch', '-q', 'origin');
+  assert.equal(got.head, repo.git('rev-parse', `origin/${spec.branch}`), 'the head it reports is the one it pushed');
+  const nothing = runnerFor({ commit: true, tick: false }).runner;
+  const bare = specOn(fakeRepo(), { id: 'atlas/billing/2.2/a2', branch: 'run/billing/2.2/a2' });
+  nothing.start(bare);
+  assert.equal((await ended(nothing, bare.id)).head, undefined, 'a failure before the tick has no head to fix from');
+});
+
+test('3.3: the named checks of a task run after its owned tests, in order; a red one gives a fix its command and its last 60 lines', async () => {
+  const out = temp('checks');
+  const checks = [
+    { name: 'types', command: `echo types >> ${out}/ran` },
+    { name: 'e2e', command: `echo e2e >> ${out}/ran; for i in $(seq 1 80); do echo "paging line $i"; done; exit 1` },
+    { name: 'lint', command: `echo lint >> ${out}/ran` },
+  ];
+  const { runner } = runnerFor({ commit: true, tick: true });
+  const repo = fakeRepo();
+  const spec = specOn(repo, { tests: { full: 'true', folders: { 'packages/db': `echo owned >> ${out}/ran` } }, checks });
+  runner.start(spec);
+  const got = await ended(runner, spec.id);
+  assert.deepEqual(readFileSync(join(out, 'ran'), 'utf8').split('\n').filter(Boolean), ['owned', 'types', 'e2e'], 'after the owned tests, in order, up to the red one');
+  assert.deepEqual([got.state, got.reason.kind, got.reason.name, got.reason.command], ['failed', 'named-check-red', 'e2e', checks[1].command]);
+  assert.ok(got.head, 'its pushed head is kept');
+  const found = foundOf({ life: { state: 'failed', endedAt: 1, reason: got.reason, head: got.head } });
+  const fix = instructions({ ...spec, id: 'atlas/billing/2.2/a2', kind: 'fix', from: got.head, found });
+  assert.match(fix, /The check e2e was red after the work at/);
+  assert.match(fix, /\$ echo e2e >> /);
+  assert.match(fix, /paging line 80\n/);
+  assert.equal(found.output.split('\n').length, 60);
+
+  const green = runnerFor({ commit: true, tick: true }).runner;
+  const ok = specOn(fakeRepo(), { checks: [{ name: 'types', command: 'true' }] });
+  green.start(ok);
+  assert.equal((await ended(green, ok.id)).state, 'done');
+});
+
+/** An agent that merges the head it was told into its branch, or that only commits its work. */
+function merger(dir, { merges }) {
+  const file = join(dir, 'merger.mjs');
+  writeFileSync(file, `import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+const text = readFileSync(process.argv.at(-1), 'utf8');
+const onto = text.match(/git merge ([0-9a-f]{40})/)[1];
+const git = (...args) => execFileSync('git', ['-c', 'user.name=agent', '-c', 'user.email=agent@atlas.example', '-c', 'commit.gpgsign=false', ...args]);
+${merges ? "try { git('merge', '-q', '--no-edit', onto); } catch { git('checkout', '--ours', '--', 'packages/db/table.txt'); git('add', '-A'); git('commit', '-q', '--no-edit'); }" : "writeFileSync('packages/db/table.txt', 'mine, still'); git('commit', '-qam', 'not merged');"}
+`);
+  return `node ${file}`;
+}
+
+test('3.4: a fix told a conflict is done only when the integration head it was told is in its history', async () => {
+  const repo = fakeRepo();
+  const work = specOn(repo);
+  repo.write({ 'packages/db/table.txt': 'mine\n' });
+  repo.git('checkout', '-q', '-b', 'run/billing/2.2/a1');
+  repo.write({ 'openspec/changes/billing/tasks.md': `${repo.git('show', `${work.from}:openspec/changes/billing/tasks.md`).replace('- [ ] 2.2', '- [x] 2.2')}\n` });
+  const head = repo.commit('billing 2.2: the table', 'run/billing/2.2/a1');
+  repo.git('checkout', '-q', repo.integration);
+  // the integration branch also changed a protected file and the task list: merged in, neither is the fix's own change
+  repo.write({ 'packages/db/table.txt': 'theirs\n', '.runline/notes.md': 'a person wrote this\n', 'openspec/changes/billing/tasks.md': `<!-- read by another item -->\n${repo.git('show', `${work.from}:openspec/changes/billing/tasks.md`)}\n` });
+  const onto = repo.commit('another item: the table', repo.integration);
+  repo.git('push', '-q', 'origin', repo.integration, 'run/billing/2.2/a1');
+  const found = { cause: 'conflict', onto, files: ['packages/db/table.txt'] };
+  const fixOf = (id, command) => ({ ...work, id, kind: 'fix', branch: `run/billing/2.2/${id.split('/').at(-1)}`, from: head, base: work.from, found, command });
+
+  const lazy = runnerFor({}).runner;
+  const unmerged = fixOf('atlas/billing/2.2/a3', merger(temp('agent'), { merges: false }));
+  lazy.start(unmerged);
+  const refused = await ended(lazy, unmerged.id);
+  assert.deepEqual([refused.state, refused.reason], ['failed', { kind: 'conflict-unresolved', onto }]);
+
+  const fixer = runnerFor({}).runner;
+  const merged = fixOf('atlas/billing/2.2/a4', merger(temp('agent'), { merges: true }));
+  fixer.start(merged);
+  const got = await ended(fixer, merged.id);
+  assert.equal(got.state, 'done', JSON.stringify(got));
+  repo.git('fetch', '-q', 'origin');
+  assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', onto, got.head], { cwd: repo.folder }).status, 0);
 });

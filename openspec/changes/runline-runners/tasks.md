@@ -22,11 +22,11 @@ Every code task starts with a failing test. Agents are fakes except in 2.5, 6.4 
 
 ## 3. The fix loop
 
-- [ ] 3.1 Keep the pushed head on a failed attempt and add the reasons `conflict` and `research-scope` to `FailReason` in `src/work/core/types.js`, test first, and verify `ATTEMPT_MOVES` and the contract tests still hold
-- [ ] 3.2 Make `nextRun` follow a found-wanting attempt with a fix from its head, bounded by `agents.fixes`, test first with tables for `fixes` 0, 1 and 2, and verify the scenarios of work-fix-loop and that today's sequences of `test/work/attempts.test.js` are unchanged with `fixes: 1`
-- [ ] 3.3 Run the named checks of a task after its owned tests in the runner, test first, and verify a red `[check: e2e]` gives a fix the command and its last 60 lines
-- [ ] 3.4 Turn a conflict that is not only ticks into a fix told the integration head to merge, and check `merge-base --is-ancestor` on that fix, test first with a fixture repository in `test/work/merge.test.js`, and verify a repaired conflict merges and an unrepaired one is a failure with its reason
-- [ ] 3.5 Count fix rounds by cause in `runline work report`, test first on a recorded run, and verify the waits still add up to each item's time
+- [x] 3.1 Keep the pushed head on a failed attempt and add the reasons `conflict` and `research-scope` to `FailReason` in `src/work/core/types.js`, test first, and verify `ATTEMPT_MOVES` and the contract tests still hold
+- [x] 3.2 Make `nextRun` follow a found-wanting attempt with a fix from its head, bounded by `agents.fixes`, test first with tables for `fixes` 0, 1 and 2, and verify the scenarios of work-fix-loop and that today's sequences of `test/work/attempts.test.js` are unchanged with `fixes: 1`
+- [x] 3.3 Run the named checks of a task after its owned tests in the runner, test first, and verify a red `[check: e2e]` gives a fix the command and its last 60 lines
+- [x] 3.4 Turn a conflict that is not only ticks into a fix told the integration head to merge, and check `merge-base --is-ancestor` on that fix, test first with a fixture repository in `test/work/merge.test.js`, and verify a repaired conflict merges and an unrepaired one is a failure with its reason
+- [x] 3.5 Count fix rounds by cause in `runline work report`, test first on a recorded run, and verify the waits still add up to each item's time
 
 ## 4. Script and research tasks
 

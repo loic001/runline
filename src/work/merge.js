@@ -19,6 +19,7 @@ import { SECRET_SHAPES } from './core/secret.js';
 import { nextMerge, refusals } from './core/merge-order.js';
 import { unionOfTicks } from './core/tick-merge.js';
 import { parseAttemptId } from './core/types.js';
+import { agentsOf } from './core/work-file.js';
 import { checkEnv, isTasksFile, tasksChanges } from './core/attempts.js';
 import { suiteEnvId } from './attempt.js';
 
@@ -230,11 +231,16 @@ export function createMerger(deps) {
     return out;
   }
 
-  function fail(attempt, row, at, output) {
+  /**
+   * A red merge, or one stopped on a conflict: undone, and its attempt failed keeping the head the
+   * merge took, so the fix loop can start a fix there (runline-runners 3.1, 3.4).
+   */
+  function fail(attempt, row, at, output, conflict = null) {
     const text = shortOutput(output);
+    const reason = conflict ? { kind: 'conflict', onto: conflict.onto, files: conflict.files } : { kind: 'red-merge', output: text };
     state.transaction(() => {
       state.put('merges', { ...row, life: { state: 'red', startedAt: row.life.startedAt, at, output: text } });
-      state.put('attempts', { ...attempt, life: { state: 'failed', endedAt: at, reason: { kind: 'red-merge', output: text } } });
+      state.put('attempts', { ...attempt, life: { state: 'failed', endedAt: at, reason, head: attempt.life.head } });
     });
   }
 
@@ -336,10 +342,13 @@ export function createMerger(deps) {
     const { work, integration } = context;
     await clean(integration);
     const subject = mergeSubject(item.id, attempt.id);
+    const onto = await must('rev-parse', 'HEAD');
     const merged = await g('-c', 'merge.conflictStyle=diff3', 'merge', '--no-ff', '--no-edit', '-m', subject, head);
     if (merged.code !== 0 && !(await ticksOnly(subject))) {
+      const files = lines((await g('-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U')).out);
       await clean(integration);
-      return { kind: 'red', output: `the branch does not merge into ${integration}:\n${merged.out}${merged.err}` };
+      const output = `the branch does not merge into ${integration}:\n${merged.out}${merged.err}`;
+      return files.length ? { kind: 'red', output, conflict: { onto, files } } : { kind: 'red', output };
     }
     const commit = await must('rev-parse', 'HEAD');
     const before = await guardedHeads(integration);
@@ -434,7 +443,7 @@ export function createMerger(deps) {
     const attempt = state.get('attempts', done.attempt);
     if (result.kind === 'moved' && attempt) alarm(attempt, row, result.endedAt, result.heads);
     else if (result.kind === 'merged') state.put('merges', { ...row, life: { state: 'merged', startedAt: row.life.startedAt, at: result.endedAt, commit: result.commit, ...(result.suite && { suite: result.suite }) } });
-    else if (result.kind === 'red' && attempt) fail(attempt, row, result.endedAt, result.output);
+    else if (result.kind === 'red' && attempt) fail(attempt, row, result.endedAt, result.output, result.conflict);
     else if (result.kind === 'raced' || result.kind === 'red') state.remove('merges', done.attempt);
     // halted or lost: the row stays merging, and the next step finds it as after a crash
   }
@@ -466,7 +475,7 @@ export function createMerger(deps) {
     const ready = [];
     for (const item of context.items) {
       const mine = attempts.filter((a) => a.item === item.id);
-      const verdict = nextRun({ attempts: mine, control: state.get('controls', item.id), allowed: context.work.agents.attempts });
+      const verdict = nextRun({ attempts: mine, control: state.get('controls', item.id), allowed: context.work.agents.attempts, fixes: agentsOf(context.work).fixes });
       const attempt = verdict.kind === 'merge' ? mine.find((a) => a.id === verdict.attempt) : null;
       if (!attempt || had.has(attempt.id) || attempt.life.state !== 'done') continue;
       const head = attempt.life.head;
