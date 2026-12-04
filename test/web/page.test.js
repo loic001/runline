@@ -220,6 +220,22 @@ test('the page', { skip: !chromePath && 'no Chrome here' }, async (t) => {
     assert.deepEqual(page.problems, []);
   });
 
+  await step('after a reload, a bar is first drawn where it stays: nothing is placed before the timeline knows its width', async () => {
+    // Where each bar was when it first appeared, and on every later draw.
+    const before = `window.places = new Map(); new MutationObserver(() => { for (const b of document.querySelectorAll('.bar')) {
+      const at = [parseFloat(b.style.left), parseFloat(b.style.width)];
+      if (!places.has(b.dataset.bar)) places.set(b.dataset.bar, { first: at, last: at }); else places.get(b.dataset.bar).last = at;
+    } }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });`;
+    const { page } = await open({}, { before });
+    // Read already, the server gives every bar in its first message.
+    await page.run('window.old = true; location.reload()');
+    await page.until('!window.old && places.size > 10');
+    await page.run('new Promise((r) => setTimeout(r, 400))');
+    const moved = await page.run("[...places].filter(([, p]) => Math.abs(p.first[0] - p.last[0]) > 2 || Math.abs(p.first[1] - p.last[1]) > 2).map(([id, p]) => `${id} ${p.first} then ${p.last}`)");
+    assert.ok(await page.run('places.size') > 10);
+    assert.deepEqual(moved, []);
+  });
+
   await step('the work of a fleet: slots, items, leases and pace of each machine, the stage of each merge, limited by usage; a silent coordinator says so; nothing to start, stop or move', async () => {
     const at = now();
     const ready = "document.querySelectorAll('.mrow').length === 3 && !document.querySelector('.mrow.reading') && document.querySelectorAll('.live .row').length === 7 && document.querySelectorAll('.work-item').length === 5";

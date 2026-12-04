@@ -56,7 +56,8 @@ function modelOf(s) {
   const view = s.view ?? defaultView({ ...clock, last: lastEnd(board.bars) });
   const win = windowOf(view, clock);
   const width = Math.max(120, s.width);
-  const all = board.lanes.map((lane) => ({ ...lane, ...place(lane.bars, win, width, dom.measure) }));
+  // No bar is placed before the chart has told its width: it would be drawn where it does not stay.
+  const all = s.width ? board.lanes.map((lane) => ({ ...lane, ...place(lane.bars, win, width, dom.measure) })) : [];
   const lanes = all.filter((l) => l.placed.length);
   const work = workOf(state);
   const machines = machinesOf(state, board.bars, work);
