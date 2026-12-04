@@ -58,7 +58,7 @@ One more the faults showed: docs/work.md said an alarm shows as `paused` in `run
 
 Run 3's two failures are one: the page test's step "machines: a row each, chips on agents, a row opens its machine, m filters, the address keeps both" (and its parent "the page"). It waits 8 s for the drawer of a bar clicked after a reload to say "Its log stays on beta". Alone it failed 4 runs in a row, then passed 3 in a row with only a log line added around the wait, and passed in runs 1 and 2. The test at its version before this integration's clock change failed it once in three runs alone. It is a race in that step, between the click after `location.reload()` and the page's re-render; not traced to its cause here. Every other test passed in all three runs.
 
-A fourth run at the final head is under "Results" below.
+A fourth run at the final head is under "Results" below, in the same columns.
 
 ## The measurement and the faults
 
@@ -87,3 +87,6 @@ Interleaved A1 B1 A2 B2, at runline c87857e, harbour 981df3e. A first A1 was sto
 
 ## Results
 
+| 4 | a0c232d | alone | 1578 | 1578 | 0 |
+
+The page step passed in this run.
