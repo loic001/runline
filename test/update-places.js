@@ -1,4 +1,4 @@
-// A runline repository in a temporary folder, with the tags a test makes: the source of an update.
+// A runline repository in a temporary folder, with the commits on main a test makes: the source of an update.
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from './places.js';
@@ -6,30 +6,35 @@ import { git } from './places.js';
 const ROOT = join(import.meta.dirname, '..');
 
 /**
- * A bare repository `source` (a local path, no network) with one tag vX.Y.Z per version. Each version
- * is a copy of this runline with its own package.json version and a CHANGELOG section.
- * `broken`: versions whose bin/runline.js prints nothing sensible, for the proof to refuse.
+ * A bare repository `source` (a local path, no network) whose main has `count` commits, each a copy of this
+ * runline's bin/, src/ and package.json. `broken`: the indexes of commits whose bin/runline.js prints nonsense,
+ * for the proof to refuse. `commit()` pushes one more. Gives `{ source, commits, commit }`, commits oldest first.
  */
-export function release(top, versions, { broken = [] } = {}) {
-  const work = join(top, 'release-work');
-  const source = join(top, 'release-source.git');
-  rmSync(work, { recursive: true, force: true });
+export function branch(top, count = 1, { broken = [] } = {}) {
+  const work = join(top, `main-work-${Math.random().toString(36).slice(2, 8)}`);
+  const source = `${work}.git`;
   mkdirSync(work, { recursive: true });
   git(work, ['init', '-q', '-b', 'main']);
   git(top, ['init', '-q', '--bare', '-b', 'main', source]);
-  for (const version of versions) {
+  const commits = [];
+  const commit = ({ broken: bad = false } = {}) => {
     for (const part of ['bin', 'src']) {
       rmSync(join(work, part), { recursive: true, force: true });
       cpSync(join(ROOT, part), join(work, part), { recursive: true });
     }
-    writeFileSync(join(work, 'package.json'), JSON.stringify({ name: 'runline', version, type: 'module' }));
-    const before = versions.slice(0, versions.indexOf(version) + 1).reverse().map((v) => `## ${v} (2027-01-0${versions.indexOf(v) + 1})\n\nChanges of ${v}.\n`);
-    writeFileSync(join(work, 'CHANGELOG.md'), `# Changelog\n\n${before.join('\n')}`);
-    if (broken.includes(version)) writeFileSync(join(work, 'bin/runline.js'), '#!/usr/bin/env node\nconsole.log("nonsense");\n');
+    cpSync(join(ROOT, 'package.json'), join(work, 'package.json'));
+    writeFileSync(join(work, 'NOTE'), `commit ${commits.length}\n`);
+    if (bad) writeFileSync(join(work, 'bin/runline.js'), '#!/usr/bin/env node\nconsole.log("nonsense");\n');
     git(work, ['add', '-A']);
-    git(work, ['commit', '-q', '-m', `Release ${version}`]);
-    git(work, ['tag', `v${version}`]);
-  }
-  git(work, ['push', '-q', source, 'main', '--tags']);
-  return { source, work };
+    git(work, ['commit', '-q', '-m', `Commit ${commits.length}`]);
+    git(work, ['push', '-q', source, 'main']);
+    const id = git(work, ['rev-parse', 'HEAD']).trim();
+    commits.push(id);
+    return id;
+  };
+  for (let i = 0; i < count; i += 1) commit({ broken: broken.includes(i) });
+  return { source, commits, commit };
 }
+
+/** 12 hex digits: the folder name of a commit. */
+export const short = (id) => id.slice(0, 12);

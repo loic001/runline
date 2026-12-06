@@ -7,7 +7,7 @@ const MOST = 16;
 const BEHIND = 8 * 1024 * 1024; // a page that does not read is let go; it will ask for the state again
 
 /** `projects`: `{ list: [{ id, label }], people }` when several projects are read, else null. */
-/** `update`: gives `{ current, latest }` when a newer runline is out, else null. */
+/** `update`: gives `{ current, latest }` when main moved past this install, else null. */
 export function createStream(board, { now, title = null, projects = null, update = () => null, beat = 10_000 }) {
   let open = 0;
   return {

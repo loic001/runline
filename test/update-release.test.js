@@ -1,4 +1,4 @@
-// The version of package.json has its section on top of CHANGELOG.md: a release is both, then a tag.
+// The version of package.json has its section on top of CHANGELOG.md: what --version says, with its notes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -26,7 +26,7 @@ test('the source of the check is the repository of package.json', () => {
   assert.deepEqual(PACKAGE.repository, { type: 'git', url: 'https://github.com/loic001/runline.git' });
 });
 
-test('the README says the one exception to "sends nothing": the daily check, and how to turn it off', () => {
+test('the README says the one exception to "sends nothing": the check of main, and how to turn it off', () => {
   const README = readFileSync(join(ROOT, 'README.md'), 'utf8');
   assert.equal(/sends nothing (outside|anywhere)\b[^.]*\./.test(README.replace(/sends nothing about your work/g, '')), false, 'an unqualified claim is left');
   assert.equal(README.split('RUNLINE_UPDATE_CHECK=off').length - 1 >= 3, true);

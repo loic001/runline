@@ -40,3 +40,12 @@ export function between(log, a, b) {
   const [low, high] = compare(a, b) <= 0 ? [a, b] : [b, a];
   return sections(log).filter((s) => compare(s.version, low) > 0 && compare(s.version, high) <= 0).sort((x, y) => compare(y.version, x.version));
 }
+
+// Since 2026-12-06 an installed runline follows the branch main: its version there is a commit.
+const REVISION = /^[0-9a-f]{40}$/;
+
+/** True for a full commit id, 40 lower-case hex digits. */
+export const isRevision = (text) => typeof text === 'string' && REVISION.test(text);
+
+/** The 12 first digits: the name of its folder under ~/.runline/versions and what a person reads. */
+export const short = (revision) => revision.slice(0, 12);

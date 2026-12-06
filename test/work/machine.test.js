@@ -107,3 +107,28 @@ test('the loop syncs at once when its wake rings (an attempt ended), and every f
   controller.abort();
   await running;
 });
+
+test('a machine leaving for a newer runline reports itself away, keeps syncing while an attempt runs, and ends once none does', async () => {
+  const { clock, runner, coordinator, transport } = setup(ordersWith({}));
+  let leaving = false;
+  const agent = createMachine({ clock, machine: 'beta', transport, runner, measure: async () => METRICS, folder: '/unused', away: async () => null, leaving: () => leaving });
+  await agent.step();
+  assert.deepEqual([coordinator.seen[0].report.away, runner.running()], [null, ['atlas/billing/2.2/a1']]);
+  leaving = true;
+  let ended = false;
+  const running = agent.run(new AbortController().signal).then(() => { ended = true; });
+  const settle = async () => {
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  };
+  await settle();
+  await clock.advance(5_000);
+  await settle();
+  assert.equal(ended, false, 'an attempt still runs');
+  assert.deepEqual(coordinator.seen.slice(1).map((s) => s.report.away), ['restarting into a newer runline', 'restarting into a newer runline']);
+  runner.finish('atlas/billing/2.2/a1', { state: 'done', endedAt: clock.now(), head: 'd'.repeat(40) });
+  await clock.advance(5_000);
+  await settle();
+  await running;
+  assert.equal(ended, true);
+  assert.equal(coordinator.seen.at(-1).report.attempts[0].state, 'done', 'the end of the attempt is reported before it leaves');
+});

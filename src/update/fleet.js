@@ -1,16 +1,17 @@
 // Put the copy of this machine on each machine of the fleet: a tar stream into a fixed shell script
 // that proves, renames and switches under that machine's $HOME/.runline, with that machine's node.
-// The version is validated as X.Y.Z; it and the node are the script's arguments, never its text.
+// The version is the name of a commit (12 hex digits); it and the node are the script's arguments, never its text.
 
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { layout } from './install.js';
-import { plain } from './version.js';
 
 const NODE = /^(?:node|\/[A-Za-z0-9._/-]{0,500})$/;
 const TIMEOUT = 5 * 60_000;
 
-/** Fixed text. $1 is the version, $2 the node of the machine. Prints that machine's $HOME last. */
+const NAME = /^[0-9a-f]{12}$/;
+
+/** Fixed text. $1 is the commit's folder name, $2 the node of the machine. Prints that machine's $HOME last. */
 export const SCRIPT = `set -e
 R="$HOME/.runline"
 V="$R/versions"
@@ -20,7 +21,8 @@ rm -rf "$P" "$R/current.part"
 trap 'rm -rf "$P" "$R/current.part"' EXIT
 mkdir "$P"
 tar -xf - -C "$P"
-[ "$(RUNLINE_UPDATE_CHECK=off "$2" "$P/bin/runline.js" --version)" = "$1" ] || { echo "$1 does not run as $1 with $2" >&2; exit 1; }
+case "$(cat "$P/REVISION" 2>/dev/null)" in "$1"*) ;; *) echo "the copy sent is not $1" >&2; exit 1 ;; esac
+RUNLINE_UPDATE_CHECK=off "$2" "$P/bin/runline.js" --version >/dev/null || { echo "$1 does not run with $2" >&2; exit 1; }
 if [ -d "$V/$1" ]; then rm -rf "$P"; else mv "$P" "$V/$1"; fi
 prev=$(readlink "$R/current" 2>/dev/null || true)
 prev=\${prev##*/}
@@ -33,7 +35,7 @@ keep="$1"
 if [ -n "$prev" ] && [ "$prev" != "$1" ]; then keep="$keep $prev"; fi
 case "$keep" in
   *" "*) ;;
-  *) other=$(ls "$V" | grep -E '^[0-9]+\\.[0-9]+\\.[0-9]+$' | grep -vxF "$1" | sort -t. -k1,1nr -k2,2nr -k3,3nr | head -n 1 || true); keep="$keep $other" ;;
+  *) other=$(ls -t "$V" | grep -E '^[0-9a-f]{12}$' | grep -vxF "$1" | head -n 1 || true); keep="$keep $other" ;;
 esac
 for d in "$V"/*; do
   b="\${d##*/}"
@@ -46,8 +48,8 @@ const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /** `[program, args]` for spawn: the remote shell reads `sh -c '<script>' sh X node`. */
 export function sshCommand(host, version) {
-  const X = plain(version);
-  if (!X) throw new Error(`${String(version).slice(0, 40)} is not a version (X.Y.Z)`);
+  const X = String(version);
+  if (!NAME.test(X)) throw new Error(`${X.slice(0, 40)} is not the name of a commit (12 hex digits)`);
   const node = host.node ?? 'node';
   if (!NODE.test(node) || node.split('/').includes('..')) throw new Error(`${host.name}: node is node, or an absolute path to it`);
   return ['ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '--', host.ssh, 'sh', '-c', quoted(SCRIPT), 'sh', quoted(X), quoted(node)]];
@@ -65,7 +67,7 @@ export function updateHost(host, version, { home, start = spawn, env = process.e
     } catch (error) {
       return resolve({ name: host.name, ok: false, error: error.message });
     }
-    const X = plain(version);
+    const X = String(version);
     const spawned = [];
     const out = [];
     let err = '';

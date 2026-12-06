@@ -19,7 +19,7 @@ export function header({ title, status, readAt, now, bad, projects = null, updat
     h('p', { class: fine ? 'clock' : 'clock late', role: fine ? null : 'alert' },
       status === 'live' && readAt === null ? 'Reading' : SAYS[status](readAt === null ? '' : when(readAt, now)),
       bad.length ? h('a', { class: 'bad', href: '#sources', onclick: jump }, `${bad.join(', ')} cannot be read`) : null,
-      update ? h('span', { class: 'news' }, `runline ${update.latest} is out (this is ${update.current}). Run runline update`) : null));
+      update ? h('span', { class: 'news' }, `runline ${update.latest} is on main (this is ${update.current}): restart runline to run it, it is installed`) : null));
 }
 
 /** The address keeps what is chosen: the link must not replace it. */

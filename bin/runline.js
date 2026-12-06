@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { homedir, hostname } from 'node:os';
+import { join } from 'node:path';
 import { main } from '../src/cli/index.js';
 import { noticeLine, watch } from '../src/update/watch.js';
 
@@ -20,7 +21,14 @@ if (args[0] === 'update' || args[0] === 'upgrade') {
   // `runline work` is the half that acts: loaded only when asked, never by the page.
   if (update.notice() && !args.includes('--json')) await io.complain(`${noticeLine(update.notice())}\n`);
   update.begin();
-  code = await (await import('../src/work/cli.js')).workMain(args.slice(1), { ...io, cwd: process.cwd(), hostname: hostname() });
+  code = await (await import('../src/work/cli.js')).workMain(args.slice(1), { ...io, cwd: process.cwd(), hostname: hostname(), update });
+  // the coordinator or the machine ended to run a newer install: the same process becomes it, same pid,
+  // so tmux, a while loop or systemd that watch it see nothing stop
+  const into = update.signal.aborted && update.ready();
+  if (into) {
+    await io.complain(`restarting into runline ${into.name}\n`);
+    process.execve(process.execPath, [process.execPath, join(into.dir, 'bin', 'runline.js'), ...args], process.env);
+  }
 } else {
   code = await main(args, { ...io, onStop, update });
 }

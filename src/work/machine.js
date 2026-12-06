@@ -38,7 +38,7 @@ const LOG_BUDGET = MAX_LINE / 2; // the log text one report carries at most; the
  * @param {MachineDeps} deps
  * @returns {{ step: () => Promise<{ reached: boolean, why?: string }>, run: (signal: AbortSignal) => Promise<void> }}
  */
-export function createMachine({ clock, machine, transport, runner, measure, away = async () => null, say = () => {}, wake = null }) {
+export function createMachine({ clock, machine, transport, runner, measure, away = async () => null, say = () => {}, wake = null, leaving = () => false }) {
   function logsWithin() {
     const out = [];
     let size = 0;
@@ -63,7 +63,8 @@ export function createMachine({ clock, machine, transport, runner, measure, away
     const report = {
       v: PROTOCOL, kind: 'report', machine, sentAt: clock.now(),
       metrics: await measure().catch(() => null),
-      away: await away().catch(() => null),
+      // a machine about to restart into a newer runline takes nothing new, and ends once it runs nothing
+      away: leaving() ? 'restarting into a newer runline' : await away().catch(() => null),
       attempts: runner.report(), usage: runner.usage(), logs: logsWithin(),
     };
     let answer;
@@ -86,6 +87,7 @@ export function createMachine({ clock, machine, transport, runner, measure, away
   async function run(signal) {
     while (!signal.aborted) {
       await step();
+      if (leaving() && !runner.running().length) return;
       // an attempt that ended is reported now, not at the next period: its review or merge waits for it
       await (wake ? wake.wait(SYNC_EVERY_MS, signal) : clock.sleep(SYNC_EVERY_MS, signal));
     }
@@ -197,6 +199,7 @@ export async function runMachine(args, io) {
     runner: createRunner({ clock, folder, env: { ...process.env }, onEnd: wake.ring }), wake,
     away: async () => (me.only.includes('on-power') ? onBattery() : null),
     say: (line) => complain(`${line}\n`),
+    leaving: () => Boolean(io.update?.signal.aborted),
   });
   const controller = new AbortController();
   const stop = () => controller.abort();

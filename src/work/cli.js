@@ -39,7 +39,7 @@ check and init start nothing: they read the two files and say what they found.
 export const WORK_HELP = help();
 
 /** Gives the exit code. `cwd` and `hostname` are given by the caller, so tests choose them. */
-export async function workMain(args, { print, complain, cwd, hostname }) {
+export async function workMain(args, { print, complain, cwd, hostname, update = null }) {
   const [name, ...rest] = args;
   if (name === undefined || name === '--help' || name === '-h') {
     await print(help());
@@ -52,7 +52,7 @@ export async function workMain(args, { print, complain, cwd, hostname }) {
     return 2;
   }
   try {
-    return await command.run(rest, { print, complain, cwd, hostname });
+    return await command.run(rest, { print, complain, cwd, hostname, update });
   } catch (error) {
     if (!/^not built: /.test(error?.message ?? '')) throw error;
     await complain(`runline work ${name} is not built yet: it comes with group ${command.group} of the plan (openspec/changes/${command.plan ?? 'runline-work'}/tasks.md).\nNothing was started.\n`);

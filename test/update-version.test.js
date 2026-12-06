@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compare, newest, parse, between } from '../src/update/version.js';
+import { compare, isRevision, newest, parse, between, short } from '../src/update/version.js';
 
 test('a version reads X.Y.Z or vX.Y.Z, and nothing else', () => {
   assert.deepEqual([parse('0.2.10'), parse('v1.0.0')], [[0, 2, 10], [1, 0, 0]]);
   for (const bad of ['1.0', 'v1.0.0.0', '1.0.0-rc1', 'latest', '', ' 1.0.0', '1.0.0\n', '01.0.0', '1.0.x', 'vv1.0.0', '1.0.0; reboot', null, 3]) assert.equal(parse(bad), null, String(bad));
+});
+
+test('a version of runline is a commit: 40 lower-case hex digits, named by its first 12', () => {
+  const id = '804484b736a8c0ffee0123456789abcdef012345';
+  assert.equal(isRevision(id), true);
+  assert.equal(short(id), '804484b736a8');
+  for (const bad of [id.slice(1), `${id}0`, id.toUpperCase(), ` ${id}`, `${id}\n`, '0.1.0', 'main', '', null, 40]) assert.equal(isRevision(bad), false, String(bad));
 });
 
 test('versions compare as numbers, not as text', () => {

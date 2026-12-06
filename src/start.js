@@ -14,7 +14,7 @@ const here = (folder) => join(import.meta.dirname, folder);
  * `readOnly`: the page cannot answer what waits in runline.needs.md.
  * `fleet`: the machines to show (createFleet of runline/hosts); none by default.
  * `projects`: `{ list: [{ id, label }], people }` when the adapters read several projects.
- * `update`: a function that gives `{ current, latest }` when a newer runline is out, else null; the page says it.
+ * `update`: a function that gives `{ current, latest }` when main moved past this install, else null; the page says it.
  * `timeoutMs`: how long a source may take to answer (readSource); 20 s by default.
  * Gives `{ address, invite, port, close }`.
  */

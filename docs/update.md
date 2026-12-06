@@ -1,70 +1,70 @@
 # Updating runline
 
-A version is a tag `vX.Y.Z` of the runline repository, with its section in `CHANGELOG.md`. Nothing else is a version: a commit on `main` is not offered to anyone.
+Runline follows the branch `main` of its repository. A version is a commit of `main`, named by its first 12 hex digits (`804484b736a8`). Whatever is pushed to `main` reaches every runline installed under `~/.runline` within about 5 minutes, without anyone running a command. Tags and `CHANGELOG.md` no longer decide what is installed.
+
+This was chosen on 2026-12-06 (Loïc): projects that use runline kept running an old copy, and every fix needed a hand on every machine. The price is that `main` must stay green: a commit pushed there runs on the fleet minutes later. Two things hold that: an install proves itself before it switches, and the way back is one command.
 
 ## What a person sees
 
-- **A notice, at most once a day.** `runline`, `runline work …` and the page say, when a newer version is out: `runline 0.2.0 is out (this is 0.1.0). runline update`. `--json` carries it as `update: { current, latest }`. `--json --metrics` never checks: a hub asks machines every 15 seconds.
-- **`runline update`** (or `runline upgrade`): installs the latest version on this machine, then on every machine of `.runline/fleet.yaml`, one at a time, and stops at the first that fails. It prints what changed (the sections of `CHANGELOG.md` between the two versions), what it did on each machine, and which running processes must be restarted to run the new version.
-- `runline update --check`: checks now, prints the notice or `up to date`, installs nothing.
-- `runline update --to 0.1.0`: installs that version instead, older or newer. This is the way back.
+- **Nothing to do.** A coordinator or a machine started from `~/.runline` installs a new head of `main` and restarts into it by itself (below). The page and `runline work local` install it and say `runline 0a5db4a1b2c3 is on main and installed: restart to run it`.
+- **A notice.** One-shot commands read the last known head and say `runline 0a5db4a1b2c3 is on main (this is 804484b736a8). runline update`. `--json` carries it as `update: { current, latest }`. `--json --metrics` never checks: a hub asks machines every 15 seconds.
+- **`runline update`** (or `runline upgrade`): installs the head of `main` here now, then on every machine of `.runline/fleet.yaml`, one at a time, stopping at the first that fails.
+- `runline update --check`: asks now, prints the notice or `up to date`, installs nothing.
+- `runline update --to <commit>`: installs that commit (40 hex digits) here and on the fleet: the way back. A process that follows main moves on at the next push; set `RUNLINE_UPDATE_CHECK=off` where it runs to hold it.
 - `runline update --here`: this machine only.
+
+A clone of runline someone works in (no `REVISION` file) never updates itself, never restarts and shows no notice: `git pull` is theirs. `runline update --check` there says where main is.
 
 ## What the check costs
 
-One `git ls-remote --tags --refs <source>` at most once a day, with the git credentials of this machine. It sends the name of the repository and nothing of your projects. The answer is kept in `~/.runline/update.json` with its time. A check that fails is said once in the terminal and tried again the next day; it never stops runline. `RUNLINE_UPDATE_CHECK=off` turns it off, on every command. `<source>` is the `repository` of `package.json`, or `RUNLINE_SOURCE`.
-
-Which commands ask:
+One `git ls-remote <source> refs/heads/main`, at most every 5 minutes, by the commands that run long. The repository is public, so no credentials are needed; it sends the name of the repository and nothing of your projects. The answer is kept in `~/.runline/update.json` with its time, shared by every runline of that user. A check that fails is said once and tried again 5 minutes later; it never stops runline. `RUNLINE_UPDATE_CHECK=off` turns off the check, the install and the restart, on every command. `<source>` is the `repository` of `package.json`, or `RUNLINE_SOURCE`.
 
 | Command | What it does about versions |
 | --- | --- |
-| `runline` (the page), `runline work coordinator`, `runline work local` | read the kept answer at once, then ask in the background when it is older than a day |
+| `runline work coordinator`, `runline work machine` | ask every 5 minutes; from an install under `~/.runline`, install a new head and restart into it |
+| `runline` (the page), `runline work local` | ask every 5 minutes; from an install, install a new head and say to restart (a restart would change the page's address) |
 | `runline --json`, `runline work check` and the other short commands | read the kept answer only, never wait for the network |
-| `runline work machine` | read the kept answer only: a machine of the fleet gets its version from the coordinator, and often has no access to the repository |
 | `--json --metrics`, `work sync`, `--help`, `--version`, `--demo` | nothing: their output is read by another program, or must stay clean |
-| `runline update` | always asks, whatever the day and `RUNLINE_UPDATE_CHECK`: you asked |
+| `runline update` | always asks, whatever the time and `RUNLINE_UPDATE_CHECK`: you asked |
 
-`--json` carries `update` only when a newer version is out. A page already open shows a notice found later after it reconnects.
+## The restart
+
+The coordinator ends its loop as Ctrl-C ends it (the merge under way is given up and run again at the next start, the state is closed, the lock released), then the same process becomes the new runline with `process.execve`: the same pid, the same arguments, the same environment. tmux, a `while` loop or systemd that watch it see nothing stop.
+
+A machine first reports itself away (`restarting into a newer runline`), so the coordinator gives it nothing new, and keeps syncing until it runs no attempt; then it restarts the same way. No attempt is lost to an update.
+
+This needs Node 22.15 or later (`process.execve`), on Linux or macOS.
 
 ## The layout, on each machine
 
 ```
 ~/.runline/
-  versions/0.1.0/        one full copy per version, never changed once in place
-  versions/0.2.0/
-  current -> versions/0.2.0
-  bin/runline            #!/bin/sh: exec node "$HOME/.runline/current/bin/runline.js" "$@"
-  update.json            the last check
+  versions/804484b736a8/   one full copy per commit, with REVISION (the full commit), never changed once in place
+  versions/0a5db4a1b2c3/
+  current -> versions/0a5db4a1b2c3
+  bin/runline              #!/bin/sh: exec node "$HOME/.runline/current/bin/runline.js" "$@"
+  update.json              the last check
 ```
 
-Installing a version:
+Start what runs long from there, so it follows main: `node ~/.runline/current/bin/runline.js work machine`, and in `.runline/fleet.yaml`, `runline: /home/<user>/.runline/current/bin/runline.js`.
 
-1. Get it: `git clone --depth 1 --branch v0.2.0 <source>` into `versions/0.2.0.part`, then drop its `.git`. On another machine of the fleet, the copy of this machine is sent through ssh as a tar stream: that machine needs neither git credentials nor runline.
-2. Prove it: `node versions/0.2.0.part/bin/runline.js --version` must print `0.2.0`.
-3. Rename `versions/0.2.0.part` to `versions/0.2.0`. A version already in place is kept, not fetched again.
-4. Switch: a new link `current.part` to `versions/0.2.0`, renamed over `current`. The rename is atomic: a process that starts reads the old version or the new, never half.
+Installing a commit:
 
-A failure before step 4 leaves `current` as it was, and `.part` is removed. Running twice ends in the same place. The two last versions are kept; older ones are removed after a switch.
+1. Get it: `git init`, `git fetch --depth 1 <source> main` (or the commit asked), `git checkout FETCH_HEAD` in `versions/<pid>.part`, then drop its `.git` and write `REVISION`. On another machine of the fleet, `runline update` sends the copy of this machine through ssh as a tar stream.
+2. Prove it: `node <part>/bin/runline.js --version` must end well and print a version.
+3. Rename the part to `versions/<12 digits>`. A commit already in place is not fetched again.
+4. Switch: a new link `current.part` to it, renamed over `current`. The rename is atomic: a process that starts reads the old version or the new, never half.
+
+A failure before step 4 leaves `current` as it was, and the part is removed. Running twice ends in the same place. The two last installs are kept (the way back); older ones, and folders named by an older runline by version number (`0.1.0`), are removed after a switch.
 
 ## The fleet
 
-For each machine of `fleet.yaml` with `ssh`, in order: send the tar stream to a fixed shell script that does steps 2 to 4 under that machine's `$HOME/.runline`, with the node of the machine (`node` in `fleet.yaml`). The script's text never changes: the version (it must read `X.Y.Z`) and the node (`node` or an absolute path) are its two arguments, quoted. A `fleet.yaml` that is refused installs here only, says why, and ends with 1. The script prints that machine's `$HOME`; when `runline` in `fleet.yaml` is not `<HOME>/.runline/current/bin/runline.js`, update prints the line to write there. It never writes `fleet.yaml`.
+For each machine of `fleet.yaml` with `ssh`, in order: send the tar stream to a fixed shell script that checks `REVISION`, proves it, renames and switches under that machine's `$HOME/.runline`, with the node of the machine (`node` in `fleet.yaml`). The script's text never changes: the commit's name (12 hex digits) and the node (`node` or an absolute path) are its two arguments, quoted. The script prints that machine's `$HOME`; when `runline` in `fleet.yaml` is not `<HOME>/.runline/current/bin/runline.js`, update prints the line to write there. It never writes `fleet.yaml`.
+
+Each machine also follows main by itself, so `runline update` is only needed to go faster, or to go back.
 
 ## Limits
 
+- `main` is what runs. A commit that breaks runline in a way `--version` does not show reaches the fleet; `runline update --to <commit>` and `RUNLINE_UPDATE_CHECK=off` are the way back.
 - The launcher `~/.runline/bin/runline` runs the `node` of the `PATH`. Over a non-interactive ssh with nvm, there is none: call `<node> ~/.runline/current/bin/runline.js` instead. The fleet does, through `node` and `runline` in `fleet.yaml`.
-- Nothing finds which processes run: the list to restart comes from the roles of `fleet.yaml`.
-- Not on Windows: it needs `tar` and `sh`.
-
-## Running processes
-
-A switch changes the files, not a process that runs. A coordinator or a machine that runs keeps its version until it is restarted. `runline update` lists them (`runline work coordinator` on alpha, `runline work machine` on beta) and says to restart the coordinator last: machines of a newer protocol are refused by an older coordinator until it restarts, and that refusal is a wait, not a loss.
-
-## Releasing
-
-1. `CHANGELOG.md`: a section `## 0.2.0 (date)` on top, in plain words: what changes for a person.
-2. `package.json`: `"version": "0.2.0"`. A test checks that the two agree.
-3. `npm test` green.
-4. Tag `v0.2.0` on that commit and push the tag. From then on, every runline that checks sees it within a day.
-
-Step 4 is a release to everyone who runs runline: it waits for Loïc's go.
+- Not on Windows: it needs `tar`, `sh` and `execve`.

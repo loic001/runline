@@ -254,3 +254,12 @@ Seen on a real fleet (atlas: 2,400 commits, 118 branches, 115 worktrees; 9.4 GB 
 | Every agent of `runline work` is told to start no process of its own | A paragraph in every instructions file (work, fix, review, plan), before the rules of the project: work directly, no workflow or planning skill (pstack, Superpowers) unless the rules ask, no todo or plan file, no subagent, no worktree. | Loïc found work through OpenSpec and pstack far slower than a direct prompt. Runline already plans, splits, reviews, fixes, tests and merges; pstack's feature playbook adds a design sketch, a checklist, a mandatory subagent in its own worktree and a review to every task. Said by runline, it holds on every machine and for everyone who runs runline, whatever plugins a machine has. |
 | `--plans` keeps pstack as the default | Unchanged. | It chooses which plan files the page reads, for the sessions a person runs by hand. |
 
+
+## 2026-12-06, runline follows main
+
+| Choice | Done | Why |
+| --- | --- | --- |
+| A version is a commit of `main`, not a tag | The check is `git ls-remote <source> refs/heads/main`, every 5 minutes for what runs long; an install is named by the commit's first 12 digits and holds `REVISION`. | Loïc: the projects that use runline kept an old copy, and every fix needed a hand on every machine. |
+| What runs long follows by itself | From an install under `~/.runline`, the coordinator installs a new head and becomes it with `process.execve` (same pid, so tmux, a loop or systemd see nothing stop); a machine first reports itself away and waits until it runs no attempt. The page and `work local` install and say to restart. | A restart that loses an attempt, or a page whose address changes under the person, is worse than waiting. A clone someone works in never updates itself. |
+| The repository is public | Its history was rewritten first: a machine's address, project and machine names became examples, the author address a GitHub noreply one; the git-ai notes were removed from it and git-ai excludes it. No secret was ever in it. | Machines read `main` without credentials, and others can install runline. |
+| `main` must stay green | `--version` proves an install before it switches; `runline update --to <commit>` and `RUNLINE_UPDATE_CHECK=off` are the way back. | A push to `main` reaches the fleet within minutes. |

@@ -698,7 +698,8 @@ export async function runCoordinator(args, io) {
     await complain(`${join(root, FLEET_FILE)}: release: ${elsewhere}. Nothing was started.\n`);
     return 1;
   }
-  return hostCoordinator({ root, projects, machine: me, env: { ...process.env }, complain }, async ({ coordinator, signal }) => {
+  // a newer runline installed (src/update/watch.js) ends the loop as Ctrl-C does; bin/runline.js then restarts into it
+  return hostCoordinator({ root, projects, machine: me, env: { ...process.env }, complain, signal: io.update?.signal }, async ({ coordinator, signal }) => {
     await print(`coordinator of ${projects.length} project(s) on ${me}, pid ${process.pid}\n`);
     await coordinator.run(signal);
     return 0;

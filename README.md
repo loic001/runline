@@ -10,7 +10,7 @@ See in five seconds where your coding agents are, what stopped, and what waits f
 
 Ten coding agents on three machines make a new job: knowing which one stopped, which one waits for you, and how far each plan is. Today that means a terminal per agent, a pile of logs, and decisions that sit unseen while an agent idles.
 
-Runline answers three questions in five seconds and nothing else: how far is each project, what is stuck, what waits for me. It reads what your tools already write (Claude Code logs, git, your plans), so it needs no change to the way you work, and it sends nothing about your work anywhere. Its one contact with the outside is a daily check for a new version of runline, which you can [turn off](#update). When you answer a question it writes one line to one file. The agent that asked reads it.
+Runline answers three questions in five seconds and nothing else: how far is each project, what is stuck, what waits for me. It reads what your tools already write (Claude Code logs, git, your plans), so it needs no change to the way you work, and it sends nothing about your work anywhere. Its one contact with the outside is a check for a new commit on runline's `main`, which you can [turn off](#update). When you answer a question it writes one line to one file. The agent that asked reads it.
 
 The time a plan loses is rarely in the agents. It is in the gaps: a question nobody saw, a loop that polls every few minutes, a merge that waits for the previous one. Runline shows the first and, with `runline work`, removes the other two.
 
@@ -184,28 +184,29 @@ Facts from each project's own pages, read on 2026-12-04. "Not stated" means the 
 What sets runline apart, as far as these pages say:
 
 - **It shows the agents you already run**, wherever you started them, without launching them through it. Of the tools above, only a read-only dashboard says the same.
-- **Runline sends nothing about your work outside.** Your agents still talk to their own provider, as they do without it. The one exception is a daily check for a new version of runline, which names the runline repository and nothing of your projects; `RUNLINE_UPDATE_CHECK=off` turns it off. Runline listens on 127.0.0.1 only, and its one write is a file you can read.
+- **Runline sends nothing about your work outside.** Your agents still talk to their own provider, as they do without it. The one exception is the check for a new commit on runline's `main`, which names the runline repository and nothing of your projects; `RUNLINE_UPDATE_CHECK=off` turns it off. Runline listens on 127.0.0.1 only, and its one write is a file you can read.
 - **It puts your waiting questions first**, ahead of machines and logs.
 - **Its limit is on purpose.** The page does not start, stop or steer an agent. If you want a tool that launches and steers sessions, several above do, and runline does not try to replace them. Use both.
 
 ## Ready for production
 
 - **Tests.** About 1,700 tests with `node --test`, no dependency. The real page is driven in Chrome when there is one. Coverage measured 2026-12-04 with `node --test --experimental-test-coverage`: 98 % of lines, 93 % of branches, 95 % of functions. Two tests of `runline work` fail only under that coverage flag and pass in a normal `npm test`; the cause is not found yet (`test/work/attempt.test.js`).
-- **Security.** Answers on 127.0.0.1 only. The only call out is the daily version check, which sends no data of yours and can be turned off ([Update](#update)). A token, then a cookie, with Host and Origin checks and a strict CSP. One write, to one file, readable by you only. Secrets are redacted by shape: best effort, see [Logs and secrets](#logs-and-secrets).
+- **Security.** Answers on 127.0.0.1 only. The only call out is the check of runline's `main`, which sends no data of yours and can be turned off ([Update](#update)). A token, then a cookie, with Host and Origin checks and a strict CSP. One write, to one file, readable by you only. Secrets are redacted by shape: best effort, see [Logs and secrets](#logs-and-secrets).
 - **Failure.** One source down changes no other. What cannot be understood is counted under Sources, never believed.
 - **Zero dependencies.** Node 22 or later and nothing to install.
-- **Versions.** Each version is a tag with its notes in `CHANGELOG.md`. `runline update` installs one beside the others and switches in one step, here and on the fleet; `--to` goes back ([Update](#update)). The repository is private: not on npm.
+- **Versions.** Runline follows `main`: every install under `~/.runline` takes a new commit within 5 minutes, beside the previous one, switched in one step; the coordinator and the machines restart into it by themselves, a machine once its attempts end. `--to` goes back ([Update](#update)). Not on npm: the repository is the source.
 
 ## Start
 
-Node 22 or later, git, and access to the repository. Nothing else to install, nothing to configure. The first time, from a clone of this repository:
+Node 22.15 or later and git. Nothing else to install, nothing to configure. The first time:
 
 ```sh
-node bin/runline.js update --here      # installs the latest version in ~/.runline
-export PATH="$HOME/.runline/bin:$PATH" # in your shell profile, once
+git clone --depth 1 https://github.com/loic001/runline.git /tmp/runline
+node /tmp/runline/bin/runline.js update --here   # installs the head of main in ~/.runline
+export PATH="$HOME/.runline/bin:$PATH"           # in your shell profile, once
 ```
 
-From then on `runline` is that version, and `runline update` brings the next. To work on runline itself, `npm link` in your clone gives the command from the clone instead.
+From then on `runline` is the head of `main`, and it stays so by itself. To work on runline itself, `npm link` in your clone gives the command from the clone instead; a clone never updates itself.
 
 ```
 runline                                    in the folder you work in
@@ -223,16 +224,16 @@ The terminal prints an address with a token. Keep it to yourself: it opens the p
 
 ## Update
 
-A version is a tag `vX.Y.Z` with its section in `CHANGELOG.md`. Once a day, runline asks the repository which tag is the latest and says so in one line, in the terminal and on the page. That check is the one thing runline sends out: the name of the repository, nothing of your projects. `RUNLINE_UPDATE_CHECK=off` turns it off.
+Runline follows the branch `main`: a version is a commit. Every 5 minutes, what runs long (the page, the coordinator, the machines) asks the repository for the head of `main`. Installed under `~/.runline`, it installs a new one beside the current one and switches in one step; the coordinator and the machines then restart into it by themselves, the same process, a machine once its attempts end. The page says to restart it. That check is the one thing runline sends out: the name of the repository, nothing of your projects. `RUNLINE_UPDATE_CHECK=off` turns the check, the install and the restart off.
 
 ```
-runline update              install the latest here and on every machine of the fleet
-runline update --check      only look
-runline update --to 0.1.0   install that version: the way back
-runline update --here       this machine only
+runline update                 install the head of main here and on every machine of the fleet, now
+runline update --check         only look
+runline update --to <commit>   install that commit: the way back
+runline update --here          this machine only
 ```
 
-`runline upgrade` is the same command. It tells you what changed and which processes to restart. How it installs, and how a release is made, is in [docs/update.md](docs/update.md).
+`runline upgrade` is the same command. What it costs, how it installs and restarts, and its limits: [docs/update.md](docs/update.md). Because `main` runs everywhere minutes after a push, `main` must stay green: run `npm test` before you push.
 
 ## What it reads
 
@@ -252,7 +253,7 @@ A task is ticked by any worktree where it has the same number and the same title
 
 Any of them can be missing. One that cannot be read is said so, and changes no other.
 
-It never starts, stops or writes anything in what it reads, never opens an env file, answers on 127.0.0.1 only, and sends nothing about your work outside. The one exception is the daily check for a new version (see [Update](#update)): `RUNLINE_UPDATE_CHECK=off` turns it off. It asks other machines, over ssh, only when `.runline/fleet.yaml`, or the older `runline.hosts.json`, lists them. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
+It never starts, stops or writes anything in what it reads, never opens an env file, answers on 127.0.0.1 only, and sends nothing about your work outside. The one exception is the check for a new commit on runline's `main` (see [Update](#update)): `RUNLINE_UPDATE_CHECK=off` turns it off. It asks other machines, over ssh, only when `.runline/fleet.yaml`, or the older `runline.hosts.json`, lists them. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
 
 ## Machines
 
