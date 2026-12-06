@@ -147,7 +147,8 @@ export const stageBranch = (stage) => `env/${stage}`;
  * @property {number} batch  how many finished items one merge, one suite and one review round may hold, 1 to 5; 1 is one merge per item
  */
 
-/** @typedef {{ project: string, items: Item[], persons: PersonWait[], refused: RefusedChange[] }} Queue */
+/** A listed change that runs, but not as its work file says. @typedef {{ change: string, reason: string }} WarnedChange */
+/** @typedef {{ project: string, items: Item[], persons: PersonWait[], refused: RefusedChange[], warned: WarnedChange[] }} Queue */
 
 /**
  * A number of a numbered resource held for an item. `released` numbers are never given again

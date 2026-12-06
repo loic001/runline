@@ -62,7 +62,7 @@ An item is never stored. At each tick the coordinator derives the state of every
 | `stopped` with a reason | `attempts` failures since the last retry, or a merge refusal that needs a person: the refused attempt is failed, so after `ctl retry` a new work attempt follows | C, `nextRun`, and D |
 | gone | its task is ticked on the integration branch | A |
 
-Tasks that wait for a person never become items. They are listed apart as `PersonWait`. A refused change gives a `RefusedChange` and no item.
+Tasks that wait for a person never become items. They are listed apart as `PersonWait`. A refused change gives a `RefusedChange` and no item. A change with an open group that `owners` does not name is not refused: it runs as one line and gives a `WarnedChange`. A task for a person is out of its line: the tasks after it do not wait for it.
 
 ### What follows an attempt
 

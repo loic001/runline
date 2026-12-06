@@ -158,6 +158,12 @@ What `runline work coordinator` writes for the page, schema 1, at `.runline/stat
 | `refused[].project` | a listed change none of whose items is placed |
 | `refused[].change` | |
 | `refused[].reason` | |
+| `warned[].project` | a listed change that runs, but not as its work file says: an open group `owners` does not name makes it one line |
+| `warned[].change` | |
+| `warned[].reason` | |
+| `stalled[].project` | a project where nothing runs or merges while open tasks remain |
+| `stalled[].since` | since when, ms |
+| `stalled[].why[]` | in words, one line for each kind of wait |
 | `merged[].item` | the newest 100 merged items, newest first |
 | `merged[].project` | |
 | `merged[].commit` | its merge commit on the integration branch |

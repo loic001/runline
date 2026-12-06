@@ -35,8 +35,10 @@ export const rowsAt = (T) => ({
       items: [item('1.1'), item('1.2', { kind: 'order', after: 'atlas/billing/1.1' })],
       persons: [{ change: 'billing', task: '3.1', title: 'Choose the bank', reason: 'heading says (a person)' }],
       refused: [{ change: 'search', reason: 'group 2 has no owner' }],
+      warned: [{ change: 'docs', reason: 'group 4 has no owner in owners.docs: the change runs as one line' }],
     },
   }],
+  stalled: [{ project: 'atlas', since: T - 3_600_000, why: ['1 waiting: order', '1 for a person'] }],
   items: {
     'atlas/billing/1.1': { state: 'running', cause: 'work', machine: 'alpha', attempt: 'atlas/billing/1.1/a2' },
     'atlas/billing/1.2': { state: 'waiting', cause: 'order', machine: null, attempt: null },
