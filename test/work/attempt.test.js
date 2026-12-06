@@ -208,7 +208,7 @@ test('the agent of the default command is found on the path, and goes through th
 
 test('the runner runs the tests of the owned folders itself: red tests fail the attempt with their output', async () => {
   const { runner } = runnerFor({ commit: true, tick: true });
-  const spec = specOn(fakeRepo(), { tests: { full: 'true', folders: { 'packages/db': 'node -e process.stdout.write("db-suite-red");process.exit(1)' } } });
+  const spec = specOn(fakeRepo(), { tests: { full: 'true', folders: { 'packages/db': `node -e 'process.stdout.write("db-suite-red");process.exit(1)'` } } });
   runner.start(spec);
   const got = await ended(runner, spec.id);
   assert.deepEqual([got.state, got.reason?.kind], ['failed', 'tests-red']);

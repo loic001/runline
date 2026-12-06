@@ -578,13 +578,16 @@ machines:
 function pathWithoutSsh(t, top) {
   const bin = join(top, 'bin-no-ssh');
   mkdirSync(bin, { recursive: true });
+  // by name, not existsSync: a link to a program that is not there (a dangling one of /bin) would be made twice
+  const made = new Set();
   for (const dir of process.env.PATH.split(':')) {
     let names = [];
     try {
       names = readdirSync(dir);
     } catch {}
     for (const name of names) {
-      if (/^(?:ssh|scp|sftp|slogin)/.test(name) || existsSync(join(bin, name))) continue;
+      if (/^(?:ssh|scp|sftp|slogin)/.test(name) || made.has(name)) continue;
+      made.add(name);
       symlinkSync(join(dir, name), join(bin, name));
     }
   }
