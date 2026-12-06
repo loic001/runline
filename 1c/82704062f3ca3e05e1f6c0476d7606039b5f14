@@ -1,0 +1,21 @@
+test/work/attempt.test.js
+  s_6e180185e352b4::t_d8563c58002f29 211
+test/work/e2e.test.js
+  s_6e180185e352b4::t_59d23a188d6a29 581-582,589-590
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1c82704062f3ca3e05e1f6c0476d7606039b5f14",
+  "prompts": {},
+  "sessions": {
+    "s_6e180185e352b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a100047d-18a2-43cf-9c60-ddf8143a8c37",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Loïc DELOBEL <9749879+loic001@users.noreply.github.com>"
+    }
+  }
+}
