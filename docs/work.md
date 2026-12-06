@@ -652,6 +652,17 @@ The machine's key on the coordinator forces the command and names the machine, s
 command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... beta
 ```
 
+Run them as services, so they start at boot, come back after any end, and keep a log:
+
+```text
+runline work service install coordinator -- --project /srv/atlas
+runline work service install machine --env-file machine.env -- --coordinator runline-coordinator
+runline work service status machine
+runline work service remove machine
+```
+
+On Linux it is a systemd unit of this user (`~/.config/systemd/user/runline-<role>.service`, logs in `journalctl --user -u runline-<role>`); `sudo loginctl enable-linger <user>` once, so it starts at boot without a login. On macOS it is a launch agent (`~/Library/LaunchAgents/io.runline.<role>.plist`, logs in `~/.runline/logs/<role>.log`). Either runs `~/.runline/current/bin/runline.js` with the absolute path of the Node that installed it, in the folder it was installed from, with the `PATH` of that moment (the agents need `claude`, `git`, `ssh` and the project's tools). An env file holds `KEY=value` lines, such as a token for the agents; it is read at install into a copy only this user reads (`~/.runline/service/<role>.env`, or the launch agent itself, both mode 600), never printed: install again after a change. A line that is not `KEY=value` is refused by its number, never its text. A service follows `stable` like any process under `~/.runline` (docs/update.md): it restarts into a new install by itself, and its manager starts it again 5 seconds after any end.
+
 A machine whose runline is older than the coordinator's speaks protocol v1, and its line is refused with `this coordinator speaks v2: update runline on beta`.
 
 The coordinator merges one finished item at a time per project into the integration branch, runs the full suite and a review agent on the merge, and pushes only when both pass. With `merge.batch` above 1 a merge takes up to that many finished items at once: each keeps its own merge commit, one full suite runs on the top one, every item's review reads that same tree, and one push lands them. Only items that change no file in common go together, apart from `tasks.md`. When a batch is red nobody fails: the merger takes one item at a time until one is green, so the item at fault gets its own red with its own output. An item that does not merge beside the others waits for its own turn. By default `merge.batch` is 1: one item, one suite, one review. A merge runs beside the coordinator's loop: while a long suite runs, machines are still synced and given work. Two items of one change often tick adjacent lines of the same `tasks.md`, which git calls a conflict; a conflict that is only ticks in `tasks.md` files is merged as the union of the ticks. Any other conflict fails the attempt and keeps its head: a `fix` attempt starts from that head, told the integration head to merge in and the files in conflict, and counts as done only once that head is in its history. A red suite or merge review after the merge gets a fix the same way.

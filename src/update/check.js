@@ -9,7 +9,8 @@ import { isRevision, short } from './version.js';
 
 /** How often a command that runs long asks again: a push to main reaches the fleet within this. */
 export const EVERY = 5 * 60 * 1000;
-export const BRANCH = 'main';
+/** The branch the CI moves to a commit of main once its tests pass (.github/workflows/test.yml): what installs follow. */
+export const BRANCH = 'stable';
 const ROOT = join(import.meta.dirname, '../..');
 const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 
@@ -34,7 +35,7 @@ export const sourceOf = (env = process.env) => env.RUNLINE_SOURCE || PACKAGE.rep
 /** RUNLINE_UPDATE_CHECK=off: no check, no install, no restart, on every command. */
 export const isOff = (env = process.env) => env.RUNLINE_UPDATE_CHECK === 'off';
 
-/** The commit at the head of main of the source. Throws with what git said. */
+/** The commit at the head of BRANCH (stable) of the source. Throws with what git said. */
 export async function latestOf(source, { git = runGit, timeoutMs = 15_000 } = {}) {
   const { code, out, err } = await git(tmpdir(), ['ls-remote', '--', source, `refs/heads/${BRANCH}`], { timeoutMs });
   if (code !== 0) throw new Error(err.trim().split('\n').at(-1) || `git ls-remote exited ${code}`);

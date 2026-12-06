@@ -194,7 +194,7 @@ What sets runline apart, as far as these pages say:
 - **Security.** Answers on 127.0.0.1 only. The only call out is the check of runline's `main`, which sends no data of yours and can be turned off ([Update](#update)). A token, then a cookie, with Host and Origin checks and a strict CSP. One write, to one file, readable by you only. Secrets are redacted by shape: best effort, see [Logs and secrets](#logs-and-secrets).
 - **Failure.** One source down changes no other. What cannot be understood is counted under Sources, never believed.
 - **Zero dependencies.** Node 22 or later and nothing to install.
-- **Versions.** Runline follows `main`: every install under `~/.runline` takes a new commit within 5 minutes, beside the previous one, switched in one step; the coordinator and the machines restart into it by themselves, a machine once its attempts end. `--to` goes back ([Update](#update)). Not on npm: the repository is the source.
+- **Versions.** Runline follows `stable`, the last commit of `main` that passed the suite on GitHub: every install under `~/.runline` takes a new commit within 5 minutes, beside the previous one, switched in one step; the coordinator and the machines restart into it by themselves, a machine once its attempts end. `--to` goes back ([Update](#update)). Not on npm: the repository is the source.
 
 ## Start
 
@@ -224,16 +224,16 @@ The terminal prints an address with a token. Keep it to yourself: it opens the p
 
 ## Update
 
-Runline follows the branch `main`: a version is a commit. Every 5 minutes, what runs long (the page, the coordinator, the machines) asks the repository for the head of `main`. Installed under `~/.runline`, it installs a new one beside the current one and switches in one step; the coordinator and the machines then restart into it by themselves, the same process, a machine once its attempts end. The page says to restart it. That check is the one thing runline sends out: the name of the repository, nothing of your projects. `RUNLINE_UPDATE_CHECK=off` turns the check, the install and the restart off.
+Runline follows the branch `stable`: the last commit of `main` whose whole suite passed on GitHub (every push to `main` runs it, and moves `stable` when it is green). A version is a commit. Every 5 minutes, what runs long (the page, the coordinator, the machines) asks the repository for the head of `stable`. Installed under `~/.runline`, it installs a new one beside the current one and switches in one step; the coordinator and the machines then restart into it by themselves, the same process, a machine once its attempts end. The page says to restart it. That check is the one thing runline sends out: the name of the repository, nothing of your projects. `RUNLINE_UPDATE_CHECK=off` turns the check, the install and the restart off.
 
 ```
-runline update                 install the head of main here and on every machine of the fleet, now
+runline update                 install the head of stable here and on every machine of the fleet, now
 runline update --check         only look
 runline update --to <commit>   install that commit: the way back
 runline update --here          this machine only
 ```
 
-`runline upgrade` is the same command. What it costs, how it installs and restarts, and its limits: [docs/update.md](docs/update.md). Because `main` runs everywhere minutes after a push, `main` must stay green: run `npm test` before you push.
+`runline upgrade` is the same command. What it costs, how it installs and restarts, and its limits: [docs/update.md](docs/update.md). A push to `main` reaches the machines only once its suite is green on GitHub.
 
 ## What it reads
 
@@ -341,6 +341,8 @@ tests: { full: npm test }
 ```
 
 ### A fleet
+
+Run the coordinator and each machine as a service of your user, so they start at boot and come back after any end: `runline work service install coordinator -- --project /srv/atlas`, `runline work service install machine -- --coordinator <ssh name>` (systemd on Linux, launchd on macOS; docs/work.md, "A fleet").
 
 `.runline/fleet.yaml`, in the folder runline runs in, says where work may run. It names no project, so one fleet serves many. One machine is the coordinator: it holds the queue, merges and deploys (`runline work coordinator`); every other machine with slots runs `runline work machine` and reaches it over ssh, through a key whose forced command is `runline work sync`. It replaces `runline.hosts.json`, which is still read when there is no `fleet.yaml`, as the old format: the terminal says so, and no work is placed from it. A `fleet.yaml` that is refused does not stop the page: it shows this machine alone, the terminal prints every problem, and the old file is never read in its place. The file holds the addresses of your machines: think before you commit it.
 
@@ -495,7 +497,8 @@ await start({ adapters: [...adapters(), jobs] });
 ## Tests
 
 ```sh
-npm test                                                  # every test, about 8 minutes
+npm test                                                  # every test but the end-to-end ones, a few minutes
+npm run test:full                                         # all of them, about 10 minutes; GitHub runs it on every push
 node --test test/pstack.test.js                           # one file
 node --test --experimental-test-coverage "test/**/*.test.js"   # with coverage
 ```

@@ -12,7 +12,7 @@ const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 const head = (id) => async (cwd, args) => {
   assert.equal(args[0], 'ls-remote', 'only the check runs git here');
-  return { code: 0, err: '', out: `${id}\trefs/heads/main\n` };
+  return { code: 0, err: '', out: `${id}\trefs/heads/stable\n` };
 };
 const noInstall = () => assert.fail('nothing must be installed');
 // an install as install.js gives it, without git

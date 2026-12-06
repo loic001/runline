@@ -18,10 +18,10 @@ export const HELP = `runline: see where your coding agents are.
     --help, --version
 
   runline work         run the tasks of a project on your machines: runline work --help
-  runline update       install the head of main here and on your machines now: runline update --help
+  runline update       install the last tested commit here and on your machines now: runline update --help
                        (runline upgrade is the same; --check only looks, --to <commit> goes back)
 
-It follows runline's main: every 5 minutes it asks the repository for its head, and an install
+It follows runline's stable branch (main once its tests pass): every 5 minutes it asks for its head, and an install
 under ~/.runline takes it by itself (RUNLINE_UPDATE_CHECK=off turns that off). It reads, and answers on this machine only. It writes one file,
 runline.answers.md next to runline.needs.md, only when you press Apply.
 `;

@@ -12,7 +12,7 @@ const B = 'b'.repeat(40);
 const C = 'c'.repeat(40);
 const noGit = () => { throw new Error('git must not run'); };
 const saying = (out, code = 0, err = '') => async () => ({ code, out, err });
-const head = (id) => `${id}\trefs/heads/main\n`;
+const head = (id) => `${id}\trefs/heads/stable\n`;
 
 test('the source is RUNLINE_SOURCE, else the repository of package.json', () => {
   assert.equal(sourceOf({ RUNLINE_SOURCE: '/srv/runline.git' }), '/srv/runline.git');
@@ -37,8 +37,8 @@ test('the latest is the head of main of the source, asked with one ls-remote of 
   let seen;
   const git = async (cwd, args) => { seen = args; return { code: 0, err: '', out: head(B) }; };
   assert.equal(await latestOf('/s.git', { git }), B);
-  assert.deepEqual(seen, ['ls-remote', '--', '/s.git', 'refs/heads/main']);
-  await assert.rejects(latestOf('/s.git', { git: saying('') }), /\/s\.git has no branch main/);
+  assert.deepEqual(seen, ['ls-remote', '--', '/s.git', 'refs/heads/stable']);
+  await assert.rejects(latestOf('/s.git', { git: saying('') }), /\/s\.git has no branch stable/);
   await assert.rejects(latestOf('/s.git', { git: saying('', 128, 'fatal: no such repository\n') }), /no such repository/);
   await assert.rejects(latestOf('/s.git', { git: async () => { throw new Error('spawn git ENOENT'); } }), /git/);
 });

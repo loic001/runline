@@ -27,7 +27,7 @@ export function branch(top, count = 1, { broken = [] } = {}) {
     if (bad) writeFileSync(join(work, 'bin/runline.js'), '#!/usr/bin/env node\nconsole.log("nonsense");\n');
     git(work, ['add', '-A']);
     git(work, ['commit', '-q', '-m', `Commit ${commits.length}`]);
-    git(work, ['push', '-q', source, 'main']);
+    git(work, ['push', '-q', source, 'main', 'main:stable']);
     const id = git(work, ['rev-parse', 'HEAD']).trim();
     commits.push(id);
     return id;

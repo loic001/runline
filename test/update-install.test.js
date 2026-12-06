@@ -92,7 +92,7 @@ test('a commit that is not on the source, or a source that cannot be reached, fa
   const { top, home } = workplace(t);
   const { source } = branch(top);
   await assert.rejects(install({ home, source, revision: 'a'.repeat(40) }), /could not fetch aaaaaaaaaaaa/);
-  await assert.rejects(install({ home, source: join(top, 'nowhere.git') }), /could not fetch main from/);
+  await assert.rejects(install({ home, source: join(top, 'nowhere.git') }), /could not fetch stable from/);
   assert.equal(existsSync(layout(home).current), false);
   assert.deepEqual(readdirSync(layout(home).versions), []);
 });

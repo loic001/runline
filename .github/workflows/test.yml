@@ -1,0 +1,41 @@
+# Every push to main runs the whole suite. When it passes, the branch `stable` moves to that commit,
+# and every runline installed under ~/.runline takes it within 5 minutes (docs/update.md).
+# A red commit never reaches a machine: `stable` stays where it was.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to main makes the older run pointless: only the newest commit may become stable.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: git identity for the tests that make repositories
+        run: |
+          git config --global user.name "runline ci"
+          git config --global user.email "ci@runline.invalid"
+          git config --global init.defaultBranch main
+      - name: the full suite
+        run: npm run test:full
+      - name: move stable to this commit
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        # fast-forward only: a slower run of an older commit never moves stable back
+        run: git push origin "${GITHUB_SHA}:refs/heads/stable"

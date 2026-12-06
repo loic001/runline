@@ -10,7 +10,7 @@ import { install } from './install.js';
 import { isRevision, short } from './version.js';
 import { noticeLine } from './watch.js';
 
-export const UPDATE_HELP = `runline update: install the head of main of runline, here and on every machine of the fleet.
+export const UPDATE_HELP = `runline update: install the head of stable (the last commit of main that passed its tests), here and on every machine of the fleet.
 
   runline update            check, install here, then on each machine of .runline/fleet.yaml
     --check                 check now, say whether main moved, install nothing
@@ -19,7 +19,7 @@ export const UPDATE_HELP = `runline update: install the head of main of runline,
     --help
 
 runline upgrade is the same command. The coordinator and the machines of a fleet install a new
-head of main by themselves within 5 minutes and restart into it; this command does it now.
+head of stable by themselves within 5 minutes and restart into it; this command does it now.
 RUNLINE_UPDATE_CHECK=off turns all of that off; this command still checks when you run it.
 `;
 

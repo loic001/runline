@@ -21,7 +21,7 @@ test('runline work --help lists every subcommand, and so does runline work alone
     assert.deepEqual([got.status, got.stderr], [0, ''], args.join(' '));
     for (const name of ['coordinator', 'machine', 'sync', 'ctl', 'report', 'check', 'init']) assert.match(got.stdout, new RegExp(`^  runline work ${name}\\b`, 'm'), name);
   }
-  assert.deepEqual(Object.keys(COMMANDS), ['check', 'init', 'coordinator', 'machine', 'sync', 'ctl', 'report', 'plan', 'local']);
+  assert.deepEqual(Object.keys(COMMANDS), ['check', 'init', 'coordinator', 'machine', 'sync', 'ctl', 'report', 'plan', 'local', 'service']);
   assert.ok(WORK_HELP.includes('check and init start nothing'));
 });
 

@@ -18,5 +18,5 @@
     "./hosts": "./src/hosts/index.js"
   },
   "files": ["bin", "src"],
-  "scripts": { "test": "node --test \"test/**/*.test.js\"" }
+  "scripts": { "test": "node scripts/test.mjs", "test:full": "node --test \"test/**/*.test.js\"" }
 }

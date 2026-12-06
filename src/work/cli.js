@@ -22,6 +22,7 @@ export const COMMANDS = {
   report: { about: 'what a run did, and what held it back; --compare <state A> <state B>', run: later('./proof.js', 'runReport') },
   plan: { about: 'write one OpenSpec change for a goal with an agent, check it, start nothing', run: later('./plan.js', 'runPlan') },
   local: { about: 'the coordinator and this machine in one process, with no ssh', run: later('./local.js', 'runLocal') },
+  service: { about: 'run the coordinator or a machine as a service of this user: at boot, again after any end', run: later('./service.js', 'runService') },
 };
 
 const built = () => Object.entries(COMMANDS).filter(([, command]) => command.group === undefined);
