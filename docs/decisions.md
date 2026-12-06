@@ -246,3 +246,11 @@ Seen on a real fleet (atlas: 2,400 commits, 118 branches, 115 worktrees; 9.4 GB 
 | The OpenSpec adapter keeps what does not change | A lane file is parsed again only when its size or time changes, the same text once per read, a task title cleaned once. The names of changes in a lane are counted in one pass over its words. | 7,134 lane files (100 MB, 430 distinct) were read and parsed every 3 seconds: 11 s a read. Now 2.1 s after the first. The history of ticks was 0.2 s: caching it would not have helped. |
 | A source not read is never a zero | The project switcher says `N sources not read`; a project with such a source is never `all done`; a project of several folders with one not read says so in `error`. | atlas showed `0 open` with about 90 open tasks. |
 | A machine without inbound ssh shows | status.json carries each machine's load as its sync told it; the page uses it for a machine ssh does not reach. | A laptop with Remote Login off syncs out to the coordinator: its load was already there. Its agents still travel only over ssh. |
+
+## 2026-12-06, runline is the process of its agents
+
+| Choice | Done | Why |
+| --- | --- | --- |
+| Every agent of `runline work` is told to start no process of its own | A paragraph in every instructions file (work, fix, review, plan), before the rules of the project: work directly, no workflow or planning skill (pstack, Superpowers) unless the rules ask, no todo or plan file, no subagent, no worktree. | Loïc found work through OpenSpec and pstack far slower than a direct prompt. Runline already plans, splits, reviews, fixes, tests and merges; pstack's feature playbook adds a design sketch, a checklist, a mandatory subagent in its own worktree and a review to every task. Said by runline, it holds on every machine and for everyone who runs runline, whatever plugins a machine has. |
+| `--plans` keeps pstack as the default | Unchanged. | It chooses which plan files the page reads, for the sessions a person runs by hand. |
+

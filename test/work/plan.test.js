@@ -90,6 +90,7 @@ test('6.3: one agent and no named check: no tag is asked for, and the planner is
   assert.match(text, /The project declares one agent: write no \[agent: \] tag\./);
   assert.match(text, /The project declares no named check: write no \[check: \] tag\./);
   assert.match(text, /The project gives no rules of its own\./);
+  assert.match(text, /Start no process of your own/);
 });
 
 test('6.3: asked again, the planner gets the problems with their lines and the files it wrote', () => {

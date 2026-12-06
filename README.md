@@ -142,6 +142,8 @@ runline --plans all              both
 
 A pstack step is done when it is ticked, or settled with `skip: <reason>`. The decision log (`.audit/*.tsv`) is not read. OpenSpec, git, Claude Code and your notes are always read.
 
+This is about reading. The agents that `runline work` starts get no method of their own: runline is their process (the plan is `tasks.md`, one fresh agent per task, then its review, its fixes, the tests and the merge), so each is told to work directly, with no workflow plugin, todo file or subagent of its own. A second process inside every task pays for all of it twice. Your rules (`agents.rules`) can still ask for one technique, such as a failing test first for code that moves money.
+
 ## What is measured
 
 The only speed figures here come from `docs/proof.md`: 29 tasks of three plans on the demo project, **scripted agents** that take 20 seconds a task, one Mac, 2026-12-04. They show what the scheduler and the merger cost, not how fast a real agent writes code.

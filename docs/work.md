@@ -692,7 +692,7 @@ This is all a project author needs to write an agent of their own, scripted or r
 
 **How it is started.** The command is one line split on spaces, with no shell. `{file}` becomes the path of the instructions file and `{text}` its text; with neither, the path is added last. Its input is closed: nobody answers a question. It runs in a checkout of the project made for this attempt: for `work`, `research` and `fix`, on the attempt's branch `run/<change>/<task>/a<n>`; for `review`, on the commit under review, with no branch; for `plan`, on the commit `runline work plan` read, with no branch.
 
-**The instructions file.** It begins with these lines, then a blank line, then the task, what counts as done and the rules of the project (`agents.rules`) word for word:
+**The instructions file.** It begins with these lines, then a blank line, then the task, what counts as done, the process paragraph (`PROCESS` of `core/attempts.js`) and the rules of the project (`agents.rules`) word for word. The process paragraph tells every agent that runline is the process around it (the plan is `tasks.md`, one fresh agent per task, the review, the fixes, the tests and the merge are runline's) and to start no process of its own: no workflow or planning skill such as pstack or Superpowers unless the rules ask for one, no todo or plan file, no subagent, no worktree. The rules come after it, so a project can still ask for a skill of one technique, such as a failing test first:
 
 ```text
 project: atlas

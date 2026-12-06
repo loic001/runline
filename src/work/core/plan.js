@@ -1,6 +1,7 @@
 // The planner's pure parts (runline-runners, part R): the name of a change from a goal, the
 // instructions of a `plan` attempt, and the checks of the change it wrote.
 
+import { PROCESS } from './attempts.js';
 import { buildQueue, readTasks, touchingTicks } from './queue.js';
 import { RUNNERS } from './runners.js';
 import { WORK_SHAPES, agentsOf, sameFolder } from './work-file.js';
@@ -161,7 +162,7 @@ export function planInstructions({ project, goal, change, work, rules, again }) 
     );
   }
   const told = rules ? `The rules of the project, word for word:\n\n${rules}` : 'The project gives no rules of its own.\n';
-  return `${head.join('\n')}\n\n${body.join('\n')}\n\n${told}`;
+  return `${head.join('\n')}\n\n${body.join('\n')}\n\n${PROCESS}\n${told}`;
 }
 
 const REQUIRED = ['proposal.md', 'design.md', 'tasks.md'];

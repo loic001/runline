@@ -92,8 +92,22 @@ export function instructions(spec) {
   const bodies = { review: reviewBody, plan: planBody };
   const body = (bodies[spec.kind] ?? workBody)(spec, task, tasks);
   const rules = spec.rules ? `The rules of the project, word for word:\n\n${spec.rules}` : 'The project gives no rules of its own.\n';
-  return `${head.join('\n')}\n\n${body}\n${rules}`;
+  return `${head.join('\n')}\n\n${body}\n${PROCESS}\n${rules}`;
 }
+
+/**
+ * Runline is the process around every agent: the plan, one fresh agent per task, the review, the
+ * fixes, the tests and the merge. A second one inside a task (a workflow plugin that plans, keeps
+ * its own list, spawns subagents and reviews) pays for all of it twice (Loïc, 2026-12-06).
+ */
+export const PROCESS = [
+  'Runline runs the process around you: the plan is the tasks.md of the change, each task gets one fresh agent,',
+  'and the review, the fixes, the tests and the merge are its. Work directly: read, change, run the tests, commit.',
+  'Start no process of your own: no workflow or planning skill (pstack, Superpowers or another) unless the rules',
+  'of the project below ask for one, no todo or plan file, no subagent, no worktree. A skill for one technique',
+  '(a failing test first, a review of a diff) is fine when the rules ask for it.',
+  '',
+].join('\n');
 
 function workBody(spec, task, tasks) {
   const lines = [

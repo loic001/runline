@@ -1,7 +1,7 @@
 // What an attempt is told and what follows it (part C, src/work/core/attempts.js). Pure.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attemptEnv, findingsOf, foundOf, instructions, isTicked, nextRun, protectedFiles, specOf, verdict } from '../../src/work/core/attempts.js';
+import { PROCESS, attemptEnv, findingsOf, foundOf, instructions, isTicked, nextRun, protectedFiles, specOf, verdict } from '../../src/work/core/attempts.js';
 import { readWork } from '../../src/work/core/work-file.js';
 import { parseOrders, encode } from '../../src/work/core/protocol.js';
 import { ORDERS } from './fakes/messages.js';
@@ -25,6 +25,14 @@ test('the instructions name the task, what done means, the owned tests and the r
   assert.match(text, /- \[x\] 2\.2/);
   assert.match(text, /npm test -w db/);
   assert.match(text, /Never deploy\.\nNever touch billing keys\.\n/);
+});
+
+test('every agent is told that runline is the process: no workflow of its own, before the rules that may ask for one', () => {
+  for (const kind of ['work', 'fix', 'review']) {
+    const text = instructions({ ...SPEC, kind, branch: kind === 'review' ? null : SPEC.branch, rules: 'Use the tdd skill for money code.\n' });
+    assert.match(text, /Start no process of your own: no workflow or planning skill \(pstack, Superpowers or another\)/, kind);
+    assert.ok(text.indexOf(PROCESS) < text.indexOf('Use the tdd skill'), `${kind}: the rules come after, and may ask for a skill`);
+  }
 });
 
 test('a task that owns no folder and holds no number says so in its head lines', () => {
