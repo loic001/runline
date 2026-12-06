@@ -27,7 +27,13 @@ if (args[0] === 'update' || args[0] === 'upgrade') {
   const into = update.signal.aborted && update.ready();
   if (into) {
     await io.complain(`restarting into runline ${into.name}\n`);
-    process.execve(process.execPath, [process.execPath, join(into.dir, 'bin', 'runline.js'), ...args], process.env);
+    const next = [join(into.dir, 'bin', 'runline.js'), ...args];
+    if (typeof process.execve === 'function') process.execve(process.execPath, [process.execPath, ...next], process.env);
+    // Node before 22.15 has no execve: the new runline runs as a child, and this process lives as long as it
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, next, { stdio: 'inherit', env: process.env });
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));
+    code = await new Promise((done) => child.on('exit', (exit, signal) => done(exit ?? (signal ? 1 : 0))));
   }
 } else {
   code = await main(args, { ...io, onStop, update });

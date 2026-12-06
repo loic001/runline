@@ -33,7 +33,7 @@ The coordinator ends its loop as Ctrl-C ends it (the merge under way is given up
 
 A machine first reports itself away (`restarting into a newer runline`), so the coordinator gives it nothing new, and keeps syncing until it runs no attempt; then it restarts the same way. No attempt is lost to an update.
 
-This needs Node 22.15 or later (`process.execve`), on Linux or macOS.
+With Node 22.15 or later (`process.execve`) it is the same process. With an older Node, the new runline runs as a child of the old one, which lives as long as it and passes it SIGINT, SIGTERM and SIGHUP: whatever watches the process still sees it run.
 
 ## The layout, on each machine
 
