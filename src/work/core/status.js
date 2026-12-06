@@ -22,6 +22,8 @@ export const STATUS_MERGES = 100;
  * @property {{ id: string, project: string, change: string, task: string, title: string, state: string, cause: string | null, wait: import('./types.js').ItemWait | null, machine: string | null, attempt: string | null, failures: number, evidence: import('./types.js').Evidence[] }[]} items
  * @property {(import('./types.js').PersonWait & { project: string })[]} persons
  * @property {(import('./types.js').RefusedChange & { project: string })[]} refused
+ * @property {(import('./types.js').WarnedChange & { project: string })[]} warned
+ * @property {{ project: string, since: number, why: string[] }[]} stalled
  * @property {{ item: string, project: string, commit: string, at: number, live: string | null, evidence: Omit<import('./types.js').Evidence, 'tail'>[] }[]} merged
  * @property {{ project: string, stage: string, state: string, live: string | null, awaiting: string | null }[]} stages
  * @property {{ account: string, kind: string, day: number, week: number, month: number, unit: 'usd' | 'tokens', pace: import('./types.js').Pace }[]} usage
@@ -38,11 +40,12 @@ const NO_ACCOUNT = { kind: 'none', percent: 100, window: 'no account', resetAt: 
  *   items: Record<string, { state: string, cause: string | null, machine?: string | null, attempt?: string | null }>,
  *   merges: import('./types.js').Merge[], stageRuns: import('./types.js').StageRun[], usage: (import('./types.js').UsageSample & { machine: string })[],
  *   cleared?: Record<string, number>,
+ *   stalled?: { project: string, since: number, why: string[] }[],
  * }} rows  `cleared`: when a person last cleared the usage pause of each account;  `items`: the derived state of each item at the last tick (the meta row `items`)
  * @returns {WorkStatus}
  */
 export function statusOf(rows) {
-  const { now, coordinator, fleet, attempts, projects, items, merges, stageRuns, usage } = rows;
+  const { now, coordinator, fleet, attempts, projects, items, merges, stageRuns, usage, stalled } = rows;
   // the page shows one account per machine: its account of the default runner, else the first it holds
   const shown = new Map(fleet.machines.map((m) => {
     const held = accountsOf(fleet, m);
@@ -116,6 +119,8 @@ export function statusOf(rows) {
     machines, items: itemsOut,
     persons: projects.flatMap(({ project, queue }) => queue.persons.map((p) => ({ project, ...p }))),
     refused: projects.flatMap(({ project, queue }) => queue.refused.map((r) => ({ project, ...r }))),
+    warned: projects.flatMap(({ project, queue }) => (queue.warned ?? []).map((r) => ({ project, ...r }))),
+    stalled: stalled ?? [],
     merged, stages, usage: usageOut,
   };
 }

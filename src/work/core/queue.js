@@ -130,24 +130,25 @@ export function buildQueue({ work, tasks, active = [] }) {
   const items = [];
   const persons = [];
   const refused = [];
+  const warned = [];
   const after = new Map(); // an open task -> the open tasks that wait on it, by the order of its line or a wait
   const follows = (first, then) => after.set(first, [...(after.get(first) ?? []), then]);
   for (const { change, waits, open } of lines) {
-    const owners = work.owners[change];
-    const bare = owners ? [...new Set(open.filter((t) => ownerKey(owners, t.task) === null).map((t) => t.group))] : [];
+    const owned = work.owners[change];
+    const bare = owned ? [...new Set(open.filter((t) => ownerKey(owned, t.task) === null).map((t) => t.group))] : [];
+    // A group without owner never stops its change (2026-12-06: refusing it stalled a change for a day, unseen):
+    // the change runs as one line, as a change owners does not name, and the warning says so.
     if (bare.length) {
       const names = bare.length === 1 ? `group ${bare[0]} has` : `groups ${bare.slice(0, -1).join(', ')} and ${bare.at(-1)} have`;
-      refused.push({ change, reason: `${names} no owner in owners.${change}` });
-      continue;
+      warned.push({ change, reason: `${names} no owner in owners.${change}: the change runs as one line` });
     }
+    const owners = bare.length ? null : owned;
     const chains = new Map(); // the line of work a task is in -> the open task before it
     for (const task of open) {
-      const chain = owners ? ownerKey(owners, task.task) : '';
-      const before = chains.get(chain);
-      chains.set(chain, task);
       const key = `${change} ${task.task}`;
-      if (before) follows(`${change} ${before.task}`, key);
       for (const w of waits.filter((one) => one.task === task.task)) follows(`${w.after.change} ${w.after.task}`, key);
+      // A task for a person is stepped over: the tasks after it in its line do not wait for it (2026-12-06). A task
+      // that needs what the person does says so with a wait in work.yaml or its own block.
       const reason = personReason(task, work.people);
       if (reason) {
         persons.push({ change, task: task.task, title: task.title, reason });
@@ -158,6 +159,10 @@ export function buildQueue({ work, tasks, active = [] }) {
         persons.push({ change, task: task.task, title: task.title, reason: tagged, line: task.line });
         continue;
       }
+      const chain = owners ? ownerKey(owners, task.task) : '';
+      const before = chains.get(chain);
+      chains.set(chain, task);
+      if (before) follows(`${change} ${before.task}`, key);
       const id = itemId(project, change, task.task);
       const folders = foldersOf(change, task.task);
       // of the tasks it waits for, the first still open
@@ -179,7 +184,7 @@ export function buildQueue({ work, tasks, active = [] }) {
     .map((item) => ({ ...item, behind: behind(`${item.change} ${item.task}`) }))
     .sort((a, b) => b.behind - a.behind || a.rank - b.rank)
     .map((item, rank) => ({ ...item, rank }));
-  return { project, items: ranked, persons, refused };
+  return { project, items: ranked, persons, refused, warned };
 }
 
 /**

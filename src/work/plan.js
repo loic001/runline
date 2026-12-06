@@ -145,6 +145,7 @@ function startLines(work, change, owners, waits, tasks) {
     ...row('waiting', queue.items.filter((item) => item.wait).map((item) => `${change} ${item.task}: ${why[item.wait.kind](item.wait)}`)),
     ...row('person', queue.persons.map((p) => `${change} ${p.task} waits for a person: ${p.reason}`)),
     ...row('refused', queue.refused.map((r) => r.reason)),
+    ...row('warned', (queue.warned ?? []).map((r) => r.reason)),
   ];
 }
 

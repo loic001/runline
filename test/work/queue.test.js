@@ -95,7 +95,7 @@ test('personReason does not take a name inside another word, and a heading that 
   assert.equal(personReason(task({ heading: '2. A person reviews it later' }), []), null, 'only the ending counts');
 });
 
-test('a task for a person is listed apart with its reason and is not an item; the tasks after it wait for it', () => {
+test('a task for a person is listed apart with its reason and is not an item; the tasks after it do not wait for it', () => {
   const input = {
     work: workOf({ run: run('search'), people: ['maya'], owners: { search: { 1: ['src/index'], 2: ['src/rank'], 3: ['src/launch'] } } }),
     tasks: { search: readFileSync(join(import.meta.dirname, '../fixtures/work-queue/atlas/openspec/changes/search/tasks.md'), 'utf8') },
@@ -109,7 +109,8 @@ test('a task for a person is listed apart with its reason and is not an item; th
   ]);
   assert.equal(queue.persons[0].title, 'Check the ranking by hand');
   assert.deepEqual(ids(queue), ['atlas/search/1.1', 'atlas/search/3.2']);
-  assert.deepEqual(queue.items[1].wait, { kind: 'order', after: 'atlas/search/3.1' }, 'the task after a task for a person waits for it');
+  // 2026-12-06: a line held by a task for a person stalled a whole project for a day; the line goes on without it.
+  assert.equal(queue.items[1].wait, null, 'the task after a task for a person does not wait for it');
 });
 
 test('answered: once the person ticks it or the block is removed, the tasks after it come back as ready items', () => {
@@ -117,7 +118,9 @@ test('answered: once the person ticks it or the block is removed, the tasks afte
   const state = (text) => buildQueue({ work: workOf(), tasks: text, active: [] });
   const waiting = state(tasks(false));
   assert.equal(waiting.persons.length, 1);
-  assert.equal(waiting.items.find((i) => i.task === '3.1').wait.kind, 'order');
+  assert.equal(waiting.items.find((i) => i.task === '3.1').wait?.kind, 'order', '3.1 waits for 1.1 of its line, not for the person');
+  assert.deepEqual(state({ billing: tasksMd([['1. A', ['1.1 First', true]], ['3. B', ['3.1 After [blocked: the vendor]', false], ['3.2 Next', false], ['3.3 Last', false]]]) }).items.map((i) => [i.task, i.wait?.after ?? null]),
+    [['3.2', null], ['3.3', 'atlas/billing/3.2']], 'a blocked task is stepped over, the rest of its line keeps its order');
   const answered = state(tasks(true));
   assert.deepEqual(answered.persons, []);
   assert.deepEqual(answered.items.map((i) => i.task), ['1.1', '3.1']);
@@ -244,21 +247,26 @@ test('an order wait is reported before an owner wait', () => {
   assert.equal(itemOf(queue, 'atlas/search/1.0').wait.kind, 'owner');
 });
 
-test('a change with a group that has an open task and no owner is refused with the group named, and none of its items is placed', () => {
+test('a change with a group that has an open task and no owner runs as one line, with a warning naming the groups, never refused', () => {
+  // 2026-12-06: refusing the whole change for one missing owner stalled applicant-status for a day, unseen.
   const work = workOf({ run: run('billing', 'search'), owners: { billing: { 2: ['packages/db'] } } });
   const tasks = { billing: tasksMd([['2. Db', ['2.1 A', false]], ['3. Web', ['3.1 B', false]], ['5. Docs', ['5.1 C', false]]]), search: open('1.1 Index it') };
   const queue = buildQueue({ work, tasks, active: [] });
-  assert.deepEqual(queue.refused, [{ change: 'billing', reason: 'groups 3 and 5 have no owner in owners.billing' }]);
-  assert.deepEqual(ids(queue), ['atlas/search/1.1']);
-  assert.deepEqual(queue.persons, []);
+  assert.deepEqual(queue.refused, []);
+  assert.deepEqual(queue.warned, [{ change: 'billing', reason: 'groups 3 and 5 have no owner in owners.billing: the change runs as one line' }]);
+  assert.deepEqual(ids(queue).sort(), ['atlas/billing/2.1', 'atlas/billing/3.1', 'atlas/billing/5.1', 'atlas/search/1.1']);
+  assert.deepEqual(waitOf(queue, 'atlas/billing/3.1'), { kind: 'order', after: 'atlas/billing/2.1' });
+  assert.deepEqual(waitOf(queue, 'atlas/billing/5.1'), { kind: 'order', after: 'atlas/billing/3.1' });
+  assert.deepEqual(itemOf(queue, 'atlas/billing/2.1').folders, ['packages/db'], 'an owned group keeps its folders');
   const one = buildQueue({ work, tasks: { ...tasks, billing: tasksMd([['2. Db', ['2.1 A', true]], ['3. Web', ['3.1 B', false]]]) }, active: [] });
-  assert.equal(one.refused[0].reason, 'group 3 has no owner in owners.billing');
+  assert.equal(one.warned[0].reason, 'group 3 has no owner in owners.billing: the change runs as one line');
 });
 
 test('a group whose tasks are all ticked needs no owner, and a change owners does not name needs none', () => {
   const work = workOf({ run: run('billing', 'search'), owners: { billing: { 2: ['packages/db'] } } });
   const tasks = { billing: tasksMd([['2. Db', ['2.1 A', false]], ['3. Web', ['3.1 B', true]]]), search: open('1.1 Index it') };
   assert.deepEqual(buildQueue({ work, tasks, active: [] }).refused, []);
+  assert.deepEqual(buildQueue({ work, tasks, active: [] }).warned, []);
 });
 
 // ---------------------------------------------------------------- the critical chain first
@@ -284,13 +292,13 @@ test('behind counts the longest chain of open tasks that wait on an item, throug
   assert.deepEqual(queue.items.map((i) => i.rank), [0, 1, 2, 3, 4, 5]);
 });
 
-test('a task for a person behind an item counts in its chain, and a ticked task does not', () => {
+test('a task for a person is out of its line, ticked or not: it adds nothing to the chain behind an item', () => {
   const work = workOf({ run: [{ change: 'billing', waits: [] }, { change: 'search', waits: [] }], owners: { search: { 1: ['a'], 2: ['b'] } } });
   const tasks = (ticked) => ({
     billing: tasksMd([['1. A', ['1.1 One', false]], ['2. Check (a person)', ['2.1 Look', ticked]], ['3. B', ['3.1 After', false]]]),
     search: tasksMd([['1. S', ['1.1 Short', false]], ['2. T', ['2.1 Shorter', false]]]),
   });
-  assert.deepEqual(behindOf(buildQueue({ work, tasks: tasks(false), active: [] }))['billing/1.1'], 2);
+  assert.deepEqual(behindOf(buildQueue({ work, tasks: tasks(false), active: [] }))['billing/1.1'], 1);
   assert.deepEqual(behindOf(buildQueue({ work, tasks: tasks(true), active: [] }))['billing/1.1'], 1);
 });
 
@@ -383,5 +391,5 @@ test('1.3: an unknown agent or check, or research on a script, makes only that t
     ['1.2', 4, 'names the check lint, which tests.named does not declare: openspec/changes/billing/tasks.md:4'],
     ['1.3', 5, 'is research on codegen, a script agent: a script cannot answer in words: openspec/changes/billing/tasks.md:5'],
   ]);
-  assert.deepEqual(queue.items.map((i) => [i.task, i.wait?.kind ?? null]), [['1.4', 'order']], 'the other tasks of the change are still items');
+  assert.deepEqual(queue.items.map((i) => [i.task, i.wait?.kind ?? null]), [['1.4', null]], 'the other tasks of the change are still items, and do not wait for those');
 });

@@ -161,6 +161,7 @@ export function describePlan(work, fleet, tasks) {
     ...row('waiting', waiting),
     ...row('person', queue.persons.map((p) => `${p.change} ${p.task} waits for a person: ${p.reason}`)),
     ...row('refused', queue.refused.map((r) => `${r.change}: ${r.reason}`)),
+    ...row('warned', (queue.warned ?? []).map((r) => `${r.change}: ${r.reason}`)),
     ...row('missing', missing.map((change) => `${change} has no tasks.md in this folder`)),
     ...row('reviews', reviews ? [`${work.project}: ${reviews}`] : []),
     ...row('machines', [why.length ? `none takes work: ${why.join(', and ')}`

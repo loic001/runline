@@ -35,6 +35,7 @@ import { createStageRunner } from './release.js';
 import { createRunner } from './attempt.js';
 import { STATE_FILE } from './state.js';
 import { statusOf } from './core/status.js';
+import { STALL_AGAIN_MS, STALL_SAY_MS, stallOf } from './core/stall.js';
 import { WAKE_FILE, createWake, listenWake } from './wake.js';
 
 export { STATE_FILE };
@@ -131,6 +132,7 @@ export function createCoordinator(deps) {
         say(`a worker failed: ${error.message}`);
       }
     }
+    watchStalls(queues, now);
     prune(now);
     if (deps.writeStatus && now - statusAt >= STATUS_EVERY_MS) {
       await deps.writeStatus({
@@ -139,8 +141,36 @@ export function createCoordinator(deps) {
         projects: queues.map(({ snapshot, queue }) => ({ project: snapshot.work.project, stages: snapshot.work.release?.stages ?? [], queue })),
         items: state.get('meta', 'items')?.items ?? {}, usage: state.list('usage', (u) => u.at > now - USAGE_READ_MS),
         cleared: clearedOf(state),
+        stalled: state.list('meta', (row) => row.name.startsWith('stalled:') && row.saidAt != null).map((row) => ({ project: row.name.slice('stalled:'.length), since: row.since, why: row.why })),
       });
       statusAt = now;
+    }
+  }
+
+  /**
+   * A project where nothing runs or merges while open tasks remain is said, with why, once it lasts
+   * STALL_SAY_MS, then every STALL_AGAIN_MS, and again when it runs. Kept in the meta table, so the
+   * status file names it (2026-12-06: a project sat idle for a day and nothing said so).
+   */
+  function watchStalls(queues, now) {
+    for (const { snapshot, queue } of queues) {
+      const project = snapshot.work.project;
+      const name = `stalled:${project}`;
+      const row = state.get('meta', name);
+      const pause = state.get('meta', `paused:${project}`)?.paused === true ? state.get('meta', `paused:${project}`)
+        : state.get('meta', 'paused:*')?.paused === true ? state.get('meta', 'paused:*') : null;
+      const stall = stallOf({ queue, active: activeItems(state, project), items: state.get('meta', 'items')?.items ?? {}, paused: pause ? (pause.by ?? 'a person') : null });
+      if (!stall) {
+        if (row) {
+          state.remove('meta', name);
+          if (row.saidAt != null) say(`${project} runs again`);
+        }
+        continue;
+      }
+      const since = row?.since ?? now;
+      const due = now - since >= STALL_SAY_MS && (row?.saidAt == null || now - row.saidAt >= STALL_AGAIN_MS);
+      if (due) say(`STALLED ${project}: nothing runs or merges and ${stall.open} open task${stall.open === 1 ? '' : 's'} remain: ${stall.why.join('; ')}`);
+      state.put('meta', { name, since, why: stall.why, saidAt: due ? now : row?.saidAt ?? null });
     }
   }
 
