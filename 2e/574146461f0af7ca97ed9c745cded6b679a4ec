@@ -1,0 +1,51 @@
+.github/workflows/test.yml
+  s_6e180185e352b4::t_bf1ff9fcfbc0dc 1-41
+README.md
+  s_6e180185e352b4::t_49f0f53dd58d47 197,227,230,236,345-346,500-501
+docs/update.md
+  s_6e180185e352b4::t_fa2f1ae9cf0c6c 3,5,9,11,13,20,49,53,64,68
+docs/work.md
+  s_6e180185e352b4::t_833b53cfca795d 655-665
+package.json
+  s_6e180185e352b4::t_0337436c59f252 21
+scripts/test.mjs
+  s_6e180185e352b4::t_a65074acb68e16 1-19
+src/cli/args.js
+  s_6e180185e352b4::t_9fefe87dcc5b83 21,24
+src/update/check.js
+  s_6e180185e352b4::t_ba8e2c9fc02c69 12-13,38
+src/update/cli.js
+  s_6e180185e352b4::t_823419af6a513a 13,22
+src/work/cli.js
+  s_6e180185e352b4::t_502b70ec5b5a75 25
+src/work/service.js
+  s_6e180185e352b4::t_14d563daf132d8 1-215
+test/update-check.test.js
+  s_6e180185e352b4::t_3540b4cb8f1976 15,40-41
+test/update-install.test.js
+  s_6e180185e352b4::t_25bebfa9b6c076 95
+test/update-places.js
+  s_6e180185e352b4::t_e44a700a390944 30
+test/update-watch.test.js
+  s_6e180185e352b4::t_692a09617cd166 15
+test/work/cli.test.js
+  s_6e180185e352b4::t_b22fc8f84154fb 24
+test/work/service.test.js
+  s_6e180185e352b4::t_f766eaefcea2d8 1-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2e574146461f0af7ca97ed9c745cded6b679a4ec",
+  "prompts": {},
+  "sessions": {
+    "s_6e180185e352b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a100047d-18a2-43cf-9c60-ddf8143a8c37",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Loïc DELOBEL <9749879+loic001@users.noreply.github.com>"
+    }
+  }
+}
