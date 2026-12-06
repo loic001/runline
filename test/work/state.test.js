@@ -73,3 +73,11 @@ test('a lost state is rebuilt from the attempt branches: the newest attempt of e
   rebuild(state, { now: 60, branches: [] });
   assert.equal(state.get('meta', 'branches').at, 50, 'a state that holds the branches is not rebuilt again');
 });
+
+test('prune with a seq keeps what was not applied yet, however old', () => {
+  const state = openState(':memory:');
+  for (const at of [1, 2, 3]) state.append('inbox', { machine: 'beta', at, line: '{}' });
+  assert.equal(state.prune('inbox', 10, 2), 2);
+  assert.deepEqual(state.since('inbox', 0).map((r) => r.at), [3]);
+  state.close();
+});

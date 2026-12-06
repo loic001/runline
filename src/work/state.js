@@ -106,8 +106,9 @@ function wrap(db) {
     since(name, after) {
       return sql(`SELECT seq, row FROM "${appended(name)}" WHERE seq > ? ORDER BY seq`).all(after).map(withSeq);
     },
-    prune(name, before) {
-      return Number(sql(`DELETE FROM "${appended(name)}" WHERE at IS NOT NULL AND at < ?`).run(before).changes);
+    /** Rows written before `before`; with `upTo`, only those up to that seq (the ones already applied). */
+    prune(name, before, upTo = Infinity) {
+      return Number(sql(`DELETE FROM "${appended(name)}" WHERE at IS NOT NULL AND at < ? AND seq <= ?`).run(before, upTo === Infinity ? Number.MAX_SAFE_INTEGER : upTo).changes);
     },
     transaction(work) {
       if (depth > 0) return work();

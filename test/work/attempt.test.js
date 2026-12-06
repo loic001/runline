@@ -642,3 +642,36 @@ test('3.4: a fix told a conflict is done only when the integration head it was t
   repo.git('fetch', '-q', 'origin');
   assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', onto, got.head], { cwd: repo.folder }).status, 0);
 });
+
+test('what an agent leaves running from its checkout, even out of its process group, is stopped when the attempt ends', async () => {
+  const place = temp('left');
+  const pidFile = join(place, 'pid');
+  // a dev server as an agent starts one: detached, so out of the agent's group, run from a file of the checkout
+  const agent = join(place, 'agent.mjs');
+  writeFileSync(agent, [
+    "import { spawn } from 'node:child_process';",
+    "import { writeFileSync } from 'node:fs';",
+    "import { join } from 'node:path';",
+    "const server = join(process.cwd(), 'server.mjs');",
+    "writeFileSync(server, 'setInterval(() => {}, 1000);');",
+    "const child = spawn(process.execPath, [server], { detached: true, stdio: 'ignore' });",
+    `writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+    'child.unref();',
+  ].join('\n'));
+  const { runner } = runnerFor({});
+  const spec = specOn(fakeRepo(), { command: `node ${agent}` });
+  runner.start(spec);
+  await ended(runner, spec.id);
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  const alive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const end = Date.now() + 10_000;
+  while (alive() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(alive(), false, 'the server the agent left is stopped');
+});

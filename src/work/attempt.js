@@ -12,9 +12,9 @@
 // that starts again stops the process group of each attempt that was running: an agent left
 // alive by a crash of the machine's process never runs on beside the next attempt. The clone each worktree comes from is
 // `<folder>/<project>`. An id with a folder here is never started again.
-import { spawn as nodeSpawn } from 'node:child_process';
+import { execFile, spawn as nodeSpawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { git as nodeGit } from './git.js';
@@ -240,6 +240,8 @@ export function createRunner({ clock, folder, env, spawn = nodeSpawn, git = node
   const finish = async (rec, report) => {
     const last = rec.requeue ? { id: rec.id, state: 'requeued', endedAt: clock.now(), why: rec.requeue } : { id: rec.id, endedAt: clock.now(), ...report };
     save(rec, last); // on disk first: a crash during the cleanup still resends it
+    // what the agent or a test left running (a dev server, a worker) dies with the attempt: it may have left the group
+    await stopLeftIn(paths(rec.id).dir);
     if (existsSync(paths(rec.id).tree)) await git(join(folder, rec.spec.project), ['worktree', 'remove', '--force', paths(rec.id).tree]);
     rec.report = last;
     rec.active = false;
@@ -492,6 +494,51 @@ function findProgram(name, cwd, path = '') {
   };
   if (name.includes('/')) return runs(resolve(cwd, name));
   return path.split(':').filter(Boolean).some((dir) => runs(join(dir, name)));
+}
+
+/**
+ * The processes still running from an attempt's folder: their command line names a path in it, or,
+ * where /proc tells it, their working folder is in it. `ps` is `ps -Ao pid=,args=`; this process is left out.
+ * @param {string} ps
+ * @param {string} dir
+ * @param {{ self?: number, cwdOf?: (pid: number) => string | null }} [options]
+ * @returns {number[]}
+ */
+export function leftIn(ps, dir, { self = process.pid, cwdOf = () => null } = {}) {
+  const inside = (path) => path === dir || path.startsWith(`${dir}/`);
+  return ps.split('\n').flatMap((line) => {
+    const [, id, args] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+    const pid = Number(id);
+    if (!pid || pid === self) return [];
+    return args.includes(`${dir}/`) || inside(cwdOf(pid) ?? '') ? [pid] : [];
+  });
+}
+
+const procCwd = (pid) => {
+  try {
+    return readlinkSync(`/proc/${pid}/cwd`);
+  } catch {
+    return null;
+  }
+};
+
+/** TERM to what still runs from the attempt's folder, KILL to what is left after the grace. Never throws. */
+async function stopLeftIn(dir) {
+  const find = () => new Promise((done) => {
+    execFile('ps', ['-Ao', 'pid=,args='], { maxBuffer: 64 * 1024 * 1024 }, (error, out) => done(error ? [] : leftIn(out, dir, { cwdOf: procCwd })));
+  });
+  const signal = (pids, name) => {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, name);
+      } catch {}
+    }
+  };
+  const first = await find();
+  if (!first.length) return;
+  signal(first, 'SIGTERM');
+  // the KILL is not waited for: the attempt's end is reported now
+  setTimeout(() => find().then((left) => signal(left, 'SIGKILL')), KILL_GRACE_MS).unref();
 }
 
 /**

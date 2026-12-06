@@ -45,7 +45,7 @@ export const STATUS_FILE = '.runline/status.json';
 export const TICK_MS = 3_000;
 const PRUNE_EVERY_MS = 3_600_000;
 const USAGE_READ_MS = 32 * 86_400_000;
-const INBOX_KEEP_MS = 86_400_000; // reports as received; a result not applied is sent again until acked
+const INBOX_KEEP_MS = 3_600_000; // reports as received, an hour once applied: each holds up to a few MB of logs, and a machine syncs every few seconds
 export { LOCK_FILE } from './lock.js';
 
 /** The pure calls of the other parts, given so a test can fake each. */
@@ -322,7 +322,7 @@ export function createCoordinator(deps) {
     state.transaction(() => {
       state.prune('requests', now - REQUEST_KEEP_MS);
       state.prune('usage', now - USAGE_READ_MS);
-      state.prune('inbox', now - INBOX_KEEP_MS);
+      state.prune('inbox', now - INBOX_KEEP_MS, state.get('meta', 'inbox')?.seq ?? 0);
       state.put('meta', { name: 'prunedAt', value: now });
     });
   }
