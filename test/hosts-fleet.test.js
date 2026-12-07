@@ -117,3 +117,21 @@ test('the board carries the machines and the agents of the others', async (t) =>
   await sleep(30);
   assert.equal(board.current().state.machines.find((m) => m.name === 'mac').lastReadAt, before); // nobody looks: nothing is read
 });
+
+test('a reading the machine sent with its sync, under a minute old, is shown instead of asking over ssh; an old one is not', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, utimesSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { syncedReading, SYNCED_FRESH_MS } = await import('../src/hosts/fleet.js');
+  const root = mkdtempSync(join(tmpdir(), 'runline-synced-'));
+  mkdirSync(join(root, '.runline', 'machines'), { recursive: true });
+  const file = join(root, '.runline', 'machines', 'beta.json');
+  writeFileSync(file, JSON.stringify({ schema: 1, kind: 'machine', now: 1, metrics: { cores: 2 }, snapshots: [] }));
+  const at = Date.now();
+  assert.deepEqual(syncedReading(root, 'beta', at)?.metrics, { cores: 2 });
+  assert.equal(syncedReading(root, 'beta', at + SYNCED_FRESH_MS + 5_000), null, 'too old');
+  assert.equal(syncedReading(root, 'gamma', at), null, 'none sent');
+  writeFileSync(file, '{"kind":"not a machine"}');
+  utimesSync(file, at / 1000, at / 1000);
+  assert.equal(syncedReading(root, 'beta', at), null, 'refused as an ssh answer would be');
+});

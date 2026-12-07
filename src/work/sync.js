@@ -6,7 +6,8 @@
 // The authorized_keys line it is meant for (docs/work.md will show it):
 //   command="runline work sync --machine beta",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... beta
 // Whatever command the key's holder asks for, sshd runs this one; the asked command is never read.
-import { join, resolve } from 'node:path';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { MAX_LINE, PROTOCOL, encode, parseReport, refusal } from './core/protocol.js';
 import { WAKE_FILE, ringAt } from './wake.js';
@@ -38,10 +39,23 @@ export function handleSync(state, machine, line, now) {
  */
 export function receive(state, machine, line, now) {
   const got = parseReport(line, machine);
-  if (!got.ok) return { answer: refusal(got.why), seq: null, news: false };
+  if (!got.ok) return { answer: refusal(got.why), seq: null, news: false, reading: null };
   const news = got.report.attempts.some((said) => state.get('attempts', said.id)?.life.state !== said.state);
-  const seq = state.append('inbox', { machine, at: now, line });
-  return { answer: lastOrders(state, machine, now), seq, news };
+  // the reading is for the page, not for the loop: kept apart, so the inbox stays small
+  const reading = got.report.reading ?? null;
+  const kept = reading ? JSON.stringify({ ...JSON.parse(line), reading: undefined }) : line;
+  const seq = state.append('inbox', { machine, at: now, line: kept });
+  return { answer: lastOrders(state, machine, now), seq, news, reading };
+}
+
+/** Where sync leaves the last reading of each machine, for the page of the coordinator's folder. */
+export const readingPath = (root, machine) => join(root, '.runline', 'machines', `${machine}.json`);
+
+async function keepReading(root, machine, reading) {
+  const path = readingPath(root, machine);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(`${path}.${process.pid}.part`, JSON.stringify(reading), { mode: 0o600 });
+  await rename(`${path}.${process.pid}.part`, path);
 }
 
 function lastOrders(state, machine, now) {
@@ -124,6 +138,7 @@ export async function runSync(args, io) {
   try {
     const got = receive(state, machine, line, now());
     answer = got.answer;
+    if (got.reading) await keepReading(root, machine, got.reading).catch(() => {});
     // a line the loop waits for: ring it, and answer with what it decides from the line, so the
     // machine starts the next run now rather than at its next sync
     if (got.news && JSON.parse(answer).kind === 'orders' && (await ringAt(join(root, WAKE_FILE)))) {

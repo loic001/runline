@@ -5,7 +5,7 @@
 // starts nothing twice. It listens on no port: it only ever calls out.
 import { spawn } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
-import { hostname as osHostname } from 'node:os';
+import { homedir, hostname as osHostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
 import { measure as measureHere } from '../hosts/metrics.js';
@@ -42,8 +42,13 @@ const LOG_BUDGET = MAX_LINE / 2; // the log text one report carries at most; the
 /** How long the coordinator may not answer before a machine alerts a person (src/work/alert.js). */
 export const SILENT_ALERT_MS = 5 * 60_000;
 
-export function createMachine({ clock, machine, transport, runner, measure, away = async () => null, say = () => {}, wake = null, leaving = () => false, alerts = null }) {
+/** How often a machine reads its own sources for the page, and the most it sends of them in one line. */
+export const READ_EVERY_MS = 30_000;
+export const READING_MOST = 3 * 1024 * 1024;
+
+export function createMachine({ clock, machine, transport, runner, measure, away = async () => null, say = () => {}, wake = null, leaving = () => false, alerts = null, reading = () => null }) {
   let silentSince = null;
+  let sent = null; // the reading last sent: each one goes once
   function logsWithin() {
     const out = [];
     let size = 0;
@@ -72,6 +77,8 @@ export function createMachine({ clock, machine, transport, runner, measure, away
       away: leaving() ? 'restarting into a newer runline' : await away().catch(() => null),
       attempts: runner.report(), usage: runner.usage(), logs: logsWithin(),
     };
+    const fresh = reading();
+    if (fresh && fresh !== sent) report.reading = fresh;
     let answer;
     try {
       answer = await transport.exchange(encode(report));
@@ -83,6 +90,7 @@ export function createMachine({ clock, machine, transport, runner, measure, away
       return { reached: false, why: error.message };
     }
     silentSince = null;
+    if (report.reading) sent = report.reading;
     alerts?.good('coordinator', `runline: the coordinator answers ${machine} again`, `${machine} reaches the coordinator again.`);
     const got = parseOrders(String(answer).trim(), machine);
     if (!got.ok) {
@@ -203,6 +211,24 @@ export async function runMachine(args, io) {
     before = got.times;
     return got.metrics;
   };
+  // what this machine reads of itself, every READ_EVERY_MS with its sources kept warm, for the page of the
+  // coordinator's folder: no ssh to it is needed, and a large folder is read in time (docs/contract.md, "Machines")
+  const { readMachine, sourcesOf } = await import('../hosts/self.js');
+  const readRoot = me.root ?? root;
+  const sources = await sourcesOf({ root: readRoot, home: homedir() });
+  let latest = null;
+  const readSelf = async () => {
+    try {
+      const got = await readMachine(sources, { root: readRoot, home: homedir(), now: Date.now });
+      if (JSON.stringify(got).length <= READING_MOST) latest = got;
+      else complain(`what this machine reads of itself is above ${READING_MOST} bytes: the page asks it over ssh\n`);
+    } catch (error) {
+      complain(`this machine could not read itself: ${error.message}\n`);
+    }
+  };
+  readSelf();
+  const reader = setInterval(readSelf, READ_EVERY_MS);
+  reader.unref();
   const agent = createMachine({
     clock, machine: name, transport: sshTransport(target), measure, folder,
     runner: createRunner({ clock, folder, env: { ...process.env }, onEnd: wake.ring }), wake,
@@ -210,6 +236,7 @@ export async function runMachine(args, io) {
     say: (line) => complain(`${line}\n`),
     leaving: () => Boolean(io.update?.signal.aborted),
     alerts: createAlerts({ url: process.env.RUNLINE_ALERT_URL, now: clock.now, say: (line) => complain(`${line}\n`) }),
+    reading: () => latest,
   });
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -219,6 +246,7 @@ export async function runMachine(args, io) {
   try {
     await agent.run(controller.signal);
   } finally {
+    clearInterval(reader);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }

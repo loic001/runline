@@ -48,7 +48,7 @@ export function joinMachines({ local, remotes, now }) {
 /**
  * The machines, those ssh does not reach (or has not yet) given the load their last sync
  * told the coordinator, as status.json says it (`sources[].work.machines`). A machine that
- * takes no inbound ssh, a laptop, still syncs out: it shows, `via: 'sync'`, its agents not.
+ * takes no inbound ssh, a laptop, still syncs out: it shows, `via: 'sync-load'`, its agents not.
  */
 export function withSynced(machines, sources) {
   const synced = new Map(sources.flatMap((s) => (s.work?.answering ? s.work.machines : []))
@@ -56,7 +56,7 @@ export function withSynced(machines, sources) {
   return machines.map((m) => {
     const told = synced.get(m.name);
     if (m.local || !told || (m.reachable && m.metrics)) return m;
-    return { ...m, ...machineLook({ reachable: true, metrics: told.metrics }), reachable: true, downSince: null, error: null, metrics: told.metrics, lastReadAt: told.lastSyncAt, skew: null, via: 'sync' };
+    return { ...m, ...machineLook({ reachable: true, metrics: told.metrics }), reachable: true, downSince: null, error: null, metrics: told.metrics, lastReadAt: told.lastSyncAt, skew: null, via: 'sync-load' };
   });
 }
 

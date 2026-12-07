@@ -127,3 +127,16 @@ test('with no coordinator listening, or one that does not decide in time, sync a
   assert.equal((await syncOnce(root, line, { holdMs: 300 })).answer.kind, 'orders');
   assert.ok(Date.now() - held >= 300 && Date.now() - held < 2_000, `held ${Date.now() - held} ms`);
 });
+
+test('a reading sent with a report is left for the page beside the state, and kept out of the inbox', async (t) => {
+  const root = fleetRoot();
+  const reading = { schema: 1, kind: 'machine', now: 1_900, metrics: { cores: 4 }, snapshots: [{ schema: 1, source: { id: 'git', label: 'Git', status: 'ok', readAt: 1_900 } }] };
+  const got = await syncOnce(root, encode({ ...REPORT, attempts: [], usage: [], logs: [], reading }));
+  assert.equal(got.code, 0);
+  const { readingPath } = await import('../../src/work/sync.js');
+  assert.deepEqual(JSON.parse(readFileSync(readingPath(root, 'beta'), 'utf8')), reading);
+  const state = openState(join(root, STATE_FILE));
+  t.after(() => state.close());
+  const [row] = state.since('inbox', 0);
+  assert.equal('reading' in JSON.parse(row.line), false);
+});

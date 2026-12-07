@@ -132,3 +132,23 @@ test('a machine leaving for a newer runline reports itself away, keeps syncing w
   assert.equal(ended, true);
   assert.equal(coordinator.seen.at(-1).report.attempts[0].state, 'done', 'the end of the attempt is reported before it leaves');
 });
+
+test('a reading of the machine goes with the next sync that reaches the coordinator, once', async () => {
+  const clock = fakeClock();
+  const orders = encode({ ...ORDERS, run: [], stop: [], ack: { attempts: [], usage: 0, logs: [] } });
+  const transport = fakeTransport('beta', () => orders);
+  let reading = null;
+  const machine = createMachine({ clock, machine: 'beta', transport, runner: fakeRunner(clock), measure: async () => null, reading: () => reading });
+  const sentReading = () => JSON.parse(transport.sent.at(-1)).reading;
+  await machine.step();
+  assert.equal(sentReading(), undefined, 'nothing read yet');
+  reading = { schema: 1, kind: 'machine', now: 1, metrics: {}, snapshots: [] };
+  transport.cut();
+  await machine.step();
+  transport.mend();
+  await machine.step();
+  assert.deepEqual(sentReading(), reading, 'sent once it reaches the coordinator');
+  await machine.step();
+  assert.equal(sentReading(), undefined, 'not sent twice');
+  assert.equal(parseReport(transport.sent[0], 'beta').report.reading, undefined, 'a report without one reads as none');
+});

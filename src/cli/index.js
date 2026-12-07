@@ -4,12 +4,12 @@ import { readFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { adapters } from '../adapters/index.js';
-import { SCHEMA, merge } from '../core/index.js';
+import { merge } from '../core/index.js';
 import { readSource } from '../adapter.js';
 import { DEMO_PROJECTS, demoFleet, demoProjectAdapters } from '../demo/index.js';
 import { loadHosts } from '../hosts/config.js';
 import { createFleet } from '../hosts/fleet.js';
-import { measure } from '../hosts/metrics.js';
+import { readMachine } from '../hosts/self.js';
 import { projectSources, projectsAbout, readProjects } from '../projects/index.js';
 import { safe } from '../server/safe.js';
 import { start } from '../start.js';
@@ -80,14 +80,6 @@ const said = async (printing) => {
   return 0;
 };
 
-/** What `--json --metrics` prints: the load of this machine and its sources as read, redacted. */
-async function readMachine(sources, ctx) {
-  const [{ metrics }, snapshots] = await Promise.all([
-    measure({ root: ctx.root, now: ctx.now }),
-    Promise.all(sources.map((adapter) => readSource(adapter, ctx))),
-  ]);
-  return { schema: SCHEMA, kind: 'machine', now: ctx.now(), metrics: safe(metrics), snapshots: safe(snapshots) };
-}
 
 async function readOnce(sources, ctx) {
   const snapshots = await Promise.all(sources.map((adapter) => readSource(adapter, ctx)));

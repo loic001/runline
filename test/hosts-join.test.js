@@ -156,7 +156,7 @@ test('a machine ssh does not reach shows the load its last sync told the coordin
   const synced = [{ name: 'mac', answering: true, lastSyncAt: NOW - 20_000, metrics }, { name: 'forge', answering: true, lastSyncAt: NOW, metrics }];
   const [forge, laptop] = withSynced([seen, mac], [work(synced)]);
   assert.equal(forge, seen, 'a machine read over ssh is as it was read');
-  assert.deepEqual([laptop.look, laptop.reachable, laptop.via, laptop.error, laptop.lastReadAt, laptop.metrics], ['ok', true, 'sync', null, NOW - 20_000, metrics]);
+  assert.deepEqual([laptop.look, laptop.reachable, laptop.via, laptop.error, laptop.lastReadAt, laptop.metrics], ['ok', true, 'sync-load', null, NOW - 20_000, metrics]);
   // A sync too old, a coordinator that does not answer, or a sync without load: the machine stays unreachable.
   for (const sources of [[work([{ ...synced[0], answering: false }])], [work(synced, false)], [work([{ ...synced[0], metrics: null }])], []]) {
     assert.equal(withSynced([mac], sources)[0], mac);
