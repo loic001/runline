@@ -1,0 +1,31 @@
+docs/work.md
+  s_6e180185e352b4::t_7d6ed18be58bac 666-667
+src/work/alert.js
+  s_6e180185e352b4::t_dd892bf8304e74 1-37
+src/work/coordinator.js
+  s_6e180185e352b4::t_b6f787810e2f04 18,40,83,137,170,176,181-192,663-664
+src/work/machine.js
+  s_6e180185e352b4::t_0d30c5f737e5c3 14,42-46,81-82,85-86,212
+test/work/alert.test.js
+  s_6e180185e352b4::t_9fbf8e923e76cc 1-54
+test/work/coordinator.test.js
+  s_6e180185e352b4::t_90c8b89f07c0f3 500-512
+test/work/fleet.js
+  s_6e180185e352b4::t_d2b02aa87a5a97 83,85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4e7d52a5644704eca6d28ed22198efa778bdda54",
+  "prompts": {},
+  "sessions": {
+    "s_6e180185e352b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a100047d-18a2-43cf-9c60-ddf8143a8c37",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Loïc DELOBEL <9749879+loic001@users.noreply.github.com>"
+    }
+  }
+}
