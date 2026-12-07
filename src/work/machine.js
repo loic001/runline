@@ -11,6 +11,7 @@ import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
 import { measure as measureHere } from '../hosts/metrics.js';
 import { MAX_LINE, PROTOCOL, encode, parseOrders } from './core/protocol.js';
 import { firstLine } from './sync.js';
+import { createAlerts } from './alert.js';
 
 export const SYNC_EVERY_MS = 5_000;
 const LOG_BUDGET = MAX_LINE / 2; // the log text one report carries at most; the rest goes next time
@@ -38,7 +39,11 @@ const LOG_BUDGET = MAX_LINE / 2; // the log text one report carries at most; the
  * @param {MachineDeps} deps
  * @returns {{ step: () => Promise<{ reached: boolean, why?: string }>, run: (signal: AbortSignal) => Promise<void> }}
  */
-export function createMachine({ clock, machine, transport, runner, measure, away = async () => null, say = () => {}, wake = null, leaving = () => false }) {
+/** How long the coordinator may not answer before a machine alerts a person (src/work/alert.js). */
+export const SILENT_ALERT_MS = 5 * 60_000;
+
+export function createMachine({ clock, machine, transport, runner, measure, away = async () => null, say = () => {}, wake = null, leaving = () => false, alerts = null }) {
+  let silentSince = null;
   function logsWithin() {
     const out = [];
     let size = 0;
@@ -73,8 +78,12 @@ export function createMachine({ clock, machine, transport, runner, measure, away
     } catch (error) {
       // the coordinator is out of reach: attempts go on; it requeues them if this lasts past the lease
       say(`the coordinator does not answer: ${error.message}`);
+      silentSince ??= clock.now();
+      if (clock.now() - silentSince >= SILENT_ALERT_MS) alerts?.bad('coordinator', `runline: the coordinator does not answer ${machine}`, `${machine} cannot reach the coordinator for ${Math.round((clock.now() - silentSince) / 60_000)} minutes: ${String(error.message).slice(0, 160)}`);
       return { reached: false, why: error.message };
     }
+    silentSince = null;
+    alerts?.good('coordinator', `runline: the coordinator answers ${machine} again`, `${machine} reaches the coordinator again.`);
     const got = parseOrders(String(answer).trim(), machine);
     if (!got.ok) {
       say(got.why);
@@ -200,6 +209,7 @@ export async function runMachine(args, io) {
     away: async () => (me.only.includes('on-power') ? onBattery() : null),
     say: (line) => complain(`${line}\n`),
     leaving: () => Boolean(io.update?.signal.aborted),
+    alerts: createAlerts({ url: process.env.RUNLINE_ALERT_URL, now: clock.now, say: (line) => complain(`${line}\n`) }),
   });
   const controller = new AbortController();
   const stop = () => controller.abort();

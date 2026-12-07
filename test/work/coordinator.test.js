@@ -497,3 +497,16 @@ test('the loop ticks at once when its wake rings, and every period when nothing 
   stop.abort();
   await running;
 });
+
+test('a machine silent past the lease is alerted once, and its first sync after says it is back', async () => {
+  const sent = [];
+  const { createAlerts } = await import('../../src/work/alert.js');
+  const fleet = fleetOf({ alerts: createAlerts({ now: () => 0, send: async (title) => sent.push(title) }) });
+  await fleet.round();
+  await fleet.clock.advance(LEASE_MS + 1_000);
+  await fleet.round(['alpha', 'gamma']);
+  await fleet.round(['alpha', 'gamma']);
+  await fleet.round();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sent, ['runline: beta does not answer', 'runline: beta answers again']);
+});

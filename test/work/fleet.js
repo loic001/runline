@@ -80,9 +80,9 @@ export const FLEET = {
 /**
  * @param {{ path?: string, state?: object, clock?: object, project?: () => object, fleet?: object, parts?: object, branches?: object[] | null, workers?: object[], writeStatus?: (rows: object) => Promise<void> }} [options]  branches null: listed from the project's remote
  */
-export function fleetOf({ path = ':memory:', state = openState(path), clock = fakeClock(), project = () => snapshotOf(), fleet = FLEET, parts = {}, branches = [], workers = [], writeStatus, say } = {}) {
+export function fleetOf({ path = ':memory:', state = openState(path), clock = fakeClock(), project = () => snapshotOf(), fleet = FLEET, parts = {}, branches = [], workers = [], writeStatus, say, alerts } = {}) {
   const coordinator = createCoordinator({
-    clock, state, root: '/fixtures', projects: ['/fixtures/atlas'], machine: 'alpha', workers, writeStatus, ...(say && { say }),
+    clock, state, root: '/fixtures', projects: ['/fixtures/atlas'], machine: 'alpha', workers, writeStatus, ...(say && { say }), ...(alerts && { alerts }),
     readProject: async () => project(), fleet: async () => fleet, parts: { ...PARTS, ...parts },
     ...(branches && { branchesOf: async () => branches, mergesOf: async () => [] }),
   });

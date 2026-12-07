@@ -15,7 +15,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FLEET_FILE, nameOf, readFleet } from '../hosts/config.js';
-import { REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId, stageBranch } from './core/types.js';
+import { LEASE_MS, REQUEST_KEEP_MS, STATUS_EVERY_MS, attemptBranch, canMove, parseAttemptId, stageBranch } from './core/types.js';
 import { encode, parseReport } from './core/protocol.js';
 import { releaseElsewhere } from './core/report.js';
 import { adoptable, attemptAfter, fleetLimits, isLive, itemState, ordersFor, place, runnerOf, sameOrders, whyNotStarted } from './core/placement.js';
@@ -37,6 +37,7 @@ import { STATE_FILE } from './state.js';
 import { statusOf } from './core/status.js';
 import { STALL_AGAIN_MS, STALL_SAY_MS, stallOf } from './core/stall.js';
 import { WAKE_FILE, createWake, listenWake } from './wake.js';
+import { createAlerts } from './alert.js';
 
 export { STATE_FILE };
 /** Where the coordinator writes the page's view of the work, beside its state (task 6.1). */
@@ -79,7 +80,7 @@ export const PARTS = Object.freeze({ buildQueue, highestPresent, numberedName, r
  * @returns {{ tick: () => Promise<void>, run: (signal: AbortSignal) => Promise<void> }}
  */
 export function createCoordinator(deps) {
-  const { clock, state, root, projects, machine: me, workers = [], say = () => {} } = deps;
+  const { clock, state, root, projects, machine: me, workers = [], say = () => {}, alerts = createAlerts({ url: null }) } = deps;
   const readProjectOf = deps.readProject ?? ((folder) => realReadProject(folder));
   const fleetOf = deps.fleet ?? (() => readFleetFile(root));
   const branchesOf = deps.branchesOf ?? attemptBranchesOf;
@@ -133,6 +134,7 @@ export function createCoordinator(deps) {
       }
     }
     watchStalls(queues, now);
+    watchMachines(fleet, now);
     prune(now);
     if (deps.writeStatus && now - statusAt >= STATUS_EVERY_MS) {
       await deps.writeStatus({
@@ -165,12 +167,26 @@ export function createCoordinator(deps) {
           state.remove('meta', name);
           if (row.saidAt != null) say(`${project} runs again`);
         }
+        alerts.good(name, `runline: ${project} runs again`, `${project} runs again.`);
         continue;
       }
       const since = row?.since ?? now;
       const due = now - since >= STALL_SAY_MS && (row?.saidAt == null || now - row.saidAt >= STALL_AGAIN_MS);
       if (due) say(`STALLED ${project}: nothing runs or merges and ${stall.open} open task${stall.open === 1 ? '' : 's'} remain: ${stall.why.join('; ')}`);
+      if (now - since >= STALL_SAY_MS) alerts.bad(name, `runline: ${project} is stalled`, `Nothing runs or merges in ${project}; ${stall.open} open task${stall.open === 1 ? '' : 's'}: ${stall.why.join('; ')}.`);
       state.put('meta', { name, since, why: stall.why, saidAt: due ? now : row?.saidAt ?? null });
+    }
+  }
+
+  /** A machine with slots that has not synced within the lease is alerted; its first sync after says it is back. */
+  function watchMachines(fleet, now) {
+    for (const m of fleet?.machines ?? []) {
+      if (m.work === false || !(m.slots > 0)) continue;
+      const row = state.get('machines', m.name);
+      const key = `silent:${m.name}`;
+      if (row?.lastSyncAt != null && now - row.lastSyncAt > LEASE_MS) {
+        alerts.bad(key, `runline: ${m.name} does not answer`, `${m.name} has not synced with the coordinator for ${Math.round((now - row.lastSyncAt) / 60_000)} minutes.`);
+      } else if (row?.lastSyncAt != null) alerts.good(key, `runline: ${m.name} answers again`, `${m.name} syncs again.`);
     }
   }
 
@@ -644,7 +660,8 @@ export function coordinatorOf({ clock, state, root, projects, machine, env, say,
   const review = reviewer(createRunner({ clock, folder: outsideRoot(root, join(checksFolder(root), 'reviews')), env: { PATH: env.PATH ?? '/usr/bin:/bin' }, onEnd: reviewEnded.ring }), reviewWait ?? (() => reviewEnded.wait(2_000)));
   const wake = createWake(clock);
   const workersOf = projectWorkers({ clock, state, root, env, review, onEnd: wake.ring, say });
-  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, wake, writeStatus: statusWriter(root), keyboard }), idle: workersOf.idle, halt: workersOf.halt, wake };
+  const alerts = createAlerts({ url: env.RUNLINE_ALERT_URL, now: clock.now, say });
+  return { ...createCoordinator({ clock, state, root, projects, machine, readProject, fleet, say, workersOf, wake, writeStatus: statusWriter(root), keyboard, alerts }), idle: workersOf.idle, halt: workersOf.halt, wake };
 }
 
 /**
