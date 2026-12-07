@@ -38,11 +38,19 @@ export async function sourcesOf({ root, home, plans = 'pstack' }) {
   return found ? projectSources(found, root, () => adapters({ plans })) : adapters({ plans });
 }
 
-/** `{ schema, kind: 'machine', now, metrics, snapshots }`, every value redacted. */
-export async function readMachine(sources, ctx) {
+/**
+ * `{ schema, kind: 'machine', now, metrics, snapshots }`, every value redacted. `good`: the last good
+ * snapshot of each source, by id, kept by a reader that reads again and again: a source that fails keeps
+ * its last data, in error, as the page keeps it.
+ */
+export async function readMachine(sources, ctx, good = new Map()) {
   const [{ metrics }, snapshots] = await Promise.all([
     measure({ root: ctx.root, now: ctx.now }),
-    Promise.all(sources.map((adapter) => readSource(adapter, ctx))),
+    Promise.all(sources.map(async (adapter) => {
+      const snapshot = await readSource(adapter, ctx, { previous: good.get(adapter.id) ?? null });
+      if (snapshot.source.status === 'ok') good.set(adapter.id, snapshot);
+      return snapshot;
+    })),
   ]);
   return { schema: SCHEMA, kind: 'machine', now: ctx.now(), metrics: safe(metrics), snapshots: safe(snapshots) };
 }

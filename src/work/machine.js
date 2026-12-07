@@ -217,18 +217,23 @@ export async function runMachine(args, io) {
   const readRoot = me.root ?? root;
   const sources = await sourcesOf({ root: readRoot, home: homedir() });
   let latest = null;
+  const good = new Map();
+  let reader = null;
+  let reading = true;
+  // one reading at a time, the next READ_EVERY_MS after the end of the last: a slow folder never piles readings up
   const readSelf = async () => {
     try {
-      const packed = packReading(await readMachine(sources, { root: readRoot, home: homedir(), now: Date.now }), READING_MOST);
+      const packed = packReading(await readMachine(sources, { root: readRoot, home: homedir(), now: Date.now }, good), READING_MOST);
       if (packed) latest = packed;
       else complain(`what this machine reads of itself is above ${READING_MOST} bytes packed, even without its plans: the page asks it over ssh\n`);
     } catch (error) {
       complain(`this machine could not read itself: ${error.message}\n`);
     }
+    if (!reading) return;
+    reader = setTimeout(readSelf, READ_EVERY_MS);
+    reader.unref();
   };
   readSelf();
-  const reader = setInterval(readSelf, READ_EVERY_MS);
-  reader.unref();
   const agent = createMachine({
     clock, machine: name, transport: sshTransport(target), measure, folder,
     runner: createRunner({ clock, folder, env: { ...process.env }, onEnd: wake.ring }), wake,
@@ -246,7 +251,8 @@ export async function runMachine(args, io) {
   try {
     await agent.run(controller.signal);
   } finally {
-    clearInterval(reader);
+    reading = false;
+    clearTimeout(reader);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
