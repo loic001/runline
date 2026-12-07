@@ -14,6 +14,8 @@ export const CHECK_HELP = `runline work check: read ${WORK_FILE} and ${FLEET_FIL
 
   runline work check
     --root <folder>    read this folder instead of the current one
+    --project <folder> read ${WORK_FILE} and the plans there, ${FLEET_FILE} in the root:
+                       a fleet folder with its projects beside it, as runline work coordinator --project
 
 It prints every problem of both files at once, each with its file, its line and its key,
 or what was read, the defaults applied and what would be done. It ends with 0 only when
@@ -52,9 +54,9 @@ async function tasksOf(root, work) {
 }
 
 /** Reads both files of `root`. Gives, for each, `{ value, defaults, problems }`, the problems as lines. */
-export async function readBoth(root) {
+export async function readBoth(root, project = root) {
   // whether the old machines file is there is asked of its name: it is not opened
-  const [work, fleet, old] = await Promise.all([textOf(root, WORK_FILE), textOf(root, FLEET_FILE), lstat(join(root, HOSTS_FILE)).then(() => ({}), () => ({ missing: true }))]);
+  const [work, fleet, old] = await Promise.all([textOf(project, WORK_FILE), textOf(root, FLEET_FILE), lstat(join(root, HOSTS_FILE)).then(() => ({}), () => ({ missing: true }))]);
   const absent = (file, more) => `${file} does not exist: ${more ?? '`runline work init` writes it'}`;
   const one = (found, file, read, more) => {
     if (found.missing) return { value: null, defaults: [], problems: [absent(file, more)], found: false };
@@ -74,8 +76,9 @@ export async function readBoth(root) {
 export async function check(args, { print, complain, cwd }) {
   let options;
   try {
-    options = parseArgs({ args, options: { root: { type: 'string' }, help: { type: 'boolean', short: 'h', default: false } } }).values;
+    options = parseArgs({ args, options: { root: { type: 'string' }, project: { type: 'string' }, help: { type: 'boolean', short: 'h', default: false } } }).values;
     if (options.root === '') throw new Error('--root needs a path');
+    if (options.project === '') throw new Error('--project needs a path');
   } catch (error) {
     await complain(`${error.message}\nTry runline work check --help\n`);
     return 2;
@@ -85,7 +88,8 @@ export async function check(args, { print, complain, cwd }) {
     return 0;
   }
   const root = resolve(cwd, options.root ?? '.');
-  const { work, fleet } = await readBoth(root);
+  const project = options.project === undefined ? root : resolve(cwd, options.project);
+  const { work, fleet } = await readBoth(root, project);
   const note = fleet.found && (await fleetGoesOut(root)) ? [GOES_OUT] : [];
   const said = [
     ...(work.value ? [describeWork(work.value, work.defaults, WORK_FILE)] : []),
@@ -93,7 +97,7 @@ export async function check(args, { print, complain, cwd }) {
   ];
   const problems = [...work.problems, ...fleet.problems];
   if (!problems.length) {
-    const tasks = await tasksOf(root, work.value);
+    const tasks = await tasksOf(project, work.value);
     const touching = describeTouching(work.value, tasks);
     said.push(describePlan(work.value, fleet.value, tasks), ...(touching.length ? [touching] : []), ...(note.length ? [note] : []), ['Both files are valid. Nothing was started.']);
   }

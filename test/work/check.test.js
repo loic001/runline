@@ -343,3 +343,16 @@ test('1.5: a file without agents.use prints what it printed before: no agent per
   assert.match(got.out, /\n  agents     no rules of the project, 2h at most for one attempt, 3 attempts for a task\n  guard/);
   assert.doesNotMatch(got.out, /fix round|reviews:/);
 });
+
+test('--project reads work.yaml in the project and fleet.yaml in the root, as the coordinator does', async (t) => {
+  const fleetRoot = place(t, { fleet: FLEET['ok-whole'] });
+  const project = join(fleetRoot, 'atlas');
+  mkdirSync(join(project, '.runline'), { recursive: true });
+  writeFileSync(join(project, '.runline/work.yaml'), WORK['ok-whole']);
+  const alone = await check(fleetRoot);
+  assert.equal(alone.code, 1, 'the fleet folder alone has no work.yaml');
+  const both = await check(fleetRoot, '--project', 'atlas');
+  assert.deepEqual([both.code, both.err], [0, '']);
+  assert.match(both.out, /Both files are valid\. Nothing was started\./);
+  assert.equal((await check(fleetRoot, '--project', '')).code, 2);
+});

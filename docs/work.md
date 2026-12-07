@@ -520,7 +520,7 @@ runline reads the `tasks.md` of each change `run` lists, on the integration bran
 
 ## `runline work check`
 
-Reads both files of the folder (or of `--root <folder>`), and starts no work: all it runs is `git`, asked whether the fleet file is tracked and whether the repository has a remote. With problems, it prints every one of both files and ends with 1. With two valid files it prints what was read, the defaults applied and what would be done, and ends with 0:
+Reads both files of the folder (or of `--root <folder>`; with `--project <folder>`, `work.yaml` and the plans there and `fleet.yaml` in the root, as `runline work coordinator --project` reads them), and starts no work: all it runs is `git`, asked whether the fleet file is tracked and whether the repository has a remote. With problems, it prints every one of both files and ends with 1. With two valid files it prints what was read, the defaults applied and what would be done, and ends with 0:
 
 ```text
 $ runline work check
