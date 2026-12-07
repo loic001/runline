@@ -1,0 +1,31 @@
+docs/work.md
+  s_04f0a58a8f132c::t_619862edea982c 523
+src/work/check.js
+  s_6e180185e352b4::t_4bcaa2cc0d1822 17-18,57,59,79,81,91-92,100
+test/work/check.test.js
+  s_6e180185e352b4::t_f593987310c27a 346-358
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "426ed5b181fe85fa29dd1834bbe58769ee517003",
+  "prompts": {},
+  "sessions": {
+    "s_04f0a58a8f132c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c47b42bf-1f65-4021-b2fe-3751b6b69cba",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Loïc DELOBEL <9749879+loic001@users.noreply.github.com>"
+    },
+    "s_6e180185e352b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a100047d-18a2-43cf-9c60-ddf8143a8c37",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Loïc DELOBEL <9749879+loic001@users.noreply.github.com>"
+    }
+  }
+}
