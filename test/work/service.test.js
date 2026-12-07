@@ -79,3 +79,14 @@ test('without runline installed under ~/.runline, nothing is written and it says
   assert.equal(existsSync(join(fresh, '.config')), false);
   assert.ok(home);
 });
+
+test('on macOS a bootstrap refused while launchd lets the old one go is tried again', async () => {
+  const { io } = place();
+  let refused = 2;
+  const exec = async (program, args) => {
+    if (program === 'launchctl' && args[0] === 'bootstrap' && refused-- > 0) throw Object.assign(new Error('failed'), { stderr: 'Bootstrap failed: 5: Input/output error' });
+    return { stdout: '' };
+  };
+  assert.equal(await runService(['install', 'machine'], { ...io, exec, platform: 'darwin' }), 0);
+  assert.equal(refused, -1);
+});

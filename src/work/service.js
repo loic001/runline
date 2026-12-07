@@ -201,7 +201,16 @@ export async function runService(argv, { print, complain, cwd = process.cwd(), h
     writeFileSync(where.file, launchdPlist({ ...spec, label: where.label, env: { PATH: env.PATH ?? '/usr/bin:/bin', ...envOf }, log: where.log }));
     chmodSync(where.file, 0o600);
     await say('launchctl', ['bootout', `gui/${uid()}/${where.label}`]).catch(() => '');
-    await say('launchctl', ['bootstrap', `gui/${uid()}`, where.file]);
+    // bootout returns before launchd lets the label go: a bootstrap at once is refused, so it is tried again
+    for (let tries = 1; ; tries += 1) {
+      try {
+        await say('launchctl', ['bootstrap', `gui/${uid()}`, where.file]);
+        break;
+      } catch (error) {
+        if (tries >= 10) throw error;
+        await new Promise((done) => setTimeout(done, 500 * tries));
+      }
+    }
     return said(print, `the ${role} service runs: ${where.file}\nlogs: ${where.log}\n`);
   } catch (error) {
     await complain(`${error.message}\n`);
