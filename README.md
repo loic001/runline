@@ -1,5 +1,7 @@
 # runline
 
+[![test](https://github.com/loic001/runline/actions/workflows/test.yml/badge.svg)](https://github.com/loic001/runline/actions/workflows/test.yml)
+
 See in five seconds where your coding agents are, what stopped, and what waits for you, and answer it. One page, on your machine, that reads, and writes one file, `runline.answers.md`, only when you press Apply.
 
 ![The demo: the summary, the plans, what waits, the machines and the work of a fleet, the agents at work](docs/demo.png)
@@ -10,7 +12,7 @@ See in five seconds where your coding agents are, what stopped, and what waits f
 
 Ten coding agents on three machines make a new job: knowing which one stopped, which one waits for you, and how far each plan is. Today that means a terminal per agent, a pile of logs, and decisions that sit unseen while an agent idles.
 
-Runline answers three questions in five seconds and nothing else: how far is each project, what is stuck, what waits for me. It reads what your tools already write (Claude Code logs, git, your plans), so it needs no change to the way you work, and it sends nothing about your work anywhere. Its one contact with the outside is a check for a new commit on runline's `main`, which you can [turn off](#update). When you answer a question it writes one line to one file. The agent that asked reads it.
+Runline answers three questions in five seconds and nothing else: how far is each project, what is stuck, what waits for me. It reads what your tools already write (Claude Code logs, git, your plans), so it needs no change to the way you work, and it sends nothing about your work anywhere. Its contacts with the outside are a check for a new tested version of runline, which you can [turn off](#update), and, only if you turn them on, short alerts to a URL you choose. When you answer a question it writes one line to one file. The agent that asked reads it.
 
 The time a plan loses is rarely in the agents. It is in the gaps: a question nobody saw, a loop that polls every few minutes, a merge that waits for the previous one. Runline shows the first and, with `runline work`, removes the other two.
 
@@ -184,17 +186,19 @@ Facts from each project's own pages, read on 2026-12-04. "Not stated" means the 
 What sets runline apart, as far as these pages say:
 
 - **It shows the agents you already run**, wherever you started them, without launching them through it. Of the tools above, only a read-only dashboard says the same.
-- **Runline sends nothing about your work outside.** Your agents still talk to their own provider, as they do without it. The one exception is the check for a new commit on runline's `main`, which names the runline repository and nothing of your projects; `RUNLINE_UPDATE_CHECK=off` turns it off. Runline listens on 127.0.0.1 only, and its one write is a file you can read.
+- **Runline sends nothing about your work outside.** Your agents still talk to their own provider, as they do without it. The exceptions are the check for a new tested version, which names the runline repository and nothing of your projects (`RUNLINE_UPDATE_CHECK=off` turns it off), and the alerts you turn on with `RUNLINE_ALERT_URL`, which name a project or a machine and what is wrong. Runline listens on 127.0.0.1 only, and its one write is a file you can read.
 - **It puts your waiting questions first**, ahead of machines and logs.
 - **Its limit is on purpose.** The page does not start, stop or steer an agent. If you want a tool that launches and steers sessions, several above do, and runline does not try to replace them. Use both.
 
 ## Ready for production
 
-- **Tests.** About 1,700 tests with `node --test`, no dependency. The real page is driven in Chrome when there is one. Coverage measured 2026-12-04 with `node --test --experimental-test-coverage`: 98 % of lines, 93 % of branches, 95 % of functions. Two tests of `runline work` fail only under that coverage flag and pass in a normal `npm test`; the cause is not found yet (`test/work/attempt.test.js`).
-- **Security.** Answers on 127.0.0.1 only. The only call out is the check of runline's `main`, which sends no data of yours and can be turned off ([Update](#update)). A token, then a cookie, with Host and Origin checks and a strict CSP. One write, to one file, readable by you only. Secrets are redacted by shape: best effort, see [Logs and secrets](#logs-and-secrets).
-- **Failure.** One source down changes no other. What cannot be understood is counted under Sources, never believed.
-- **Zero dependencies.** Node 22 or later and nothing to install.
-- **Versions.** Runline follows `stable`, the last commit of `main` that passed the suite on GitHub: every install under `~/.runline` takes a new commit within 5 minutes, beside the previous one, switched in one step; the coordinator and the machines restart into it by themselves, a machine once its attempts end. `--to` goes back ([Update](#update)). Not on npm: the repository is the source.
+- **Tested before it ships.** About 1,830 tests with `node --test`, no dependency; the real page is driven in Chrome. GitHub runs the whole suite on every push to `main`, and only a green run moves the branch `stable` that every install follows: a red commit never reaches a machine. `npm test` runs all but the end-to-end files in about 2 minutes, for the work in between. Coverage measured 2026-12-04: 98 % of lines, 93 % of branches, 95 % of functions.
+- **Updates itself, safely.** An install under `~/.runline` takes a new tested version within 5 minutes, beside the previous one, switched in one step. The coordinator and the machines restart into it by themselves, the same process, a machine once its attempts end. `runline update --to <commit>` goes back ([Update](#update)).
+- **Runs as a service.** `runline work service install coordinator|machine` makes a systemd unit of your user on Linux, a launch agent on macOS: started at boot, again 5 seconds after any end, with an absolute Node and a private copy of its keys.
+- **Says when it stops.** With `RUNLINE_ALERT_URL` (an [ntfy](https://ntfy.sh) topic works as it is), a project stalled for 10 minutes, a machine silent past its lease and a coordinator a machine cannot reach are sent to your phone, again every 6 hours while they last, and once when they end.
+- **Security.** Answers on 127.0.0.1 only. A token, then a cookie, with Host and Origin checks and a strict CSP. One write, to one file, readable by you only. Secrets are redacted by shape before anything leaves a machine: best effort, see [Logs and secrets](#logs-and-secrets). What goes out is only the version check and the alerts you turn on.
+- **Failure.** One source down changes no other, and a source not read is said, never shown as zero. What cannot be understood is counted under Sources, never believed. An agent's leftovers (a dev server it started) are stopped when its attempt ends.
+- **Zero dependencies.** Node 22 or later (22.15 or later restarts in place), git, and nothing to install.
 
 ## Start
 
@@ -253,7 +257,7 @@ A task is ticked by any worktree where it has the same number and the same title
 
 Any of them can be missing. One that cannot be read is said so, and changes no other.
 
-It never starts, stops or writes anything in what it reads, never opens an env file, answers on 127.0.0.1 only, and sends nothing about your work outside. The one exception is the check for a new commit on runline's `main` (see [Update](#update)): `RUNLINE_UPDATE_CHECK=off` turns it off. It asks other machines, over ssh, only when `.runline/fleet.yaml`, or the older `runline.hosts.json`, lists them. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
+It never starts, stops or writes anything in what it reads, never opens an env file, answers on 127.0.0.1 only, and sends nothing about your work outside. The exceptions are the check for a new tested version (see [Update](#update), `RUNLINE_UPDATE_CHECK=off` turns it off) and the alerts you turn on (`RUNLINE_ALERT_URL`). It asks other machines, over ssh, only when `.runline/fleet.yaml`, or the older `runline.hosts.json`, lists them. Its one write is below. The formats of Claude Code are not documented: what is not understood is counted, under Sources.
 
 ## Machines
 
@@ -266,7 +270,7 @@ The page shows the machine it runs on: its load, its memory, its agents. To see 
 ]
 ```
 
-Each other machine needs runline copied there and Node 22 or later. The page asks it, every 15 seconds while it is open, with
+A machine of a fleet that runs `runline work machine` sends what it reads of itself with its sync, every 30 seconds, its sources kept warm: the page of the coordinator's folder shows it with no ssh at all, so a laptop that takes no inbound ssh shows with its agents. Any other machine needs runline there and Node 22 or later, and the page asks it, every 15 seconds while it is open, with
 
 ```
 ssh -o BatchMode=yes -o ConnectTimeout=8 -- dev@10.0.0.11 node /srv/runline/bin/runline.js --json --metrics --root /srv/atlas

@@ -1,6 +1,22 @@
 # Changelog
 
-Each version is a tag `vX.Y.Z` with its section here. The newest is on top.
+What changes for a person, newest on top. Since 0.2.0 an install follows the branch `stable` (the last commit of `main` whose suite passed), not these numbers: a section here groups what a person notices.
+
+## 0.2.0 (2026-12-07)
+
+**Runline keeps itself up to date.** Every install under `~/.runline` takes a new version within 5 minutes, but only one that passed the whole suite on GitHub. The coordinator and the machines restart into it by themselves, without losing an attempt. `runline update --to <commit>` goes back.
+
+**Runs as a service.** `runline work service install coordinator` or `machine` starts it at boot and again after any end (systemd on Linux, launchd on macOS).
+
+**Tells you when it stops.** Set `RUNLINE_ALERT_URL` (an ntfy topic) and your phone hears of a project stalled, a machine silent, or a coordinator that does not answer.
+
+**Every machine shows, even a laptop.** A machine sends what it reads of itself with its sync: no ssh to it is needed, and a large folder is read in time.
+
+**Honest counts.** A source that could not be read says so; a project is never shown with 0 open or all done because of it. Large OpenSpec folders read in 2 s instead of 11.
+
+**Agents work directly.** Each agent of `runline work` is told that runline is its process: no planning plugin, todo file or subagent of its own.
+
+**Cleaner machines.** What an agent leaves running (a dev server) is stopped when its attempt ends, and the coordinator's state stays small.
 
 ## 0.1.0 (2026-12-04)
 
