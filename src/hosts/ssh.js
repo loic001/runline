@@ -90,7 +90,7 @@ export function readAnswer(text) {
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** At most EACH entries of each kind for the machine; what is dropped is counted in the skipped of its source. */
-function capped(snapshots) {
+export function capped(snapshots) {
   const left = Object.fromEntries(KINDS.map((kind) => [kind, EACH]));
   return snapshots.map((raw) => {
     if (!isObject(raw)) return raw;

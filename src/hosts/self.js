@@ -7,7 +7,30 @@ import { readSource } from '../adapter.js';
 import { SCHEMA } from '../core/schema.js';
 import { projectSources, readProjects } from '../projects/index.js';
 import { safe } from '../server/safe.js';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { measure } from './metrics.js';
+import { capped } from './ssh.js';
+
+const SHARED = ['plans', 'tasks'];
+
+/**
+ * A reading for the sync line: `{ gz }`, the JSON gzipped in base64, at most `most` long. Capped as the page
+ * caps it; when still too long, without plans and tasks, which the coordinator's folder reads itself:
+ * what only this machine knows is its agents. Null when even that is too long.
+ */
+export function packReading(reading, most) {
+  const pack = (value) => gzipSync(JSON.stringify(value)).toString('base64');
+  const whole = { ...reading, snapshots: capped(reading.snapshots) };
+  const full = pack(whole);
+  if (full.length <= most) return { gz: full };
+  const lean = pack({ ...whole, snapshots: whole.snapshots.map((s) => Object.fromEntries(Object.entries(s).filter(([kind]) => !SHARED.includes(kind)))) });
+  return lean.length <= most ? { gz: lean } : null;
+}
+
+/** The JSON text of a packed reading, refused above `most` bytes once unpacked. Throws on anything else. */
+export function unpackReading(packed, most = 64 * 1024 * 1024) {
+  return gunzipSync(Buffer.from(packed.gz, 'base64'), { maxOutputLength: most }).toString('utf8');
+}
 
 /** The sources of a folder, as the page reads them: its projects when runline.projects.json is there. */
 export async function sourcesOf({ root, home, plans = 'pstack' }) {

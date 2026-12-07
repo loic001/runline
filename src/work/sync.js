@@ -54,7 +54,8 @@ export const readingPath = (root, machine) => join(root, '.runline', 'machines',
 async function keepReading(root, machine, reading) {
   const path = readingPath(root, machine);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(`${path}.${process.pid}.part`, JSON.stringify(reading), { mode: 0o600 });
+  const { unpackReading } = await import('../hosts/self.js');
+  await writeFile(`${path}.${process.pid}.part`, unpackReading(reading), { mode: 0o600 });
   await rename(`${path}.${process.pid}.part`, path);
 }
 

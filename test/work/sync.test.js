@@ -131,7 +131,8 @@ test('with no coordinator listening, or one that does not decide in time, sync a
 test('a reading sent with a report is left for the page beside the state, and kept out of the inbox', async (t) => {
   const root = fleetRoot();
   const reading = { schema: 1, kind: 'machine', now: 1_900, metrics: { cores: 4 }, snapshots: [{ schema: 1, source: { id: 'git', label: 'Git', status: 'ok', readAt: 1_900 } }] };
-  const got = await syncOnce(root, encode({ ...REPORT, attempts: [], usage: [], logs: [], reading }));
+  const { packReading } = await import('../../src/hosts/self.js');
+  const got = await syncOnce(root, encode({ ...REPORT, attempts: [], usage: [], logs: [], reading: packReading(reading, 1_000_000) }));
   assert.equal(got.code, 0);
   const { readingPath } = await import('../../src/work/sync.js');
   assert.deepEqual(JSON.parse(readFileSync(readingPath(root, 'beta'), 'utf8')), reading);

@@ -144,7 +144,7 @@ export function parseReport(text, machine) {
         metrics: isObject(raw.metrics) ? structuredClone(raw.metrics) : null,
         away: typeof raw.away === 'string' && raw.away ? raw.away.slice(0, 200) : null,
         // what the machine reads of itself, as `runline --json --metrics` prints it: the page reads it (sync writes it to a file)
-        ...(isObject(raw.reading) && raw.reading.kind === 'machine' && { reading: raw.reading }),
+        ...(isObject(raw.reading) && typeof raw.reading.gz === 'string' && { reading: { gz: raw.reading.gz } }),
         attempts: raw.attempts.map(attemptReport),
         usage: raw.usage.map(usageSample),
         logs: raw.logs.map(logChunk),

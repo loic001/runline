@@ -213,15 +213,15 @@ export async function runMachine(args, io) {
   };
   // what this machine reads of itself, every READ_EVERY_MS with its sources kept warm, for the page of the
   // coordinator's folder: no ssh to it is needed, and a large folder is read in time (docs/contract.md, "Machines")
-  const { readMachine, sourcesOf } = await import('../hosts/self.js');
+  const { packReading, readMachine, sourcesOf } = await import('../hosts/self.js');
   const readRoot = me.root ?? root;
   const sources = await sourcesOf({ root: readRoot, home: homedir() });
   let latest = null;
   const readSelf = async () => {
     try {
-      const got = await readMachine(sources, { root: readRoot, home: homedir(), now: Date.now });
-      if (JSON.stringify(got).length <= READING_MOST) latest = got;
-      else complain(`what this machine reads of itself is above ${READING_MOST} bytes: the page asks it over ssh\n`);
+      const packed = packReading(await readMachine(sources, { root: readRoot, home: homedir(), now: Date.now }), READING_MOST);
+      if (packed) latest = packed;
+      else complain(`what this machine reads of itself is above ${READING_MOST} bytes packed, even without its plans: the page asks it over ssh\n`);
     } catch (error) {
       complain(`this machine could not read itself: ${error.message}\n`);
     }
